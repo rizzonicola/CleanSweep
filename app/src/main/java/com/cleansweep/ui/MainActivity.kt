@@ -24,20 +24,19 @@ import android.os.Build
 import android.os.Bundle
 import android.util.TypedValue
 import androidx.activity.compose.setContent
-import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.*
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.core.os.LocaleListCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.cleansweep.ui.theme.AppTheme
 import com.cleansweep.ui.theme.CleanSweepTheme
+import com.cleansweep.util.AppLocaleManager
 import com.cleansweep.util.ProactiveIndexer
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.collectLatest
@@ -71,20 +70,11 @@ class MainActivity : BaseActivity() {
         window.setWindowAnimations(0)
         applyImmediateBackgroundColor()
 
-        // Observe locale changes from the preference repository (via MainViewModel) and apply them to the system using AppCompatDelegate.
+        // Observe locale preference: persist it for attachBaseContext and recreate only on change.
         lifecycleScope.launch {
             mainViewModel.appLocale.collectLatest { locale ->
-                val appLocales = if (locale.tag != null) {
-                    LocaleListCompat.forLanguageTags(locale.tag)
-                } else {
-                    LocaleListCompat.getEmptyLocaleList()
-                }
-
-                // Strictly check if the new locale list is different from the current configuration
-                // to prevent redundant activity recreations.
-                val currentLocales = AppCompatDelegate.getApplicationLocales()
-                if (currentLocales.toLanguageTags() != appLocales.toLanguageTags()) {
-                    AppCompatDelegate.setApplicationLocales(appLocales)
+                if (locale != null && AppLocaleManager.apply(this@MainActivity, locale.tag)) {
+                    recreate()
                 }
             }
         }

@@ -127,7 +127,6 @@ dependencies {
 
     // Core Android dependencies
     implementation("androidx.core:core-ktx:1.20.0")
-    implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     implementation("androidx.activity:activity-compose:1.13.1")
@@ -146,7 +145,6 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     debugImplementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
     implementation("androidx.navigation:navigation-compose:2.10.2")
     implementation("androidx.compose.material3:material3-window-size-class")
@@ -169,9 +167,6 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.11.2")
     implementation("androidx.media3:media3-ui:1.11.2")
     implementation("androidx.media3:media3-common:1.11.2")
-
-    // Permissions handling
-    implementation("com.google.accompanist:accompanist-permissions:0.37.3")
 
     // DataStore for preferences
     implementation("androidx.datastore:datastore-preferences:1.3.0")

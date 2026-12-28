@@ -17,6 +17,8 @@
 
 package com.cleansweep.ui.screens.swiper
 
+import com.cleansweep.ui.icons.AppIcons
+
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -47,14 +49,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.automirrored.filled.Redo
-import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.material3.windowsizeclass.WindowSizeClass
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
@@ -124,7 +118,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material3.ButtonDefaults
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.text.DecimalFormat
@@ -282,7 +275,7 @@ fun SwiperScreen(
                         state = rememberTooltipState()
                     ) {
                         IconButton(onClick = { viewModel.onNavigateUp() }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.navigate_back))
+                            Icon(AppIcons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.navigate_back))
                         }
                     }
                 },
@@ -296,7 +289,7 @@ fun SwiperScreen(
                         state = rememberTooltipState()
                     ) {
                         IconButton(onClick = onNavigateToDuplicates) {
-                            Icon(Icons.Default.ControlPointDuplicate, contentDescription = stringResource(R.string.find_duplicates))
+                            Icon(AppIcons.Filled.ControlPointDuplicate, contentDescription = stringResource(R.string.find_duplicates))
                         }
                     }
                     TooltipBox(
@@ -307,7 +300,7 @@ fun SwiperScreen(
                         tooltip = { PlainTooltip { Text(stringResource(R.string.settings)) } },
                         state = rememberTooltipState()
                     ) {
-                        IconButton(onClick = onNavigateToSettings) { Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.settings)) }
+                        IconButton(onClick = onNavigateToSettings) { Icon(AppIcons.Filled.Settings, contentDescription = stringResource(R.string.settings)) }
                     }
                 }
             )
@@ -711,7 +704,7 @@ private fun FolderContextMenu(
                     onRename(folderMenuState.folderPath)
                     onDismiss()
                 },
-                leadingIcon = { Icon(Icons.Default.Edit, null) }
+                leadingIcon = { Icon(AppIcons.Filled.Edit, null) }
             )
             DropdownMenuItem(
                 text = { Text(if (isFavorite) stringResource(R.string.unfavorite) else stringResource(R.string.favorite)) },
@@ -719,7 +712,7 @@ private fun FolderContextMenu(
                     onToggleFavorite(folderMenuState.folderPath)
                     onDismiss()
                 },
-                leadingIcon = { Icon(Icons.Default.Star, null) }
+                leadingIcon = { Icon(AppIcons.Filled.Star, null) }
             )
             AppMenuDivider()
             DropdownMenuItem(
@@ -728,7 +721,7 @@ private fun FolderContextMenu(
                     onRemove(folderMenuState.folderPath)
                     onDismiss()
                 },
-                leadingIcon = { Icon(Icons.Default.DeleteOutline, null, tint = MaterialTheme.colorScheme.error) }
+                leadingIcon = { Icon(AppIcons.Filled.DeleteOutline, null, tint = MaterialTheme.colorScheme.error) }
             )
         }
     }
@@ -794,13 +787,13 @@ private fun MediaItemContextMenu(
             AppMenuDivider()
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.move_to_to_edit)) },
-                leadingIcon = { Icon(Icons.Default.Edit, null) },
+                leadingIcon = { Icon(AppIcons.Filled.Edit, null) },
                 onClick = onMoveToEdit
             )
             if (currentItem.isVideo) {
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.screenshot)) },
-                    leadingIcon = { Icon(Icons.Default.Image, null) },
+                    leadingIcon = { Icon(AppIcons.Filled.Image, null) },
                     onClick = {
                         val timestampMicros = exoPlayer.currentPosition * 1000
                         onScreenshot(timestampMicros)
@@ -811,12 +804,12 @@ private fun MediaItemContextMenu(
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.share)) },
                 onClick = onShare,
-                leadingIcon = { Icon(Icons.Default.Share, null) }
+                leadingIcon = { Icon(AppIcons.Filled.Share, null) }
             )
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.open_with)) },
                 onClick = onOpen,
-                leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null) }
+                leadingIcon = { Icon(AppIcons.AutoMirrored.Filled.OpenInNew, null) }
             )
         }
     }
@@ -852,7 +845,7 @@ private fun ControlBar(
             state = rememberTooltipState()
         ) {
             IconButton(onClick = onCreateNewAlbum) {
-                Icon(Icons.Default.CreateNewFolder, stringResource(R.string.add_target_folder))
+                Icon(AppIcons.Filled.CreateNewFolder, stringResource(R.string.add_target_folder))
             }
         }
 
@@ -869,7 +862,7 @@ private fun ControlBar(
                     state = rememberTooltipState()
                 ) {
                     IconButton(onClick = onShowSummary) {
-                        Icon(Icons.Default.Preview, stringResource(R.string.review_changes))
+                        Icon(AppIcons.Filled.Preview, stringResource(R.string.review_changes))
                     }
                 }
             }
@@ -884,7 +877,7 @@ private fun ControlBar(
                     state = rememberTooltipState()
                 ) {
                     IconButton(onClick = onSkip) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowForwardIos, stringResource(R.string.skip_item))
+                        Icon(AppIcons.AutoMirrored.Filled.ArrowForwardIos, stringResource(R.string.skip_item))
                     }
                 }
             }
@@ -899,7 +892,7 @@ private fun ControlBar(
                     state = rememberTooltipState()
                 ) {
                     IconButton(onClick = onUndo) {
-                        Icon(Icons.AutoMirrored.Filled.Undo, stringResource(R.string.undo_last_action))
+                        Icon(AppIcons.AutoMirrored.Filled.Undo, stringResource(R.string.undo_last_action))
                     }
                 }
             }
@@ -921,7 +914,7 @@ private fun ControlBar(
             ) {
                 IconButton(onClick = onToggleExpansion) {
                     Icon(
-                        imageVector = Icons.Default.KeyboardArrowUp,
+                        imageVector = AppIcons.Filled.KeyboardArrowUp,
                         contentDescription = contentDesc,
                         modifier = Modifier.rotate(rotationAngle)
                     )
@@ -1212,7 +1205,7 @@ private fun FolderChip(
                     )
                 } else {
                     Icon(
-                        imageVector = Icons.Default.Folder,
+                        imageVector = AppIcons.Filled.Folder,
                         contentDescription = name,
                         tint = contentColor,
                         modifier = Modifier.size(iconSize * 0.6f)
@@ -1231,7 +1224,7 @@ private fun FolderChip(
                         drawCircle(color = Color.Black.copy(alpha = 0.4f))
                     }
                     Icon(
-                        imageVector = Icons.Default.Star,
+                        imageVector = AppIcons.Filled.Star,
                         contentDescription = stringResource(R.string.favorite),
                         tint = Color.White,
                         modifier = Modifier.size(iconSize / 3.5f)
@@ -1517,7 +1510,7 @@ private fun MediaItemCard(
                                             .padding(8.dp)
                                     ) {
                                         Icon(
-                                            imageVector = if (isVideoMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                                            imageVector = if (isVideoMuted) AppIcons.AutoMirrored.Filled.VolumeOff else AppIcons.AutoMirrored.Filled.VolumeUp,
                                             contentDescription = muteDesc,
                                             tint = Color.White
                                         )
@@ -1533,7 +1526,7 @@ private fun MediaItemCard(
                                             .padding(8.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.Photo,
+                                            imageVector = AppIcons.Filled.Photo,
                                             contentDescription = stringResource(R.string.pending_conversion_desc),
                                             tint = Color.White,
                                             modifier = Modifier.size(24.dp)
@@ -1666,7 +1659,7 @@ private fun AlreadyOrganizedDialog(
         verticalArrangement = Arrangement.Center
     ) {
         Icon(
-            imageVector = Icons.Default.Check,
+            imageVector = AppIcons.Filled.Check,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.primary,
             modifier = Modifier.size(56.dp)
@@ -1695,7 +1688,7 @@ private fun AlreadyOrganizedDialog(
                     .padding(vertical = 8.dp)
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Redo,
+                    imageVector = AppIcons.AutoMirrored.Filled.Redo,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp)
                 )
@@ -1710,7 +1703,7 @@ private fun AlreadyOrganizedDialog(
                 .padding(vertical = 8.dp)
         ) {
             Icon(
-                imageVector = Icons.Default.FolderOpen,
+                imageVector = AppIcons.Filled.FolderOpen,
                 contentDescription = null,
                 modifier = Modifier.size(18.dp)
             )
@@ -1724,7 +1717,7 @@ private fun AlreadyOrganizedDialog(
                 .padding(vertical = 8.dp)
         ) {
             Icon(
-                imageVector = Icons.Default.FolderOff,
+                imageVector = AppIcons.Filled.FolderOff,
                 contentDescription = null,
                 modifier = Modifier.size(18.dp)
             )
@@ -1739,7 +1732,7 @@ private fun AlreadyOrganizedDialog(
                     .padding(vertical = 8.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Default.Refresh,
+                    imageVector = AppIcons.Filled.Refresh,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp)
                 )
@@ -1754,7 +1747,7 @@ private fun AlreadyOrganizedDialog(
                 .padding(vertical = 8.dp)
         ) {
             Icon(
-                imageVector = Icons.Default.Close,
+                imageVector = AppIcons.Filled.Close,
                 contentDescription = null,
                 modifier = Modifier.size(18.dp)
             )

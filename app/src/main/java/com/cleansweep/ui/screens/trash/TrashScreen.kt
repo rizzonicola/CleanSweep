@@ -10,6 +10,8 @@
 
 package com.cleansweep.ui.screens.trash
 
+import com.cleansweep.ui.icons.AppIcons
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,12 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.InsertDriveFile
-import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -101,7 +97,7 @@ fun TrashScreen(
                 navigationIcon = {
                     IconButton(onClick = onNavigateUp) {
                         Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
+                            AppIcons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.bonifica_back),
                         )
                     }
@@ -242,7 +238,7 @@ private fun TrashRow(
     ListItem(
         leadingContent = {
             Icon(
-                if (item.isDirectory) Icons.Filled.Folder else Icons.Filled.InsertDriveFile,
+                if (item.isDirectory) AppIcons.Filled.Folder else AppIcons.Filled.InsertDriveFile,
                 contentDescription = if (item.isDirectory) {
                     stringResource(R.string.bonifica_folder)
                 } else {
@@ -282,7 +278,7 @@ private fun TrashRow(
                         .size(48.dp)
                         .semantics { contentDescription = restoreDescription },
                 ) {
-                    Icon(Icons.Filled.Restore, contentDescription = null)
+                    Icon(AppIcons.Filled.Restore, contentDescription = null)
                 }
                 IconButton(
                     onClick = onDeleteForever,
@@ -292,7 +288,7 @@ private fun TrashRow(
                         .semantics { contentDescription = deleteDescription },
                 ) {
                     Icon(
-                        Icons.Filled.DeleteForever,
+                        AppIcons.Filled.DeleteForever,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.error,
                     )

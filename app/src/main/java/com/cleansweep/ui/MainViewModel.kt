@@ -60,11 +60,11 @@ class MainViewModel @Inject constructor(
             initialValue = AppTheme.SYSTEM
         )
 
-    val appLocale: StateFlow<AppLocale> = preferencesRepository.appLocaleFlow
+    val appLocale: StateFlow<AppLocale?> = preferencesRepository.appLocaleFlow
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
-            initialValue = AppLocale.SYSTEM
+            initialValue = null
         )
 
     val useDynamicColors: StateFlow<Boolean> = preferencesRepository.useDynamicColorsFlow

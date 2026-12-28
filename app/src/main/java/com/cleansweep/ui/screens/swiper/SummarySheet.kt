@@ -17,6 +17,8 @@
 
 package com.cleansweep.ui.screens.swiper
 
+import com.cleansweep.ui.icons.AppIcons
+
 import android.annotation.SuppressLint
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -25,10 +27,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.DriveFileMove
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -138,7 +136,7 @@ private fun RevertableSheetItemCard(
                 .size(48.dp)
         ) {
             Icon(
-                imageVector = Icons.Default.Restore,
+                imageVector = AppIcons.Filled.Restore,
                 contentDescription = stringResource(R.string.undo_last_action),
                 tint = Color.White,
                 modifier = Modifier.padding(4.dp)
@@ -254,9 +252,9 @@ private fun SummarySheetContent(
             IconButton(onClick = onToggleViewMode) {
                 Icon(
                     imageVector = when (viewMode) {
-                        SummaryViewMode.LIST -> Icons.AutoMirrored.Filled.List
-                        SummaryViewMode.GRID -> Icons.Default.GridView
-                        SummaryViewMode.COMPACT -> Icons.Default.Apps
+                        SummaryViewMode.LIST -> AppIcons.AutoMirrored.Filled.List
+                        SummaryViewMode.GRID -> AppIcons.Filled.GridView
+                        SummaryViewMode.COMPACT -> AppIcons.Filled.Apps
                     },
                     contentDescription = stringResource(R.string.toggle_view_mode)
                 )
@@ -283,7 +281,7 @@ private fun SummarySheetContent(
                 groupedMoves.forEach { (folderId, changesInGroup) ->
                     item {
                         val folderName = folderIdNameMap[folderId] ?: folderId.substringAfterLast('/')
-                        CategoryHeader(title = stringResource(R.string.move_to_folder_header, folderName, changesInGroup.size), icon = Icons.AutoMirrored.Filled.DriveFileMove, iconTint = MaterialTheme.colorScheme.primary)
+                        CategoryHeader(title = stringResource(R.string.move_to_folder_header, folderName, changesInGroup.size), icon = AppIcons.AutoMirrored.Filled.DriveFileMove, iconTint = MaterialTheme.colorScheme.primary)
                     }
                     if (viewMode == SummaryViewMode.LIST) {
                         items(changesInGroup, key = { "move_${it.item.id}" }) { change ->
@@ -318,7 +316,7 @@ private fun SummarySheetContent(
                 }
 
                 if (toConvert.isNotEmpty()) {
-                    item { CategoryHeader(title = stringResource(R.string.convert_to_image_header, toConvert.size), icon = Icons.Default.Image, iconTint = MaterialTheme.colorScheme.tertiary) }
+                    item { CategoryHeader(title = stringResource(R.string.convert_to_image_header, toConvert.size), icon = AppIcons.Filled.Image, iconTint = MaterialTheme.colorScheme.tertiary) }
                     if (viewMode == SummaryViewMode.LIST) {
                         items(toConvert, key = { "convert_${it.item.id}" }) { change ->
                             MediaItemRow(change = change, subtitle = null, onRevert = { onRevertChange(change) })
@@ -352,7 +350,7 @@ private fun SummarySheetContent(
                 }
 
                 if (toDelete.isNotEmpty()) {
-                    item { CategoryHeader(title = stringResource(R.string.delete_header, toDelete.size), icon = Icons.Default.Delete, iconTint = MaterialTheme.colorScheme.error) }
+                    item { CategoryHeader(title = stringResource(R.string.delete_header, toDelete.size), icon = AppIcons.Filled.Delete, iconTint = MaterialTheme.colorScheme.error) }
                     if (viewMode == SummaryViewMode.LIST) {
                         items(toDelete, key = { "delete_${it.item.id}" }) { change ->
                             MediaItemRow(change = change, subtitle = null, onRevert = { onRevertChange(change) })
@@ -386,7 +384,7 @@ private fun SummarySheetContent(
                 }
 
                 if (toKeep.isNotEmpty()) {
-                    item { CategoryHeader(title = stringResource(R.string.keep_header, toKeep.size), icon = Icons.Default.Check, iconTint = MaterialTheme.colorScheme.secondary) }
+                    item { CategoryHeader(title = stringResource(R.string.keep_header, toKeep.size), icon = AppIcons.Filled.Check, iconTint = MaterialTheme.colorScheme.secondary) }
                     if (viewMode == SummaryViewMode.LIST) {
                         items(toKeep, key = { "keep_${it.item.id}" }) { change ->
                             MediaItemRow(change = change, subtitle = stringResource(R.string.current_path_prefix, change.item.bucketName), onRevert = { onRevertChange(change) })
@@ -477,7 +475,7 @@ private fun MediaItemRow(change: PendingChange, subtitle: String? = null, onReve
                     .size(48.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Default.Restore,
+                    imageVector = AppIcons.Filled.Restore,
                     contentDescription = stringResource(R.string.undo_last_action),
                     tint = Color.White,
                     modifier = Modifier.padding(4.dp)

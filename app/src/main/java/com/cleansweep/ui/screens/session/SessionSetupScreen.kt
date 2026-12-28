@@ -17,6 +17,8 @@
 
 package com.cleansweep.ui.screens.session
 
+import com.cleansweep.ui.icons.AppIcons
+
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -35,10 +37,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.DriveFileMove
-import androidx.compose.material.icons.automirrored.filled.Sort
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -245,7 +243,7 @@ fun SessionSetupScreen(
                             contentColor = MaterialTheme.colorScheme.onSecondary,
                         ) {
                             Icon(
-                                imageVector = if (isSelectAllMode) Icons.Default.CheckBoxOutlineBlank else Icons.Default.CheckBox,
+                                imageVector = if (isSelectAllMode) AppIcons.Filled.CheckBoxOutlineBlank else AppIcons.Filled.CheckBox,
                                 contentDescription = null
                             )
                             Spacer(modifier = Modifier.width(8.dp))
@@ -265,7 +263,7 @@ fun SessionSetupScreen(
                             containerColor = if (uiState.selectedBuckets.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                             contentColor = if (uiState.selectedBuckets.isNotEmpty()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                         ) {
-                            Icon(Icons.Default.Check, contentDescription = null)
+                            Icon(AppIcons.Filled.Check, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(stringResource(R.string.start_session))
                         }
@@ -284,7 +282,7 @@ fun SessionSetupScreen(
                             modifier = Modifier.align(Alignment.CenterStart)
                         ) {
                             Icon(
-                                imageVector = if (isSelectAllMode) Icons.Default.CheckBoxOutlineBlank else Icons.Default.CheckBox,
+                                imageVector = if (isSelectAllMode) AppIcons.Filled.CheckBoxOutlineBlank else AppIcons.Filled.CheckBox,
                                 contentDescription = null
                             )
                             Spacer(modifier = Modifier.width(8.dp))
@@ -305,7 +303,7 @@ fun SessionSetupScreen(
                             contentColor = if (uiState.selectedBuckets.isNotEmpty()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.align(Alignment.CenterEnd)
                         ) {
-                            Icon(Icons.Default.Check, contentDescription = null)
+                            Icon(AppIcons.Filled.Check, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(stringResource(R.string.start_session))
                         }
@@ -332,11 +330,11 @@ fun SessionSetupScreen(
                         focusManager.clearFocus()
                     }
                 ),
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = stringResource(R.string.search_hint)) },
+                leadingIcon = { Icon(AppIcons.Filled.Search, contentDescription = stringResource(R.string.search_hint)) },
                 trailingIcon = if (uiState.searchQuery.isNotEmpty()) {
                     {
                         IconButton(onClick = { viewModel.updateSearchQuery("") }) {
-                            Icon(Icons.Default.Clear, contentDescription = stringResource(R.string.clear_search))
+                            Icon(AppIcons.Filled.Clear, contentDescription = stringResource(R.string.clear_search))
                         }
                     }
                 } else null
@@ -492,7 +490,7 @@ private fun EmptyStateMessage(modifier: Modifier = Modifier) {
             modifier = Modifier.padding(bottom = 64.dp) // Offset from FABs
         ) {
             Icon(
-                imageVector = Icons.Default.PhotoLibrary,
+                imageVector = AppIcons.Filled.PhotoLibrary,
                 contentDescription = null,
                 modifier = Modifier.size(64.dp),
                 tint = MaterialTheme.colorScheme.surfaceVariant
@@ -525,7 +523,7 @@ private fun NoSearchResultsMessage(searchQuery: String, modifier: Modifier = Mod
             modifier = Modifier.padding(bottom = 64.dp) // Offset from FABs
         ) {
             Icon(
-                imageVector = Icons.Default.SearchOff,
+                imageVector = AppIcons.Filled.SearchOff,
                 contentDescription = null,
                 modifier = Modifier.size(64.dp),
                 tint = MaterialTheme.colorScheme.surfaceVariant
@@ -567,7 +565,7 @@ private fun DefaultTopAppBar(
                 state = rememberTooltipState()
             ) {
                 IconButton(onClick = onNavigateToDuplicates) {
-                    Icon(Icons.Default.ControlPointDuplicate, contentDescription = stringResource(R.string.find_duplicates))
+                    Icon(AppIcons.Filled.ControlPointDuplicate, contentDescription = stringResource(R.string.find_duplicates))
                 }
             }
 
@@ -578,7 +576,7 @@ private fun DefaultTopAppBar(
                     state = rememberTooltipState()
                 ) {
                     IconButton(onClick = { showSortMenu = true }) {
-                        Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = stringResource(R.string.sort))
+                        Icon(AppIcons.AutoMirrored.Filled.Sort, contentDescription = stringResource(R.string.sort))
                     }
                 }
                 DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
@@ -589,7 +587,7 @@ private fun DefaultTopAppBar(
                             showSortMenu = false
                         },
                         leadingIcon = {
-                            if (uiState.currentSortOption == FolderSortOption.ALPHABETICAL_ASC) Icon(Icons.Default.Check, null)
+                            if (uiState.currentSortOption == FolderSortOption.ALPHABETICAL_ASC) Icon(AppIcons.Filled.Check, null)
                         })
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.sort_name_za)) },
@@ -598,7 +596,7 @@ private fun DefaultTopAppBar(
                             showSortMenu = false
                         },
                         leadingIcon = {
-                            if (uiState.currentSortOption == FolderSortOption.ALPHABETICAL_DESC) Icon(Icons.Default.Check, null)
+                            if (uiState.currentSortOption == FolderSortOption.ALPHABETICAL_DESC) Icon(AppIcons.Filled.Check, null)
                         })
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.sort_size_largest)) },
@@ -607,7 +605,7 @@ private fun DefaultTopAppBar(
                             showSortMenu = false
                         },
                         leadingIcon = {
-                            if (uiState.currentSortOption == FolderSortOption.SIZE_DESC) Icon(Icons.Default.Check, null)
+                            if (uiState.currentSortOption == FolderSortOption.SIZE_DESC) Icon(AppIcons.Filled.Check, null)
                         })
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.sort_size_smallest)) },
@@ -616,7 +614,7 @@ private fun DefaultTopAppBar(
                             showSortMenu = false
                         },
                         leadingIcon = {
-                            if (uiState.currentSortOption == FolderSortOption.SIZE_ASC) Icon(Icons.Default.Check, null)
+                            if (uiState.currentSortOption == FolderSortOption.SIZE_ASC) Icon(AppIcons.Filled.Check, null)
                         })
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.sort_count_most)) },
@@ -625,7 +623,7 @@ private fun DefaultTopAppBar(
                             showSortMenu = false
                         },
                         leadingIcon = {
-                            if (uiState.currentSortOption == FolderSortOption.ITEM_COUNT_DESC) Icon(Icons.Default.Check, null)
+                            if (uiState.currentSortOption == FolderSortOption.ITEM_COUNT_DESC) Icon(AppIcons.Filled.Check, null)
                         })
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.sort_count_fewest)) },
@@ -634,7 +632,7 @@ private fun DefaultTopAppBar(
                             showSortMenu = false
                         },
                         leadingIcon = {
-                            if (uiState.currentSortOption == FolderSortOption.ITEM_COUNT_ASC) Icon(Icons.Default.Check, null)
+                            if (uiState.currentSortOption == FolderSortOption.ITEM_COUNT_ASC) Icon(AppIcons.Filled.Check, null)
                         })
                 }
             }
@@ -644,7 +642,7 @@ private fun DefaultTopAppBar(
                 state = rememberTooltipState()
             ) {
                 IconButton(onClick = onNavigateToStorage) {
-                    Icon(Icons.Default.Storage, contentDescription = stringResource(R.string.bonifica_storage_open))
+                    Icon(AppIcons.Filled.Storage, contentDescription = stringResource(R.string.bonifica_storage_open))
                 }
             }
             TooltipBox(
@@ -653,7 +651,7 @@ private fun DefaultTopAppBar(
                 state = rememberTooltipState()
             ) {
                 IconButton(onClick = onNavigateToTrash) {
-                    Icon(Icons.Default.DeleteOutline, contentDescription = stringResource(R.string.bonifica_trash_open))
+                    Icon(AppIcons.Filled.DeleteOutline, contentDescription = stringResource(R.string.bonifica_trash_open))
                 }
             }
             TooltipBox(
@@ -662,7 +660,7 @@ private fun DefaultTopAppBar(
                 state = rememberTooltipState()
             ) {
                 IconButton(onClick = onNavigateToSettings) {
-                    Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.settings))
+                    Icon(AppIcons.Filled.Settings, contentDescription = stringResource(R.string.settings))
                 }
             }
         }
@@ -688,7 +686,7 @@ private fun ContextualTopAppBar(
                 state = rememberTooltipState()
             ) {
                 IconButton(onClick = onClose) {
-                    Icon(Icons.Default.Close, contentDescription = stringResource(R.string.close_selection_mode))
+                    Icon(AppIcons.Filled.Close, contentDescription = stringResource(R.string.close_selection_mode))
                 }
             }
         },
@@ -700,7 +698,7 @@ private fun ContextualTopAppBar(
                     state = rememberTooltipState()
                 ) {
                     IconButton(onClick = onToggleFavorite) {
-                        Icon(Icons.Default.Star, contentDescription = stringResource(R.string.add_to_favorites))
+                        Icon(AppIcons.Filled.Star, contentDescription = stringResource(R.string.add_to_favorites))
                     }
                 }
             }
@@ -710,7 +708,7 @@ private fun ContextualTopAppBar(
                 state = rememberTooltipState()
             ) {
                 IconButton(onClick = onMarkAsSorted) {
-                    Icon(Icons.Default.CheckCircleOutline, contentDescription = stringResource(R.string.mark_as_sorted))
+                    Icon(AppIcons.Filled.CheckCircleOutline, contentDescription = stringResource(R.string.mark_as_sorted))
                 }
             }
             TooltipBox(
@@ -719,7 +717,7 @@ private fun ContextualTopAppBar(
                 state = rememberTooltipState()
             ) {
                 IconButton(onClick = onSelectAll) {
-                    Icon(Icons.Default.SelectAll, contentDescription = stringResource(R.string.select_all))
+                    Icon(AppIcons.Filled.SelectAll, contentDescription = stringResource(R.string.select_all))
                 }
             }
         },
@@ -789,7 +787,7 @@ private fun EnhancedFolderItem(
         ) {
             Box {
                 Icon(
-                    imageVector = Icons.Default.Folder,
+                    imageVector = AppIcons.Filled.Folder,
                     contentDescription = stringResource(R.string.cd_folder),
                     modifier = Modifier.size(24.dp),
                     tint = MaterialTheme.colorScheme.primary
@@ -818,10 +816,10 @@ private fun EnhancedFolderItem(
                 )
             }
             if (isFavorite) {
-                Icon(imageVector = Icons.Default.Star, contentDescription = stringResource(R.string.favorite), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 4.dp))
+                Icon(imageVector = AppIcons.Filled.Star, contentDescription = stringResource(R.string.favorite), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 4.dp))
             }
             if (isRecursiveRoot) {
-                Icon(imageVector = Icons.Default.AccountTree, contentDescription = stringResource(R.string.includes_subfolders), tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f), modifier = Modifier.padding(horizontal = 4.dp))
+                Icon(imageVector = AppIcons.Filled.AccountTree, contentDescription = stringResource(R.string.includes_subfolders), tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f), modifier = Modifier.padding(horizontal = 4.dp))
             }
 
             if (!isContextualMode) {
@@ -832,7 +830,7 @@ private fun EnhancedFolderItem(
                         state = rememberTooltipState()
                     ) {
                         IconButton(onClick = { showContextMenu = true }) {
-                            Icon(Icons.Default.MoreVert, stringResource(R.string.more_options))
+                            Icon(AppIcons.Filled.MoreVert, stringResource(R.string.more_options))
                         }
                     }
                     AppDropdownMenu(
@@ -845,7 +843,7 @@ private fun EnhancedFolderItem(
                                 onRename()
                                 showContextMenu = false
                             },
-                            leadingIcon = { Icon(Icons.Default.Edit, null) }
+                            leadingIcon = { Icon(AppIcons.Filled.Edit, null) }
                         )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.move_to_ellipsis)) },
@@ -853,7 +851,7 @@ private fun EnhancedFolderItem(
                                 onMove()
                                 showContextMenu = false
                             },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, null) }
+                            leadingIcon = { Icon(AppIcons.AutoMirrored.Filled.DriveFileMove, null) }
                         )
                         DropdownMenuItem(
                             text = {
@@ -867,7 +865,7 @@ private fun EnhancedFolderItem(
                                 }
                                 showContextMenu = false
                             },
-                            leadingIcon = { Icon(Icons.Default.AccountTree, null) }
+                            leadingIcon = { Icon(AppIcons.Filled.AccountTree, null) }
                         )
                         if (!folder.isSystemFolder) {
                             DropdownMenuItem(
@@ -877,7 +875,7 @@ private fun EnhancedFolderItem(
                                     showContextMenu = false
                                 },
                                 leadingIcon = {
-                                    val icon = if (isFavorite) Icons.Default.StarOutline else Icons.Default.Star
+                                    val icon = if (isFavorite) AppIcons.Filled.StarOutline else AppIcons.Filled.Star
                                     Icon(icon, null)
                                 }
                             )
@@ -889,7 +887,7 @@ private fun EnhancedFolderItem(
                                 onMarkAsSorted()
                                 showContextMenu = false
                             },
-                            leadingIcon = { Icon(Icons.Default.CheckCircleOutline, null, tint = MaterialTheme.colorScheme.error) }
+                            leadingIcon = { Icon(AppIcons.Filled.CheckCircleOutline, null, tint = MaterialTheme.colorScheme.error) }
                         )
                     }
                 }

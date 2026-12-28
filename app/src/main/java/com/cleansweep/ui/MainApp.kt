@@ -17,9 +17,9 @@
 
 package com.cleansweep.ui
 
+import com.cleansweep.ui.icons.AppIcons
+
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.*
 import androidx.compose.material3.windowsizeclass.WindowSizeClass
 import androidx.compose.runtime.*
@@ -122,7 +122,7 @@ fun PermissionRequiredScreen() {
         verticalArrangement = Arrangement.Center
     ) {
         Icon(
-            imageVector = Icons.Default.Storage,
+            imageVector = AppIcons.Filled.Storage,
             contentDescription = null,
             modifier = Modifier.size(72.dp),
             tint = MaterialTheme.colorScheme.primary

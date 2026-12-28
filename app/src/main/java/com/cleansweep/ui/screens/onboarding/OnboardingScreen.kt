@@ -17,6 +17,8 @@
 
 package com.cleansweep.ui.screens.onboarding
 
+import com.cleansweep.ui.icons.AppIcons
+
 import android.Manifest
 import android.os.Build
 import android.util.Log
@@ -27,8 +29,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -42,7 +42,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
-import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.cleansweep.R
 import com.cleansweep.ui.components.AppDialog
 import com.cleansweep.ui.components.rememberReduceMotion
@@ -57,7 +56,7 @@ data class OnboardingPage(
     val primaryColor: Color = Color.Unspecified
 )
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalPermissionsApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun OnboardingScreen(
     onComplete: () -> Unit,
@@ -67,32 +66,32 @@ fun OnboardingScreen(
         OnboardingPage(
             titleRes = R.string.onboarding_p1_title,
             descriptionRes = R.string.onboarding_p1_desc,
-            icon = Icons.Default.PhotoLibrary
+            icon = AppIcons.Filled.PhotoLibrary
         ),
         OnboardingPage(
             titleRes = R.string.onboarding_p2_title,
             descriptionRes = R.string.onboarding_p2_desc,
-            icon = Icons.Default.SwapHoriz
+            icon = AppIcons.Filled.SwapHoriz
         ),
         OnboardingPage(
             titleRes = R.string.onboarding_p3_title,
             descriptionRes = R.string.onboarding_p3_desc,
-            icon = Icons.Default.FolderOpen
+            icon = AppIcons.Filled.FolderOpen
         ),
         OnboardingPage(
             titleRes = R.string.onboarding_p4_title,
             descriptionRes = R.string.onboarding_p4_desc,
-            icon = Icons.Default.ControlPointDuplicate
+            icon = AppIcons.Filled.ControlPointDuplicate
         ),
         OnboardingPage(
             titleRes = R.string.onboarding_p5_title,
             descriptionRes = R.string.onboarding_p5_desc,
-            icon = Icons.Default.VideoLibrary
+            icon = AppIcons.Filled.VideoLibrary
         ),
         OnboardingPage(
             titleRes = R.string.onboarding_p6_title,
             descriptionRes = R.string.onboarding_p6_desc,
-            icon = Icons.Default.Speed
+            icon = AppIcons.Filled.Speed
         )
     )
 
@@ -458,7 +457,7 @@ private fun PermissionRequiredScreen(
             verticalArrangement = Arrangement.Center
         ) {
             Icon(
-                imageVector = Icons.Default.Storage,
+                imageVector = AppIcons.Filled.Storage,
                 contentDescription = null,
                 modifier = Modifier.size(72.dp),
                 tint = MaterialTheme.colorScheme.primary

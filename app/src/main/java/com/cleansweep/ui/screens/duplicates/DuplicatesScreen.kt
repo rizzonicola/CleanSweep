@@ -17,6 +17,8 @@
 
 package com.cleansweep.ui.screens.duplicates
 
+import com.cleansweep.ui.icons.AppIcons
+
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -48,11 +50,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.ViewList
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -220,7 +217,7 @@ fun DuplicatesScreen(
                         state = rememberTooltipState()
                     ) {
                         IconButton(onClick = onNavigateUp) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.navigate_back))
+                            Icon(AppIcons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.navigate_back))
                         }
                     }
                 },
@@ -242,7 +239,7 @@ fun DuplicatesScreen(
                                     // never bypass this destructive action.
                                     showConfirmDeleteAllExactDialog = true
                                 }) {
-                                    Icon(Icons.Outlined.DeleteSweep, contentDescription = stringResource(R.string.delete_all_exact_duplicates), tint = MaterialTheme.colorScheme.error)
+                                    Icon(AppIcons.Outlined.DeleteSweep, contentDescription = stringResource(R.string.delete_all_exact_duplicates), tint = MaterialTheme.colorScheme.error)
                                 }
                             }
                         }
@@ -256,7 +253,7 @@ fun DuplicatesScreen(
                             state = rememberTooltipState()
                         ) {
                             IconButton(onClick = viewModel::resetToIdle) {
-                                Icon(Icons.Outlined.Cached, contentDescription = stringResource(R.string.new_scan))
+                                Icon(AppIcons.Outlined.Cached, contentDescription = stringResource(R.string.new_scan))
                             }
                         }
                     }
@@ -270,7 +267,7 @@ fun DuplicatesScreen(
                             state = rememberTooltipState()
                         ) {
                             IconButton(onClick = viewModel::cycleGridViewZoom) {
-                                Icon(Icons.Outlined.ZoomIn, contentDescription = stringResource(R.string.change_grid_columns))
+                                Icon(AppIcons.Outlined.ZoomIn, contentDescription = stringResource(R.string.change_grid_columns))
                             }
                         }
                     }
@@ -285,7 +282,7 @@ fun DuplicatesScreen(
                         ) {
                             IconButton(onClick = viewModel::toggleResultViewMode) {
                                 Icon(
-                                    imageVector = if (uiState.resultViewMode == ResultViewMode.LIST) Icons.Outlined.ViewModule else Icons.AutoMirrored.Outlined.ViewList,
+                                    imageVector = if (uiState.resultViewMode == ResultViewMode.LIST) AppIcons.Outlined.ViewModule else AppIcons.AutoMirrored.Outlined.ViewList,
                                     contentDescription = stringResource(R.string.toggle_view_mode)
                                 )
                             }
@@ -402,7 +399,7 @@ fun GroupDetailsScreen(
                         state = rememberTooltipState()
                     ) {
                         IconButton(onClick = onNavigateUp) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
+                            Icon(AppIcons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
                         }
                     }
                 },
@@ -417,7 +414,7 @@ fun GroupDetailsScreen(
                             state = rememberTooltipState()
                         ) {
                             IconButton(onClick = viewModel::cycleDetailViewZoom) {
-                                Icon(Icons.Outlined.ZoomIn, contentDescription = stringResource(R.string.change_layout_columns))
+                                Icon(AppIcons.Outlined.ZoomIn, contentDescription = stringResource(R.string.change_layout_columns))
                             }
                         }
                         var showMenu by remember { mutableStateOf(false) }
@@ -431,7 +428,7 @@ fun GroupDetailsScreen(
                                 state = rememberTooltipState()
                             ) {
                                 IconButton(onClick = { showMenu = true }) {
-                                    Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.more_options))
+                                    Icon(AppIcons.Filled.MoreVert, contentDescription = stringResource(R.string.more_options))
                                 }
                             }
                             DropdownMenu(
@@ -477,7 +474,7 @@ fun GroupDetailsScreen(
                     isDeleting = uiState.isDeleting,
                     onDeleteClick = onNavigateUp,
                     actionButtonText = stringResource(R.string.done),
-                    actionButtonIcon = Icons.Default.Check
+                    actionButtonIcon = AppIcons.Filled.Check
                 )
             }
         }
@@ -616,7 +613,7 @@ private fun IdleView(
                 ScanTypeSelectorRow(
                     stringResource(R.string.scan_exact_duplicates_title),
                     stringResource(R.string.scan_exact_duplicates_desc),
-                    Icons.Outlined.ContentCopy,
+                    AppIcons.Outlined.ContentCopy,
                     scanForExact,
                     onToggleExact
                 )
@@ -628,7 +625,7 @@ private fun IdleView(
                 ScanTypeSelectorRow(
                     stringResource(R.string.scan_similar_media_title),
                     stringResource(R.string.scan_similar_media_desc),
-                    Icons.Outlined.PhotoLibrary,
+                    AppIcons.Outlined.PhotoLibrary,
                     scanForSimilar,
                     onToggleSimilar
                 )
@@ -642,7 +639,7 @@ private fun IdleView(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
             ) {
                 Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Info, contentDescription = stringResource(R.string.info_icon_desc), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                    Icon(AppIcons.Filled.Info, contentDescription = stringResource(R.string.info_icon_desc), tint = MaterialTheme.colorScheme.onSecondaryContainer)
                     Spacer(Modifier.width(12.dp))
                     Text(
                         stringResource(R.string.scan_first_time_note),
@@ -703,7 +700,7 @@ fun ScanScopeInfoCard(
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        imageVector = Icons.Default.FilterAlt,
+                        imageVector = AppIcons.Filled.FilterAlt,
                         contentDescription = stringResource(R.string.scan_filter_active),
                         tint = MaterialTheme.colorScheme.onTertiaryContainer
                     )
@@ -716,7 +713,7 @@ fun ScanScopeInfoCard(
                         modifier = Modifier.weight(1f)
                     )
                     Icon(
-                        imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        imageVector = if (expanded) AppIcons.Filled.ExpandLess else AppIcons.Filled.ExpandMore,
                         contentDescription = if (expanded) stringResource(R.string.collapse) else stringResource(R.string.expand),
                         tint = MaterialTheme.colorScheme.onTertiaryContainer
                     )
@@ -894,7 +891,7 @@ private fun StaleResultsWarningCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = Icons.Default.History,
+                        imageVector = AppIcons.Filled.History,
                         contentDescription = stringResource(R.string.warning),
                         tint = MaterialTheme.colorScheme.onTertiaryContainer
                     )
@@ -922,7 +919,7 @@ private fun StaleResultsWarningCard(
                 ) {
                     IconButton(onClick = onDismiss) {
                         Icon(
-                            imageVector = Icons.Default.Close,
+                            imageVector = AppIcons.Filled.Close,
                             contentDescription = stringResource(R.string.dismiss_warning),
                             tint = MaterialTheme.colorScheme.onTertiaryContainer
                         )
@@ -969,7 +966,7 @@ private fun UnscannableFilesSummaryCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = Icons.Default.Warning,
+                    imageVector = AppIcons.Filled.Warning,
                     contentDescription = stringResource(R.string.warning),
                     tint = MaterialTheme.colorScheme.onTertiaryContainer
                 )
@@ -998,7 +995,7 @@ private fun UnscannableFilesSummaryCard(
             ) {
                 IconButton(onClick = onDismiss) {
                     Icon(
-                        imageVector = Icons.Default.Close,
+                        imageVector = AppIcons.Filled.Close,
                         contentDescription = stringResource(R.string.dismiss_warning),
                         tint = MaterialTheme.colorScheme.onTertiaryContainer
                     )
@@ -1335,7 +1332,7 @@ private fun GridGroupCard(
 
             if (group.items.first().isVideo) {
                 Icon(
-                    imageVector = Icons.Default.Videocam,
+                    imageVector = AppIcons.Filled.Videocam,
                     contentDescription = stringResource(R.string.video),
                     tint = Color.White,
                     modifier = Modifier
@@ -1367,7 +1364,7 @@ private fun GridGroupCard(
                 )
             }
             val (overlayColor, icon) = when (selectionState) {
-                SelectionState.ALL -> MaterialTheme.colorScheme.primary.copy(alpha = 0.4f) to Icons.Filled.CheckCircle
+                SelectionState.ALL -> MaterialTheme.colorScheme.primary.copy(alpha = 0.4f) to AppIcons.Filled.CheckCircle
                 SelectionState.PARTIAL -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f) to null
                 SelectionState.NONE -> Color.Transparent to null
             }
@@ -1411,13 +1408,13 @@ private fun GridGroupCard(
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.flag_as_incorrect)) },
                         onClick = { onFlagAsIncorrect(group); showMenu = false },
-                        leadingIcon = { Icon(Icons.Default.NotInterested, contentDescription = null) }
+                        leadingIcon = { Icon(AppIcons.Filled.NotInterested, contentDescription = null) }
                     )
                 }
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.hide_group)) },
                     onClick = { onHideGroup(group); showMenu = false },
-                    leadingIcon = { Icon(Icons.Default.VisibilityOff, contentDescription = null) }
+                    leadingIcon = { Icon(AppIcons.Filled.VisibilityOff, contentDescription = null) }
                 )
             }
         }
@@ -1467,7 +1464,7 @@ private fun DuplicateGroupCard(
                         state = rememberTooltipState()
                     ) {
                         IconButton(onClick = { showMenu = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.more_options))
+                            Icon(AppIcons.Filled.MoreVert, contentDescription = stringResource(R.string.more_options))
                         }
                     }
                     DropdownMenu(
@@ -1477,7 +1474,7 @@ private fun DuplicateGroupCard(
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.hide_group)) },
                             onClick = { onHideGroup(group); showMenu = false },
-                            leadingIcon = { Icon(Icons.Default.VisibilityOff, contentDescription = null) }
+                            leadingIcon = { Icon(AppIcons.Filled.VisibilityOff, contentDescription = null) }
                         )
                     }
                 }
@@ -1568,7 +1565,7 @@ private fun SimilarMediaGroupCard(
                         state = rememberTooltipState()
                     ) {
                         IconButton(onClick = { showMenu = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.more_options))
+                            Icon(AppIcons.Filled.MoreVert, contentDescription = stringResource(R.string.more_options))
                         }
                     }
                     DropdownMenu(
@@ -1578,12 +1575,12 @@ private fun SimilarMediaGroupCard(
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.flag_as_incorrect)) },
                             onClick = { onFlagAsIncorrect(group); showMenu = false },
-                            leadingIcon = { Icon(Icons.Default.NotInterested, contentDescription = null) }
+                            leadingIcon = { Icon(AppIcons.Filled.NotInterested, contentDescription = null) }
                         )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.hide_group)) },
                             onClick = { onHideGroup(group); showMenu = false },
-                            leadingIcon = { Icon(Icons.Default.VisibilityOff, contentDescription = null) }
+                            leadingIcon = { Icon(AppIcons.Filled.VisibilityOff, contentDescription = null) }
                         )
                     }
                 }
@@ -1676,7 +1673,7 @@ private fun MediaItemRow(
             )
             if (item.isVideo) {
                 Icon(
-                    imageVector = Icons.Default.Videocam,
+                    imageVector = AppIcons.Filled.Videocam,
                     contentDescription = stringResource(R.string.video),
                     tint = Color.White,
                     modifier = Modifier
@@ -1689,7 +1686,7 @@ private fun MediaItemRow(
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.open)) },
                     onClick = { onOpenFile(); showMenu = false },
-                    leadingIcon = { Icon(Icons.Default.OpenInFull, null) }
+                    leadingIcon = { Icon(AppIcons.Filled.OpenInFull, null) }
                 )
             }
         }
@@ -1710,7 +1707,7 @@ private fun BottomActionBar(
     isDeleting: Boolean,
     onDeleteClick: () -> Unit,
     actionButtonText: String = stringResource(R.string.delete),
-    actionButtonIcon: ImageVector = Icons.Default.Delete
+    actionButtonIcon: ImageVector = AppIcons.Filled.Delete
 ) {
     val context = LocalContext.current
     val isGestureMode = rememberIsUsingGestureNavigation()
@@ -1805,7 +1802,7 @@ private fun DetailImageCard(
                         onOpenFile()
                         showMenu = false
                     },
-                    leadingIcon = { Icon(Icons.Default.OpenInFull, contentDescription = null) }
+                    leadingIcon = { Icon(AppIcons.Filled.OpenInFull, contentDescription = null) }
                 )
             }
 
@@ -1814,7 +1811,7 @@ private fun DetailImageCard(
 
             if (item.isVideo) {
                 Icon(
-                    imageVector = Icons.Default.Videocam,
+                    imageVector = AppIcons.Filled.Videocam,
                     contentDescription = stringResource(R.string.video),
                     tint = Color.White,
                     modifier = Modifier

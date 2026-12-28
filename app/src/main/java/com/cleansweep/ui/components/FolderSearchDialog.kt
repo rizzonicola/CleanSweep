@@ -17,6 +17,8 @@
 
 package com.cleansweep.ui.components
 
+import com.cleansweep.ui.icons.AppIcons
+
 import com.cleansweep.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.animateContentSize
@@ -30,8 +32,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -163,7 +163,7 @@ fun FolderSearchDialog(
                                                     .padding(vertical = 12.dp),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.padding(end = 12.dp))
+                                                Icon(AppIcons.Filled.Folder, contentDescription = null, modifier = Modifier.padding(end = 12.dp))
                                                 Column {
                                                     Text(text = name, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                                     Text(text = displayPath, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)

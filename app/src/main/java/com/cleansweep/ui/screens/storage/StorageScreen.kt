@@ -10,6 +10,8 @@
 
 package com.cleansweep.ui.screens.storage
 
+import com.cleansweep.ui.icons.AppIcons
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -28,13 +30,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.InsertDriveFile
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -105,7 +100,7 @@ fun StorageScreen(
                         },
                     ) {
                         Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
+                            AppIcons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(
                                 if (state.pathStack.size > 1) {
                                     R.string.bonifica_storage_up
@@ -119,7 +114,7 @@ fun StorageScreen(
                 actions = {
                     IconButton(onClick = viewModel::scan, enabled = !state.loading) {
                         Icon(
-                            Icons.Filled.Refresh,
+                            AppIcons.Filled.Refresh,
                             contentDescription = stringResource(R.string.bonifica_storage_rescan),
                         )
                     }
@@ -176,7 +171,7 @@ fun StorageScreen(
                         shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
                         icon = {
                             Icon(
-                                Icons.Filled.GridView,
+                                AppIcons.Filled.GridView,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
                             )
@@ -188,7 +183,7 @@ fun StorageScreen(
                         shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
                         icon = {
                             Icon(
-                                Icons.AutoMirrored.Filled.List,
+                                AppIcons.AutoMirrored.Filled.List,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
                             )
@@ -361,7 +356,7 @@ private fun StorageList(
             ListItem(
                 leadingContent = {
                     Icon(
-                        Icons.Filled.Folder,
+                        AppIcons.Filled.Folder,
                         contentDescription = stringResource(R.string.bonifica_folder),
                     )
                 },
@@ -387,7 +382,7 @@ private fun StorageList(
         items(node.files, key = { "f:" + it.path }) { file ->
             ListItem(
                 leadingContent = {
-                    Icon(Icons.Filled.InsertDriveFile, contentDescription = null)
+                    Icon(AppIcons.Filled.InsertDriveFile, contentDescription = null)
                 },
                 headlineContent = {
                     Text(

@@ -17,6 +17,8 @@
 
 package com.cleansweep.ui.screens.swiper
 
+import com.cleansweep.ui.icons.AppIcons
+
 import com.cleansweep.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.background
@@ -29,8 +31,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -245,7 +245,7 @@ fun AddTargetFolderDialog(
                                                     .padding(vertical = 8.dp),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
+                                                Icon(AppIcons.Filled.Folder, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
                                                 Text(
                                                     text = getFormattedPath(path),
                                                     style = MaterialTheme.typography.bodySmall,

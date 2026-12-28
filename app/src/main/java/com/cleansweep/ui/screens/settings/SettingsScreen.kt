@@ -17,6 +17,8 @@
 
 package com.cleansweep.ui.screens.settings
 
+import com.cleansweep.ui.icons.AppIcons
+
 import com.cleansweep.util.Formatters
 import android.content.ActivityNotFoundException
 import android.content.ClipData
@@ -43,17 +45,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -347,7 +338,7 @@ fun SettingsScreen(
                 navigationIcon = {
                     IconButton(onClick = onNavigateUp) {
                         Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
+                            AppIcons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.navigate_back)
                         )
                     }
@@ -355,7 +346,7 @@ fun SettingsScreen(
                 actions = {
                     IconButton(onClick = viewModel::toggleSearch) {
                         Icon(
-                            imageVector = if (uiState.isSearchActive) Icons.Default.Clear else Icons.Default.Search,
+                            imageVector = if (uiState.isSearchActive) AppIcons.Filled.Clear else AppIcons.Filled.Search,
                             contentDescription = if (uiState.isSearchActive) stringResource(R.string.close_search) else stringResource(R.string.search_settings_icon_desc)
                         )
                     }
@@ -720,7 +711,7 @@ fun SettingsScreen(
                                     )
                                 }
                                 Icon(
-                                    imageVector = Icons.Default.Warning,
+                                    imageVector = AppIcons.Filled.Warning,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1122,7 +1113,7 @@ private fun DuplicateScanScopeManagementDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(vertical = 4.dp)
                         ) {
-                            Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(24.dp))
+                            Icon(AppIcons.Filled.Folder, contentDescription = null, modifier = Modifier.size(24.dp))
                             Spacer(Modifier.width(12.dp))
                             Text(
                                 text = ".../${path.takeLast(35)}",
@@ -1130,7 +1121,7 @@ private fun DuplicateScanScopeManagementDialog(
                                 modifier = Modifier.weight(1f)
                             )
                             IconButton(onClick = { onRemoveFolder(path) }) {
-                                Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.delete))
+                                Icon(AppIcons.Filled.Delete, contentDescription = stringResource(R.string.delete))
                             }
                         }
                     }
@@ -1139,7 +1130,7 @@ private fun DuplicateScanScopeManagementDialog(
         },
         buttons = {
             OutlinedButton(onClick = onAddFolder) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(AppIcons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.add_folder))
             }
@@ -1303,7 +1294,7 @@ private fun MediaIndexingStatusItem(
             if (isStatusLoading || isScanning) {
                 CircularProgressIndicator(modifier = Modifier.size(24.dp))
             } else {
-                Icon(Icons.Default.Info, contentDescription = null)
+                Icon(AppIcons.Filled.Info, contentDescription = null)
             }
         },
         trailingContent = {
@@ -1317,7 +1308,7 @@ private fun MediaIndexingStatusItem(
                 },
                 enabled = !isScanning && !isStatusLoading
             ) {
-                Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.refresh_scan_icon_desc))
+                Icon(AppIcons.Filled.Refresh, contentDescription = stringResource(R.string.refresh_scan_icon_desc))
             }
         },
         modifier = Modifier.padding(vertical = 8.dp)
@@ -1650,7 +1641,7 @@ private fun DefaultAlbumLocationSetting(
             onClick = { viewModel.showDefaultPathSearchDialog() },
             modifier = Modifier.fillMaxWidth()
         ) {
-            Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(AppIcons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
             Text(stringResource(R.string.search_custom_folder))
         }
@@ -1705,7 +1696,7 @@ private fun ForgetSortedMediaSetting(viewModel: SettingsViewModel) {
             onClick = { viewModel.showForgetMediaSearchDialog() },
             modifier = Modifier.fillMaxWidth()
         ) {
-            Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(AppIcons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
             Text(stringResource(R.string.select_folder_to_forget))
         }
@@ -1910,7 +1901,7 @@ private fun FundingDialog(onDismiss: () -> Unit) {
                                 Text(text = option.network, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(text = option.address, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
-                            Icon(Icons.Default.ContentCopy, contentDescription = stringResource(R.string.copy_address_icon_desc), tint = MaterialTheme.colorScheme.primary)
+                            Icon(AppIcons.Filled.ContentCopy, contentDescription = stringResource(R.string.copy_address_icon_desc), tint = MaterialTheme.colorScheme.primary)
                         }
                         HorizontalDivider()
                     }
