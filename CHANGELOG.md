@@ -3,6 +3,14 @@
 Tutte le modifiche rilevanti di questo fork sono registrate qui.
 Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
+## [1.0.2] — 28 dicembre 2026
+
+Redesign stile Sponge/Cleanify (versionCode 4): scelta iniziale sessione
+per mese o per cartella con filtri e ordinamento, striscia miniature con
+stato decisioni e salto indietro, review finale con esclusioni prima di
+applicare, default cestino e definitiva solo con conferma esplicita,
+tema dark teal. Audit sicurezza/prestazioni/pulizia/stabilita' applicati.
+
 ## [1.0.1] — 28 dicembre 2026
 
 Prima release pubblicata del fork bonificato:
