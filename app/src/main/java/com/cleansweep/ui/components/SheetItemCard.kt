@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
@@ -54,11 +55,19 @@ fun SheetItemCard(
                 .size(size * if (viewMode == SummaryViewMode.LIST) 1f else 0.78f)
                 .padding(0.dp)
         ) {
-            AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
+            val context = LocalContext.current
+            val density = LocalDensity.current
+            val cardSize = size * if (viewMode == SummaryViewMode.LIST) 1f else 0.78f
+            val thumbnailPx = with(density) { cardSize.roundToPx() }
+            val thumbnailRequest = remember(item.uri, context, thumbnailPx) {
+                ImageRequest.Builder(context)
                     .data(item.uri)
-                    .crossfade(true)
-                    .build(),
+                    .size(thumbnailPx, thumbnailPx)
+                    .crossfade(false)
+                    .build()
+            }
+            AsyncImage(
+                model = thumbnailRequest,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()

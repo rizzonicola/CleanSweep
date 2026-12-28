@@ -22,6 +22,8 @@ import com.cleansweep.ui.icons.AppIcons
 import android.annotation.SuppressLint
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -34,16 +36,55 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cleansweep.R
 import com.cleansweep.data.repository.SummaryViewMode
 import com.cleansweep.ui.components.FastScrollbar
 import com.cleansweep.ui.components.SheetItemCard
+import com.cleansweep.util.Formatters
 import com.cleansweep.util.rememberIsUsingGestureNavigation
 import kotlin.math.ceil
 
+/** Items currently selected for deletion, one entry per file. */
+private fun selectedDeleteChanges(toDelete: List<PendingChange>): List<PendingChange> =
+    toDelete.distinctBy { it.item.id }
+
+/**
+ * Deletions that would actually be permanent if the user picks that mode:
+ * plain deletes only. Screenshot-conversion originals (Screenshot /
+ * ScreenshotAndDelete) always go to the trash, mirroring applyChanges.
+ */
+private fun permanentEligibleChanges(
+    pendingChanges: List<PendingChange>,
+    toDelete: List<PendingChange>
+): List<PendingChange> {
+    val conversionItemIds = pendingChanges
+        .filter {
+            it.action is SwiperAction.Screenshot || it.action is SwiperAction.ScreenshotAndDelete
+        }
+        .map { it.item.id }
+        .toSet()
+    return toDelete
+        .filter { it.action is SwiperAction.Delete && it.item.id !in conversionItemIds }
+        .distinctBy { it.item.id }
+}
+
+/**
+ * Review sheet. [onConfirm] receives whether deletions are permanent:
+ * false (the default choice) moves them to the trash, true deletes them
+ * permanently and is only delivered after an explicit confirmation dialog
+ * naming how many items will be permanently deleted.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SummarySheet(
@@ -55,7 +96,7 @@ fun SummarySheet(
     isApplyingChanges: Boolean,
     folderIdNameMap: Map<String, String>,
     onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
+    onConfirm: (permanentDelete: Boolean) -> Unit,
     onResetChanges: () -> Unit,
     onRevertChange: (PendingChange) -> Unit,
     viewMode: SummaryViewMode = SummaryViewMode.LIST,
@@ -67,6 +108,14 @@ fun SummarySheet(
     onDynamicHeightChange: (Boolean) -> Unit = {}
 ) {
     var showConfirmDialog by remember { mutableStateOf(false) }
+    var showPermanentConfirmDialog by remember { mutableStateOf(false) }
+    // Trash is the default; permanent must be picked explicitly every time
+    // the sheet is opened.
+    var permanentDelete by remember { mutableStateOf(false) }
+
+    val permanentEligible = permanentEligibleChanges(pendingChanges, toDelete)
+    val effectivePermanentDelete = permanentDelete && permanentEligible.isNotEmpty()
+    val hasScreenshotOriginals = selectedDeleteChanges(toDelete).size > permanentEligible.size
 
     if (showConfirmDialog) {
         AlertDialog(
@@ -76,13 +125,55 @@ fun SummarySheet(
             confirmButton = {
                 Button(onClick = {
                     showConfirmDialog = false
-                    onConfirm()
+                    onConfirm(false)
                 }) {
                     Text(applyChangesButtonLabel)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showConfirmDialog = false }) {
+                    Text(cancelChangesButtonLabel)
+                }
+            }
+        )
+    }
+
+    if (showPermanentConfirmDialog) {
+        val permanentBytes = permanentEligible.sumOf { it.item.size }
+        AlertDialog(
+            onDismissRequest = { showPermanentConfirmDialog = false },
+            title = { Text(stringResource(R.string.review_permanent_confirm_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        pluralStringResource(
+                            R.plurals.review_permanent_confirm_body,
+                            permanentEligible.size,
+                            permanentEligible.size,
+                            Formatters.fileSize(permanentBytes)
+                        )
+                    )
+                    if (hasScreenshotOriginals) {
+                        Text(stringResource(R.string.review_screenshot_originals_trash_note))
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showPermanentConfirmDialog = false
+                        onConfirm(true)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text(stringResource(R.string.review_delete_mode_permanent))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPermanentConfirmDialog = false }) {
                     Text(cancelChangesButtonLabel)
                 }
             }
@@ -100,9 +191,15 @@ fun SummarySheet(
         viewMode = viewMode,
         onToggleViewMode = onToggleViewMode,
         onDismiss = onDismiss,
-        onConfirm = {
+        permanentDelete = effectivePermanentDelete,
+        onPermanentDeleteChange = { permanentDelete = it },
+        onApplyClick = {
             if (pendingChanges.isNotEmpty()) {
-                showConfirmDialog = true
+                if (effectivePermanentDelete) {
+                    showPermanentConfirmDialog = true
+                } else {
+                    showConfirmDialog = true
+                }
             }
         },
         onResetChanges = onResetChanges,
@@ -145,6 +242,159 @@ private fun RevertableSheetItemCard(
     }
 }
 
+/**
+ * Trash (default) vs permanent deletion choice, with the count and total
+ * size of the items currently selected for deletion.
+ */
+@Composable
+private fun DeleteModeSelector(
+    permanentDelete: Boolean,
+    permanentEligibleCount: Int,
+    selectedCount: Int,
+    selectedBytes: Long,
+    hasScreenshotOriginals: Boolean,
+    enabled: Boolean,
+    onPermanentDeleteChange: (Boolean) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.review_delete_mode_title),
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.semantics { heading() }
+        )
+        Column(modifier = Modifier.selectableGroup()) {
+            DeleteModeOption(
+                selected = !permanentDelete,
+                enabled = enabled,
+                title = stringResource(R.string.review_delete_mode_trash),
+                description = stringResource(R.string.review_delete_mode_trash_desc),
+                onClick = { onPermanentDeleteChange(false) }
+            )
+            DeleteModeOption(
+                selected = permanentDelete,
+                // Nothing here can be deleted permanently (e.g. only
+                // screenshot originals, which always go to the trash).
+                enabled = enabled && permanentEligibleCount > 0,
+                title = stringResource(R.string.review_delete_mode_permanent),
+                description = stringResource(R.string.review_delete_mode_permanent_desc),
+                onClick = { onPermanentDeleteChange(true) }
+            )
+        }
+        Text(
+            text = pluralStringResource(
+                R.plurals.review_selected_for_deletion,
+                selectedCount,
+                selectedCount,
+                Formatters.fileSize(selectedBytes)
+            ),
+            style = MaterialTheme.typography.bodyMedium
+        )
+        if (hasScreenshotOriginals) {
+            Text(
+                text = stringResource(R.string.review_screenshot_originals_trash_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun DeleteModeOption(
+    selected: Boolean,
+    enabled: Boolean,
+    title: String,
+    description: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .semantics(mergeDescendants = true) {}
+            .selectable(
+                selected = selected,
+                enabled = enabled,
+                role = Role.RadioButton,
+                onClick = onClick
+            )
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RadioButton(selected = selected, onClick = null, enabled = enabled)
+        Spacer(modifier = Modifier.width(8.dp))
+        Column {
+            Text(text = title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+/**
+ * One item in the to-delete grid. The checkbox starts checked; unchecking
+ * it deselects the item by reverting its pending change ([onDeselect]),
+ * which removes it from the review.
+ */
+@Composable
+private fun DeleteReviewCell(
+    change: PendingChange,
+    enabled: Boolean,
+    onDeselect: () -> Unit
+) {
+    val deselectLabel = stringResource(R.string.review_deselect_item, change.item.displayName)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Box {
+            SheetItemCard(
+                item = change.item,
+                viewMode = SummaryViewMode.GRID,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Checkbox(
+                checked = true,
+                onCheckedChange = { checked -> if (!checked) onDeselect() },
+                enabled = enabled,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .background(
+                        MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                        CircleShape
+                    )
+                    // Keep the checked state explicit alongside the label:
+                    // a bare contentDescription can mask the toggle state
+                    // in TalkBack announcements.
+                    .semantics {
+                        contentDescription = deselectLabel
+                        toggleableState = ToggleableState.On
+                    }
+            )
+        }
+        Text(
+            text = change.item.displayName,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+        Text(
+            text = Formatters.fileSize(change.item.size),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
+    }
+}
+
 private const val LIST_MODE_THRESHOLD = 8
 private const val GRID_MODE_THRESHOLD = 8
 private const val COMPACT_MODE_THRESHOLD = 9
@@ -161,25 +411,26 @@ private fun calculateRowCount(
     var rowCount: Double = 0.0
 
     if (groupedMoves.isNotEmpty()) rowCount += groupedMoves.size * 0.5
-    if (toDelete.isNotEmpty()) rowCount += 0.5
+    // Delete-mode selector plus the to-delete header.
+    if (toDelete.isNotEmpty()) rowCount += 2.5
     if (toKeep.isNotEmpty()) rowCount += 0.5
     if (toConvert.isNotEmpty()) rowCount += 0.5
 
+    // The to-delete section is always a 4-column grid, whatever the view mode.
+    rowCount += ceil(toDelete.size / 4.0)
     when (viewMode) {
         SummaryViewMode.LIST -> {
-            rowCount += pendingChanges.size
+            rowCount += (pendingChanges.size - toDelete.size).coerceAtLeast(0)
         }
         SummaryViewMode.GRID -> {
             val columns = 4.0
             groupedMoves.forEach { (_, changes) -> rowCount += ceil(changes.size / columns) }
-            rowCount += ceil(toDelete.size / columns)
             rowCount += ceil(toKeep.size / columns)
             rowCount += ceil(toConvert.size / columns)
         }
         SummaryViewMode.COMPACT -> {
             val columns = 8.0
             groupedMoves.forEach { (_, changes) -> rowCount += ceil(changes.size / columns) }
-            rowCount += ceil(toDelete.size / columns)
             rowCount += ceil(toKeep.size / columns)
             rowCount += ceil(toConvert.size / columns)
         }
@@ -201,7 +452,9 @@ private fun SummarySheetContent(
     viewMode: SummaryViewMode,
     onToggleViewMode: () -> Unit,
     onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
+    permanentDelete: Boolean,
+    onPermanentDeleteChange: (Boolean) -> Unit,
+    onApplyClick: () -> Unit,
     onResetChanges: () -> Unit,
     onRevertChange: (PendingChange) -> Unit,
     applyChangesButtonLabel: String,
@@ -248,7 +501,11 @@ private fun SummarySheetContent(
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text = stringResource(R.string.summary_title_format, pendingChanges.size), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            Text(
+                text = stringResource(R.string.review_title, pendingChanges.size),
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.weight(1f).semantics { heading() }
+            )
             IconButton(onClick = onToggleViewMode) {
                 Icon(
                     imageVector = when (viewMode) {
@@ -259,6 +516,20 @@ private fun SummarySheetContent(
                     contentDescription = stringResource(R.string.toggle_view_mode)
                 )
             }
+        }
+
+        if (toDelete.isNotEmpty()) {
+            val selected = selectedDeleteChanges(toDelete)
+            val permanentEligibleCount = permanentEligibleChanges(pendingChanges, toDelete).size
+            DeleteModeSelector(
+                permanentDelete = permanentDelete,
+                permanentEligibleCount = permanentEligibleCount,
+                selectedCount = selected.size,
+                selectedBytes = selected.sumOf { it.item.size },
+                hasScreenshotOriginals = selected.size > permanentEligibleCount,
+                enabled = !isApplyingChanges,
+                onPermanentDeleteChange = onPermanentDeleteChange
+            )
         }
 
         Box(
@@ -278,18 +549,57 @@ private fun SummarySheetContent(
                 state = sheetScrollState,
                 contentPadding = PaddingValues(horizontal = 16.dp)
             ) {
+                if (toDelete.isNotEmpty()) {
+                    item {
+                        CategoryHeader(
+                            title = stringResource(R.string.review_delete_header, toDelete.size),
+                            icon = AppIcons.Filled.Delete,
+                            iconTint = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    // Always a grid with a checkbox per item: unchecking
+                    // deselects the item by reverting its pending change.
+                    val columns = 4
+                    items(
+                        toDelete.distinctBy { it.item.id }.chunked(columns),
+                        key = { row -> "delete_" + row.joinToString { it.item.id } }
+                    ) { row ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            for (i in 0 until columns) {
+                                val change = row.getOrNull(i)
+                                if (change != null) {
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        DeleteReviewCell(
+                                            change = change,
+                                            enabled = !isApplyingChanges,
+                                            onDeselect = { onRevertChange(change) }
+                                        )
+                                    }
+                                } else {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+
                 groupedMoves.forEach { (folderId, changesInGroup) ->
                     item {
                         val folderName = folderIdNameMap[folderId] ?: folderId.substringAfterLast('/')
                         CategoryHeader(title = stringResource(R.string.move_to_folder_header, folderName, changesInGroup.size), icon = AppIcons.AutoMirrored.Filled.DriveFileMove, iconTint = MaterialTheme.colorScheme.primary)
                     }
                     if (viewMode == SummaryViewMode.LIST) {
-                        items(changesInGroup, key = { "move_${it.item.id}" }) { change ->
+                        items(changesInGroup.distinctBy { it.item.id }, key = { "move_${it.item.id}" }) { change ->
                             MediaItemRow(change = change, subtitle = null, onRevert = { onRevertChange(change) })
                         }
                     } else {
                         val columns = if (viewMode == SummaryViewMode.GRID) 4 else 8
-                        items(changesInGroup.chunked(columns), key = { row -> row.joinToString { it.item.id } }) { row ->
+                        items(changesInGroup.distinctBy { it.item.id }.chunked(columns), key = { row -> row.joinToString { it.item.id } }) { row ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -318,46 +628,12 @@ private fun SummarySheetContent(
                 if (toConvert.isNotEmpty()) {
                     item { CategoryHeader(title = stringResource(R.string.convert_to_image_header, toConvert.size), icon = AppIcons.Filled.Image, iconTint = MaterialTheme.colorScheme.tertiary) }
                     if (viewMode == SummaryViewMode.LIST) {
-                        items(toConvert, key = { "convert_${it.item.id}" }) { change ->
+                        items(toConvert.distinctBy { it.item.id }, key = { "convert_${it.item.id}" }) { change ->
                             MediaItemRow(change = change, subtitle = null, onRevert = { onRevertChange(change) })
                         }
                     } else {
                         val columns = if (viewMode == SummaryViewMode.GRID) 4 else 8
-                        items(toConvert.chunked(columns), key = { row -> row.joinToString { it.item.id } }) { row ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                for (i in 0 until columns) {
-                                    val change = row.getOrNull(i)
-                                    if (change != null) {
-                                        Box(modifier = Modifier.weight(1f)) {
-                                            RevertableSheetItemCard(
-                                                change = change,
-                                                viewMode = viewMode,
-                                                onRevert = { onRevertChange(change) }
-                                            )
-                                        }
-                                    } else {
-                                        Spacer(modifier = Modifier.weight(1f))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (toDelete.isNotEmpty()) {
-                    item { CategoryHeader(title = stringResource(R.string.delete_header, toDelete.size), icon = AppIcons.Filled.Delete, iconTint = MaterialTheme.colorScheme.error) }
-                    if (viewMode == SummaryViewMode.LIST) {
-                        items(toDelete, key = { "delete_${it.item.id}" }) { change ->
-                            MediaItemRow(change = change, subtitle = null, onRevert = { onRevertChange(change) })
-                        }
-                    } else {
-                        val columns = if (viewMode == SummaryViewMode.GRID) 4 else 8
-                        items(toDelete.chunked(columns), key = { row -> row.joinToString { it.item.id } }) { row ->
+                        items(toConvert.distinctBy { it.item.id }.chunked(columns), key = { row -> row.joinToString { it.item.id } }) { row ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -434,7 +710,7 @@ private fun SummarySheetContent(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             OutlinedButton(onClick = { onResetChanges(); onDismiss() }, modifier = Modifier.weight(1f)) { Text(cancelChangesButtonLabel) }
-            Button(onClick = onConfirm, modifier = Modifier.weight(1f), enabled = !isApplyingChanges && pendingChanges.isNotEmpty()) {
+            Button(onClick = onApplyClick, modifier = Modifier.weight(1f), enabled = !isApplyingChanges && pendingChanges.isNotEmpty()) {
                 if (isApplyingChanges) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                     Spacer(modifier = Modifier.width(8.dp))

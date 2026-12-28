@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Revisione Swiper (SummarySheet) e conferma eliminazione definitiva -->
+    <string name="review_title">Revisione (%1$d)</string>
+    <string name="review_delete_header">Da eliminare (%1$d)</string>
+    <string name="review_delete_mode_title">Metodo di eliminazione</string>
+    <string name="review_delete_mode_trash">Sposta nel cestino</string>
+    <string name="review_delete_mode_trash_desc">Ripristinabile finché il cestino non viene svuotato.</string>
+    <string name="review_delete_mode_permanent">Elimina definitivamente</string>
+    <string name="review_delete_mode_permanent_desc">Non si può annullare.</string>
+    <string name="review_screenshot_originals_trash_note">Gli originali delle conversioni in screenshot vanno comunque nel cestino.</string>
+    <plurals name="review_selected_for_deletion">
+        <item quantity="one">%1$d elemento selezionato per l\'eliminazione · %2$s</item>
+        <item quantity="other">%1$d elementi selezionati per l\'eliminazione · %2$s</item>
+    </plurals>
+    <string name="review_deselect_item">Deseleziona %1$s dall\'eliminazione</string>
+    <string name="review_permanent_confirm_title">Eliminare definitivamente?</string>
+    <plurals name="review_permanent_confirm_body">
+        <item quantity="one">%1$d elemento (%2$s) sarà eliminato definitivamente. Non si può annullare.</item>
+        <item quantity="other">%1$d elementi (%2$s) saranno eliminati definitivamente. Non si può annullare.</item>
+    </plurals>
+    <string name="review_permanent_delete_reason">Revisione Swiper: eliminazione definitiva confermata dall\'utente</string>
+</resources>

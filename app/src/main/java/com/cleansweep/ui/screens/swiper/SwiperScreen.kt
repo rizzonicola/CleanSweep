@@ -36,6 +36,8 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -45,9 +47,11 @@ import androidx.compose.foundation.gestures.forEachGesture
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.material3.windowsizeclass.WindowSizeClass
@@ -63,6 +67,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -74,9 +79,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -109,6 +118,7 @@ import com.cleansweep.ui.components.FolderSearchDialog
 import com.cleansweep.ui.components.RenameFolderDialog
 import com.cleansweep.ui.components.rememberReduceMotion
 import com.cleansweep.ui.theme.AppTheme
+import com.cleansweep.util.Formatters
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -332,38 +342,18 @@ fun SwiperScreen(
                 uiState.currentItem != null -> {
                     if (isExpandedScreen) {
                         Row(modifier = Modifier.fillMaxSize()) {
-                            MainContent(
+                            SwiperSpongeColumn(
                                 modifier = Modifier
                                     .weight(1f)
                                     .zIndex(1f),
-                                currentItem = uiState.currentItem!!,
+                                uiState = uiState,
+                                viewModel = viewModel,
                                 exoPlayer = exoPlayer,
-                                imageLoader = viewModel.imageLoader,
-                                gifImageLoader = viewModel.gifImageLoader,
-                                onSwipeLeft = viewModel::handleSwipeLeft,
-                                onSwipeRight = viewModel::handleSwipeRight,
-                                onSwipeDown = viewModel::handleSwipeDown,
-                                onLongPress = viewModel::showMediaItemMenu,
-                                hideFilename = uiState.hideFilename,
                                 invertSwipe = invertSwipe,
                                 sensitivity = swipeSensitivity,
                                 swipeDownAction = swipeDownAction,
-                                videoPlaybackSpeed = uiState.videoPlaybackSpeed,
-                                onSetVideoPlaybackSpeed = viewModel::setPlaybackSpeed,
-                                isVideoMuted = uiState.isVideoMuted,
-                                onToggleMute = {
-                                    val hasAudio = exoPlayer.currentTracks.isTypeSupported(C.TRACK_TYPE_AUDIO)
-                                    viewModel.toggleMute(hasAudio)
-                                },
-                                onTap = {
-                                    if (it.isVideo) {
-                                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                                    }
-                                },
-                                isPendingConversion = uiState.isCurrentItemPendingConversion,
                                 screenshotDeletesVideo = screenshotDeletesVideo,
-                                folderNameLayout = folderNameLayout,
-                                fullScreenSwipe = uiState.fullScreenSwipe
+                                folderNameLayout = folderNameLayout
                             )
                             Box(modifier = Modifier
                                 .fillMaxHeight()
@@ -393,38 +383,18 @@ fun SwiperScreen(
                         }
                     } else {
                         Column(modifier = Modifier.fillMaxSize()) {
-                            MainContent(
+                            SwiperSpongeColumn(
                                 modifier = Modifier
                                     .weight(1f)
                                     .zIndex(1f),
-                                currentItem = uiState.currentItem!!,
+                                uiState = uiState,
+                                viewModel = viewModel,
                                 exoPlayer = exoPlayer,
-                                imageLoader = viewModel.imageLoader,
-                                gifImageLoader = viewModel.gifImageLoader,
-                                onSwipeLeft = viewModel::handleSwipeLeft,
-                                onSwipeRight = viewModel::handleSwipeRight,
-                                onSwipeDown = viewModel::handleSwipeDown,
-                                onLongPress = viewModel::showMediaItemMenu,
-                                hideFilename = uiState.hideFilename,
                                 invertSwipe = invertSwipe,
                                 sensitivity = swipeSensitivity,
                                 swipeDownAction = swipeDownAction,
-                                videoPlaybackSpeed = uiState.videoPlaybackSpeed,
-                                onSetVideoPlaybackSpeed = viewModel::setPlaybackSpeed,
-                                isVideoMuted = uiState.isVideoMuted,
-                                onToggleMute = {
-                                    val hasAudio = exoPlayer.currentTracks.isTypeSupported(C.TRACK_TYPE_AUDIO)
-                                    viewModel.toggleMute(hasAudio)
-                                },
-                                onTap = {
-                                    if (it.isVideo) {
-                                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                                    }
-                                },
-                                isPendingConversion = uiState.isCurrentItemPendingConversion,
                                 screenshotDeletesVideo = screenshotDeletesVideo,
-                                folderNameLayout = folderNameLayout,
-                                fullScreenSwipe = uiState.fullScreenSwipe
+                                folderNameLayout = folderNameLayout
                             )
                             BottomFolderBar(
                                 targetFolders = uiState.targetFolders,
@@ -576,7 +546,7 @@ fun SwiperScreen(
                     isApplyingChanges = uiState.isApplyingChanges,
                     folderIdNameMap = uiState.folderIdToNameMap,
                     onDismiss = viewModel::dismissSummarySheet,
-                    onConfirm = { if (!uiState.isApplyingChanges) viewModel.applyChanges() },
+                    onConfirm = { viewModel.applyChanges(it) },
                     onResetChanges = viewModel::resetPendingChanges,
                     onRevertChange = viewModel::revertChange,
                     viewMode = uiState.summaryViewMode,
@@ -605,6 +575,498 @@ fun SwiperScreen(
 
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
+    }
+}
+
+/**
+ * Sponge-style chrome around [MainContent], shared by the compact (vertical)
+ * and expanded (horizontal) layouts: thumbnail strip and info row above the
+ * media, large decision buttons and Proceed below it. The folder bar stays
+ * where each layout already puts it (below in compact, side panel in expanded).
+ */
+@Composable
+private fun SwiperSpongeColumn(
+    modifier: Modifier = Modifier,
+    uiState: SwiperUiState,
+    viewModel: SwiperViewModel,
+    exoPlayer: ExoPlayer,
+    invertSwipe: Boolean,
+    sensitivity: SwipeSensitivity,
+    swipeDownAction: SwipeDownAction,
+    screenshotDeletesVideo: Boolean,
+    folderNameLayout: FolderNameLayout
+) {
+    val currentItem = uiState.currentItem ?: return
+    Column(modifier) {
+        SpongeThumbnailStrip(
+            items = uiState.allMediaItems,
+            currentIndex = uiState.currentIndex,
+            pendingChanges = uiState.pendingChanges,
+            skippedMediaIds = uiState.sessionSkippedMediaIds,
+            imageLoader = viewModel.imageLoader,
+            onJumpToIndex = viewModel::jumpToIndex
+        )
+        SpongeInfoRow(
+            currentItem = currentItem,
+            currentIndex = uiState.currentIndex,
+            totalCount = uiState.allMediaItems.size
+        )
+        MainContent(
+            modifier = Modifier.weight(1f),
+            currentItem = currentItem,
+            exoPlayer = exoPlayer,
+            imageLoader = viewModel.imageLoader,
+            gifImageLoader = viewModel.gifImageLoader,
+            onSwipeLeft = viewModel::handleSwipeLeft,
+            onSwipeRight = viewModel::handleSwipeRight,
+            onSwipeDown = viewModel::handleSwipeDown,
+            onLongPress = viewModel::showMediaItemMenu,
+            hideFilename = uiState.hideFilename,
+            invertSwipe = invertSwipe,
+            sensitivity = sensitivity,
+            swipeDownAction = swipeDownAction,
+            videoPlaybackSpeed = uiState.videoPlaybackSpeed,
+            onSetVideoPlaybackSpeed = viewModel::setPlaybackSpeed,
+            isVideoMuted = uiState.isVideoMuted,
+            onToggleMute = {
+                val hasAudio = exoPlayer.currentTracks.isTypeSupported(C.TRACK_TYPE_AUDIO)
+                viewModel.toggleMute(hasAudio)
+            },
+            onTap = {
+                if (it.isVideo) {
+                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                }
+            },
+            isPendingConversion = uiState.isCurrentItemPendingConversion,
+            screenshotDeletesVideo = screenshotDeletesVideo,
+            folderNameLayout = folderNameLayout,
+            fullScreenSwipe = uiState.fullScreenSwipe
+        )
+        SpongeActionBar(
+            hasPendingChanges = uiState.pendingChanges.isNotEmpty(),
+            onDelete = viewModel::decideDelete,
+            onUndo = viewModel::revertLastChange,
+            onSkip = viewModel::handleSkip,
+            onKeep = viewModel::decideKeep,
+            onProceed = viewModel::showSummarySheet
+        )
+    }
+}
+
+/** Decision state shown as a badge on a thumbnail. */
+private enum class SpongeThumbnailStatus {
+    DELETE, KEEP, SKIP, MOVE, SCREENSHOT
+}
+
+/**
+ * One badge per item even when several pending changes target it (e.g.
+ * screenshot + move): the most consequential decision wins, so
+ * ScreenshotAndDelete reads as trash and a move outranks a plain screenshot.
+ * A pending decision also outranks an earlier skip of the same item.
+ */
+private fun spongeThumbnailStatuses(
+    pendingChanges: List<PendingChange>,
+    skippedMediaIds: Set<String>
+): Map<String, SpongeThumbnailStatus> {
+    fun rank(status: SpongeThumbnailStatus): Int = when (status) {
+        SpongeThumbnailStatus.DELETE -> 4
+        SpongeThumbnailStatus.MOVE -> 3
+        SpongeThumbnailStatus.KEEP -> 2
+        SpongeThumbnailStatus.SCREENSHOT -> 1
+        SpongeThumbnailStatus.SKIP -> 0
+    }
+    val statuses = mutableMapOf<String, SpongeThumbnailStatus>()
+    skippedMediaIds.forEach { statuses[it] = SpongeThumbnailStatus.SKIP }
+    pendingChanges.forEach { change ->
+        val status = when (change.action) {
+            is SwiperAction.Delete, is SwiperAction.ScreenshotAndDelete ->
+                SpongeThumbnailStatus.DELETE
+            is SwiperAction.Move -> SpongeThumbnailStatus.MOVE
+            is SwiperAction.Keep -> SpongeThumbnailStatus.KEEP
+            is SwiperAction.Screenshot -> SpongeThumbnailStatus.SCREENSHOT
+        }
+        val existing = statuses[change.item.id]
+        if (existing == null || rank(status) > rank(existing)) {
+            statuses[change.item.id] = status
+        }
+    }
+    return statuses
+}
+
+@Composable
+private fun SpongeThumbnailStrip(
+    items: List<MediaItem>,
+    currentIndex: Int,
+    pendingChanges: List<PendingChange>,
+    skippedMediaIds: Set<String>,
+    imageLoader: ImageLoader,
+    onJumpToIndex: (Int) -> Unit
+) {
+    if (items.isEmpty()) return
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val reduceMotion = rememberReduceMotion()
+    val statuses = remember(pendingChanges, skippedMediaIds) {
+        spongeThumbnailStatuses(pendingChanges, skippedMediaIds)
+    }
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = currentIndex.coerceIn(0, items.lastIndex)
+    )
+    // Keep the current thumbnail in view (centred when the strip is wide
+    // enough) whenever the session advances or the user jumps.
+    LaunchedEffect(currentIndex, items.size, reduceMotion) {
+        val target = currentIndex.coerceIn(0, items.lastIndex)
+        val thumbnailPx = with(density) { 56.dp.roundToPx() }
+        val viewportPx = listState.layoutInfo.viewportSize.width
+        val centerOffset = ((viewportPx - thumbnailPx) / 2).coerceAtLeast(0)
+        if (reduceMotion) {
+            listState.scrollToItem(target, scrollOffset = -centerOffset)
+        } else {
+            listState.animateScrollToItem(target, scrollOffset = -centerOffset)
+        }
+    }
+    LazyRow(
+        state = listState,
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        itemsIndexed(
+            items = items,
+            key = { index, item -> "$index:${item.id}" }
+        ) { index, item ->
+            val isCurrent = index == currentIndex
+            val status = statuses[item.id]
+            val statusText = stringResource(
+                when (status) {
+                    SpongeThumbnailStatus.DELETE -> R.string.swiper_status_delete
+                    SpongeThumbnailStatus.KEEP -> R.string.swiper_status_keep
+                    SpongeThumbnailStatus.SKIP -> R.string.swiper_status_skip
+                    SpongeThumbnailStatus.MOVE -> R.string.swiper_status_move
+                    SpongeThumbnailStatus.SCREENSHOT -> R.string.swiper_status_screenshot
+                    null -> R.string.swiper_status_undecided
+                }
+            )
+            val thumbnailDescription = stringResource(
+                if (isCurrent) {
+                    R.string.swiper_thumbnail_current_description
+                } else {
+                    R.string.swiper_thumbnail_description
+                },
+                index + 1,
+                items.size,
+                item.displayName,
+                statusText
+            )
+            val thumbnailShape = RoundedCornerShape(8.dp)
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(thumbnailShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .border(
+                        width = if (isCurrent) 3.dp else 1.dp,
+                        color = if (isCurrent) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        },
+                        shape = thumbnailShape
+                    )
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = thumbnailDescription
+                        selected = isCurrent
+                        role = Role.Button
+                    }
+                    .clickable(role = Role.Button) { onJumpToIndex(index) }
+            ) {
+                // Explicit pixel size: without it Coil may decode at the
+                // source resolution for a 56dp cell. No crossfade in the
+                // strip: dozens of simultaneous fades cost frames and the
+                // badge/border already communicates state changes.
+                val thumbnailPx = with(density) { 56.dp.roundToPx() }
+                val request = remember(item.uri, context, thumbnailPx) {
+                    ImageRequest.Builder(context)
+                        .data(item.uri)
+                        .size(thumbnailPx, thumbnailPx)
+                        .crossfade(false)
+                        .build()
+                }
+                AsyncImage(
+                    model = request,
+                    imageLoader = imageLoader,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop
+                )
+                if (status == SpongeThumbnailStatus.DELETE) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.35f))
+                    )
+                }
+                if (status != null) {
+                    val (badgeIcon, badgeColor, badgeContentColor) = when (status) {
+                        SpongeThumbnailStatus.DELETE -> Triple(
+                            AppIcons.Filled.Delete,
+                            MaterialTheme.colorScheme.error,
+                            MaterialTheme.colorScheme.onError
+                        )
+                        SpongeThumbnailStatus.KEEP -> Triple(
+                            AppIcons.Filled.Check,
+                            MaterialTheme.colorScheme.primary,
+                            MaterialTheme.colorScheme.onPrimary
+                        )
+                        SpongeThumbnailStatus.SKIP -> Triple(
+                            AppIcons.AutoMirrored.Filled.ArrowForwardIos,
+                            MaterialTheme.colorScheme.secondaryContainer,
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        SpongeThumbnailStatus.MOVE -> Triple(
+                            AppIcons.AutoMirrored.Filled.DriveFileMove,
+                            MaterialTheme.colorScheme.tertiary,
+                            MaterialTheme.colorScheme.onTertiary
+                        )
+                        SpongeThumbnailStatus.SCREENSHOT -> Triple(
+                            AppIcons.Filled.Image,
+                            MaterialTheme.colorScheme.secondary,
+                            MaterialTheme.colorScheme.onSecondary
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(2.dp)
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(badgeColor)
+                            .border(1.dp, MaterialTheme.colorScheme.surface, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = badgeIcon,
+                            contentDescription = null,
+                            modifier = Modifier.size(12.dp),
+                            tint = badgeContentColor
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Short format label from the MIME type, falling back to the file extension. */
+private fun spongeFormatLabel(item: MediaItem, unknownLabel: String): String {
+    val extension = item.displayName.substringAfterLast('.', "")
+        .takeIf { it.length in 2..5 && it.all { char -> char.isLetterOrDigit() } }
+        ?.uppercase()
+    val subtype = item.mimeType.substringBefore(';').trim().lowercase()
+        .substringAfter('/', "")
+        .substringBefore('+')
+        .removePrefix("x-")
+    val fromMimeType = when (subtype) {
+        "", "*", "octet-stream" -> null
+        "jpeg", "pjpeg" -> "JPG"
+        "matroska" -> "MKV"
+        "quicktime" -> "MOV"
+        "msvideo" -> "AVI"
+        "3gpp" -> "3GP"
+        "mpeg" -> extension ?: "MPEG"
+        else -> subtype.uppercase().takeIf { label ->
+            label.length in 2..8 && label.all { char -> char.isLetterOrDigit() || char == '-' }
+        }
+    }
+    return fromMimeType ?: extension ?: unknownLabel
+}
+
+@Composable
+private fun SpongeInfoRow(
+    currentItem: MediaItem,
+    currentIndex: Int,
+    totalCount: Int
+) {
+    val total = totalCount.coerceAtLeast(1)
+    val position = (currentIndex + 1).coerceIn(1, total)
+    val sizeText = Formatters.fileSize(currentItem.size)
+    val formatText = spongeFormatLabel(
+        currentItem,
+        stringResource(R.string.swiper_format_unknown)
+    )
+    val infoDescription = stringResource(
+        R.string.swiper_info_description,
+        sizeText,
+        formatText,
+        position,
+        total
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = infoDescription
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = stringResource(R.string.swiper_info_size_format, sizeText, formatText),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = stringResource(R.string.swiper_position, position, total),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
+    }
+}
+
+private enum class SpongeActionStyle {
+    DELETE, TONAL, PRIMARY
+}
+
+@Composable
+private fun RowScope.SpongeActionButton(
+    label: String,
+    description: String,
+    icon: ImageVector,
+    style: SpongeActionStyle,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val modifier = Modifier
+        .weight(1f)
+        .heightIn(min = 64.dp)
+        .semantics(mergeDescendants = true) {
+            contentDescription = description
+        }
+    val contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+    val content: @Composable () -> Unit = {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(24.dp)
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+    when (style) {
+        SpongeActionStyle.DELETE -> Button(
+            onClick = onClick,
+            modifier = modifier,
+            enabled = enabled,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.error,
+                contentColor = MaterialTheme.colorScheme.onError
+            ),
+            contentPadding = contentPadding
+        ) { content() }
+        SpongeActionStyle.TONAL -> FilledTonalButton(
+            onClick = onClick,
+            modifier = modifier,
+            enabled = enabled,
+            contentPadding = contentPadding
+        ) { content() }
+        SpongeActionStyle.PRIMARY -> Button(
+            onClick = onClick,
+            modifier = modifier,
+            enabled = enabled,
+            contentPadding = contentPadding
+        ) { content() }
+    }
+}
+
+@Composable
+private fun SpongeActionBar(
+    hasPendingChanges: Boolean,
+    onDelete: () -> Unit,
+    onUndo: () -> Unit,
+    onSkip: () -> Unit,
+    onKeep: () -> Unit,
+    onProceed: () -> Unit
+) {
+    val proceedDescription = stringResource(R.string.swiper_action_proceed_description)
+    val proceedNoChanges = stringResource(R.string.swiper_action_proceed_no_changes)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SpongeActionButton(
+                label = stringResource(R.string.swiper_action_delete),
+                description = stringResource(R.string.swiper_action_delete_description),
+                icon = AppIcons.Filled.Delete,
+                style = SpongeActionStyle.DELETE,
+                onClick = onDelete
+            )
+            SpongeActionButton(
+                label = stringResource(R.string.swiper_action_undo),
+                description = stringResource(R.string.swiper_action_undo_description),
+                icon = AppIcons.AutoMirrored.Filled.Undo,
+                style = SpongeActionStyle.TONAL,
+                enabled = hasPendingChanges,
+                onClick = onUndo
+            )
+            SpongeActionButton(
+                label = stringResource(R.string.swiper_action_skip),
+                description = stringResource(R.string.swiper_action_skip_description),
+                icon = AppIcons.AutoMirrored.Filled.ArrowForwardIos,
+                style = SpongeActionStyle.TONAL,
+                onClick = onSkip
+            )
+            SpongeActionButton(
+                label = stringResource(R.string.swiper_action_keep),
+                description = stringResource(R.string.swiper_action_keep_description),
+                icon = AppIcons.Filled.Check,
+                style = SpongeActionStyle.PRIMARY,
+                onClick = onKeep
+            )
+        }
+        Button(
+            onClick = onProceed,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = proceedDescription
+                    if (!hasPendingChanges) {
+                        stateDescription = proceedNoChanges
+                    }
+                },
+            enabled = hasPendingChanges
+        ) {
+            Icon(
+                imageVector = AppIcons.Filled.Preview,
+                contentDescription = null,
+                modifier = Modifier.size(24.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.swiper_action_proceed),
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

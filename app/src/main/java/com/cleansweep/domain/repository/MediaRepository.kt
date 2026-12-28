@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
 
 interface MediaRepository {
     fun getMediaFromBuckets(bucketIds: List<String>): Flow<List<MediaItem>>
+    suspend fun getAllMediaItems(): List<MediaItem>
     suspend fun createNewFolder(folderName: String, parentDirectory: String?): Result<String>
     suspend fun moveMediaToFolder(mediaId: String, targetFolderId: String): MediaItem?
     suspend fun deleteMedia(items: List<MediaItem>): Boolean

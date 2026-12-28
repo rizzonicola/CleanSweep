@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="select_mode_month">Month</string>
+    <string name="select_mode_folder">Folder</string>
+    <string name="select_mode_filters">Filters</string>
+    <string name="select_mode_filter_all">All media</string>
+    <string name="select_mode_filter_images">Images only</string>
+    <string name="select_mode_filter_videos">Videos only</string>
+    <string name="select_mode_latest_first">Latest month first</string>
+    <string name="select_mode_oldest_first">Oldest month first</string>
+    <string name="select_mode_months_empty">No months to review yet.</string>
+    <string name="select_mode_month_a11y">%1$s, %2$d of %3$d reviewed. Open month session.</string>
+</resources>

@@ -33,7 +33,9 @@ import androidx.lifecycle.viewModelScope
 import coil3.ImageLoader
 import coil3.request.ImageRequest
 import com.cleansweep.R
+import com.cleansweep.data.disposizione.ConfermaDefinitiva
 import com.cleansweep.data.disposizione.Esito
+import com.cleansweep.data.disposizione.Origine
 import com.cleansweep.data.model.MediaItem
 import com.cleansweep.data.repository.AddFolderFocusTarget
 import com.cleansweep.data.repository.FolderBarLayout
@@ -50,6 +52,7 @@ import com.cleansweep.domain.bus.FolderDelta
 import com.cleansweep.domain.bus.FolderUpdateEvent
 import com.cleansweep.domain.bus.FolderUpdateEventBus
 import com.cleansweep.domain.repository.MediaRepository
+import com.cleansweep.domain.session.MonthSessionStore
 import com.cleansweep.ui.components.FolderSearchManager
 import com.cleansweep.ui.theme.AppTheme
 import com.cleansweep.util.CoilPreloader
@@ -239,6 +242,7 @@ class SwiperViewModel @Inject constructor(
 
 
     private var bucketIds: List<String> = emptyList()
+    private var initializeJob: kotlinx.coroutines.Job? = null
     private var _invertSwipe = false
     private var processedMediaIds = emptySet<String>()
     private var sessionProcessedMediaIds = mutableSetOf<String>()
@@ -528,12 +532,72 @@ class SwiperViewModel @Inject constructor(
         }
     }
 
+    /** Clears every piece of per-session state; preferences/theme/target
+     *  folders (driven by their own flows) are preserved. */
+    private fun resetSessionState() {
+        initializeJob?.cancel()
+        initializeJob = null
+        sessionProcessedMediaIds.clear()
+        processedMediaIds = emptySet()
+        unindexedFileCounter.set(0)
+        savedStateHandle["pendingChanges"] = null
+        _uiState.update {
+            it.copy(
+                isLoading = true, allMediaItems = emptyList(), currentIndex = 0,
+                currentItem = null, error = null, pendingChanges = emptyList(),
+                showSummarySheet = false, isApplyingChanges = false,
+                toastMessage = null, isSortingComplete = false,
+                showAddTargetFolderDialog = false, showForgetMediaSearchDialog = false,
+                showSuccessAnimation = false, showMediaItemMenu = false,
+                showRenameDialogForPath = null, showConfirmExitDialog = false,
+                videoPlaybackPosition = 0L, isCurrentItemPendingConversion = false,
+                sessionSkippedMediaIds = emptySet(), toDelete = emptyList(),
+                toKeep = emptyList(), toConvert = emptyList(), groupedMoves = emptyList()
+            )
+        }
+    }
+
     fun initializeMedia(sourceBucketIds: List<String>) {
-        if (this.bucketIds == sourceBucketIds && !_uiState.value.isLoading && _uiState.value.allMediaItems.isNotEmpty()) return
+        // Month hand-off token check FIRST, before the already-loaded
+        // early-return: a reused ViewModel handed a NEW month session
+        // over the same bucketIds must not keep showing the old session.
+        // Fail-safe on process death: saved token but store gone -> do
+        // NOT fall back to loading whole folders (broader scope).
+        val savedMonthToken: String? = savedStateHandle["monthSessionToken"]
+        val storeSnapshot = MonthSessionStore.snapshot
+        val tokenChanged = savedMonthToken != storeSnapshot?.token
+        // bucketIds empty = fresh ViewModel restored after process death;
+        // non-empty = same instance reused for a folder session, which is
+        // a legitimate token change handled by the reset below.
+        if (savedMonthToken != null && storeSnapshot == null && this.bucketIds.isEmpty()) {
+            resetSessionState()
+            this.bucketIds = sourceBucketIds
+            _uiState.update {
+                it.copy(isLoading = false, isSortingComplete = true, currentItem = null,
+                    allMediaItems = emptyList(),
+                    error = context.getString(R.string.failed_load_media_prefix, "session expired"))
+            }
+            return
+        }
+        if (!tokenChanged && this.bucketIds == sourceBucketIds &&
+            !_uiState.value.isLoading && _uiState.value.allMediaItems.isNotEmpty()
+        ) return
+        if (tokenChanged) {
+            // New hand-off (or month -> folder): adopt token, full reset
+            // so no pending/skip/processed state leaks across sessions.
+            savedStateHandle["monthSessionToken"] = storeSnapshot?.token
+            resetSessionState()
+        } else {
+            initializeJob?.cancel()
+        }
         this.bucketIds = sourceBucketIds
         unindexedFileCounter.set(0)
+        // Capture this session's order once; never re-read the global
+        // store mid-load, where a newer hand-off could contaminate us.
+        val monthOrder = storeSnapshot?.orderedItemIds ?: emptyList()
+        val orderIndex = monthOrder.withIndex().associate { it.value to it.index }
 
-        viewModelScope.launch {
+        initializeJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null, allMediaItems = emptyList(), currentIndex = 0, currentItem = null, isSortingComplete = false) }
 
             try {
@@ -559,7 +623,10 @@ class SwiperViewModel @Inject constructor(
                             }
                         }
                     }
-                    .collect { newBatch ->
+                    .collect { rawBatch ->
+                        val newBatch = if (monthOrder.isEmpty()) rawBatch else {
+                            rawBatch.filter { it.id in orderIndex }
+                        }
                         val unindexedInBatch = newBatch.filter { it.uri.scheme == "file" }.map { it.id }
                         if (unindexedInBatch.isNotEmpty()) {
                             unindexedFileCounter.addAndGet(unindexedInBatch.size)
@@ -570,6 +637,9 @@ class SwiperViewModel @Inject constructor(
                         }
 
                         allItems.addAll(newBatch)
+                        if (monthOrder.isNotEmpty()) {
+                            allItems.sortBy { orderIndex[it.id] ?: Int.MAX_VALUE }
+                        }
 
                         if (!initialItemFound) {
                             val allProcessedIds = sessionProcessedMediaIds + processedMediaIds + _uiState.value.sessionSkippedMediaIds
@@ -719,6 +789,73 @@ class SwiperViewModel @Inject constructor(
         processAndAdvance(change)
     }
 
+    /**
+     * Direct "delete" decision for button UI: always [SwiperAction.Delete],
+     * regardless of the invert-swipe preference (which only remaps gestures).
+     */
+    fun decideDelete() {
+        val currentItem = _uiState.value.currentItem ?: return
+        processAndAdvance(PendingChange(currentItem, SwiperAction.Delete(currentItem)))
+    }
+
+    /**
+     * Direct "keep" decision for button UI: always [SwiperAction.Keep],
+     * regardless of the invert-swipe preference (which only remaps gestures).
+     */
+    fun decideKeep() {
+        val currentItem = _uiState.value.currentItem ?: return
+        processAndAdvance(PendingChange(currentItem, SwiperAction.Keep(currentItem)))
+    }
+
+    /**
+     * Makes the item at [index] in [SwiperUiState.allMediaItems] the current
+     * one, dropping any pending change and any session skip recorded for it
+     * so it can be decided again. No-op while changes are being applied or
+     * when [index] is out of range.
+     */
+    fun jumpToIndex(index: Int) {
+        val state = _uiState.value
+        if (state.isApplyingChanges || index !in state.allMediaItems.indices) return
+        _uiState.update { currentState ->
+            // Re-check inside the atomic update: state may have moved on
+            // between the guard above and here.
+            if (currentState.isApplyingChanges || index !in currentState.allMediaItems.indices) {
+                return@update currentState
+            }
+            val targetItem = currentState.allMediaItems[index]
+            val hasPendingForTarget = currentState.pendingChanges.any { it.item.id == targetItem.id }
+            val wasSkipped = targetItem.id in currentState.sessionSkippedMediaIds
+            if (currentState.currentIndex == index &&
+                currentState.currentItem?.id == targetItem.id &&
+                !hasPendingForTarget && !wasSkipped
+            ) {
+                return@update currentState
+            }
+            val newPendingChanges = currentState.pendingChanges.filterNot { it.item.id == targetItem.id }
+            savedStateHandle["pendingChanges"] =
+                if (newPendingChanges.isNotEmpty()) ArrayList(newPendingChanges) else null
+            val summary = processSummaryLists(newPendingChanges, currentState.folderIdToNameMap)
+            currentState.copy(
+                pendingChanges = newPendingChanges,
+                sessionSkippedMediaIds = currentState.sessionSkippedMediaIds - targetItem.id,
+                currentIndex = index,
+                currentItem = targetItem,
+                isSortingComplete = false,
+                showSummarySheet = false,
+                error = null,
+                videoPlaybackPosition = 0L,
+                videoPlaybackSpeed = _defaultVideoSpeed,
+                isVideoMuted = true,
+                isCurrentItemPendingConversion = false,
+                toDelete = summary.toDelete,
+                toKeep = summary.toKeep,
+                toConvert = summary.toConvert,
+                groupedMoves = summary.groupedMoves
+            )
+        }
+        prewarmNextImages()
+    }
+
     fun handleSwipeDown() {
         val currentItem = _uiState.value.currentItem ?: return
         viewModelScope.launch {
@@ -822,7 +959,15 @@ class SwiperViewModel @Inject constructor(
         }
     }
 
-    fun applyChanges() {
+    /**
+     * Applies all pending changes. Items marked for deletion go to the trash
+     * by default; with [permanentDelete] they are deleted permanently via
+     * the gateway, which requires the explicit-confirmation token built
+     * here — callers must only pass true after the user confirmed the
+     * permanent deletion in a dialog. Originals of screenshot conversions
+     * always go to the trash, even with [permanentDelete].
+     */
+    fun applyChanges(permanentDelete: Boolean = false) {
         if (!applyInProgress.compareAndSet(false, true)) {
             Log.w(logTag, "applyChanges ignored: already in progress")
             return
@@ -927,6 +1072,9 @@ class SwiperViewModel @Inject constructor(
 
             val finalMoveMap = mutableMapOf<String, String>()
             val itemsToDelete = mutableListOf<MediaItem>()
+            // Originals of screenshot conversions: always trash, never
+            // permanent, even when permanentDelete is true.
+            val screenshotOriginalsToTrash = mutableListOf<MediaItem>()
 
             for ((itemId, changes) in finalChanges.groupBy { it.item.id }) {
                 val originalItem = changes.first().item
@@ -956,7 +1104,7 @@ class SwiperViewModel @Inject constructor(
                         finalMoveMap[newImageItem.id] = moveAction.targetFolderPath
                     }
                     if (hasDelete) {
-                        itemsToDelete.add(originalItem)
+                        screenshotOriginalsToTrash.add(originalItem)
                     }
                 } else {
                     if (hasMove) {
@@ -978,9 +1126,33 @@ class SwiperViewModel @Inject constructor(
             }
 
             if (itemsToDelete.isNotEmpty()) {
-                Log.d(logTag, "Executing delete for ${itemsToDelete.size} files.")
-                val deleteSuccess = mediaRepository.deleteMedia(itemsToDelete)
-                if (!deleteSuccess) success = false
+                if (permanentDelete) {
+                    Log.d(logTag, "Executing permanent delete for ${itemsToDelete.size} files.")
+                    val esiti = fileOperationsHelper.eliminaDefinitiva(
+                        itemsToDelete,
+                        ConfermaDefinitiva.daDialogoUtente(
+                            Origine.MANUALE,
+                            context.getString(R.string.review_permanent_delete_reason)
+                        )
+                    )
+                    if (esiti.size != itemsToDelete.size ||
+                        esiti.any { it !is Esito.Fatto && it !is Esito.GiaAssente }
+                    ) {
+                        success = false
+                    }
+                } else {
+                    Log.d(logTag, "Executing delete for ${itemsToDelete.size} files.")
+                    val deleteSuccess = mediaRepository.deleteMedia(itemsToDelete)
+                    if (!deleteSuccess) success = false
+                }
+            }
+
+            if (screenshotOriginalsToTrash.isNotEmpty()) {
+                // Screenshot originals stay recoverable in the trash even
+                // when the rest of the deletion is permanent.
+                Log.d(logTag, "Moving ${screenshotOriginalsToTrash.size} screenshot originals to trash.")
+                val trashSuccess = mediaRepository.deleteMedia(screenshotOriginalsToTrash)
+                if (!trashSuccess) success = false
             }
 
             completeChanges(success, validatedChanges, moveResults)

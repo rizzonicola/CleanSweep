@@ -42,125 +42,85 @@ enum class AppTheme {
 }
 
 private val LightColorScheme = lightColorScheme(
-    primary = Color(0xFF0066CC),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFD1E4FF),
-    onPrimaryContainer = Color(0xFF001D36),
-    secondary = Color(0xFF535F70),
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFD7E3F7),
-    onSecondaryContainer = Color(0xFF101C2B),
-    tertiary = Color(0xFF6B5778),
-    onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFF2DAFF),
-    onTertiaryContainer = Color(0xFF251431),
-    error = Color(0xFFBA1A1A),
-    onError = Color.White,
-    errorContainer = Color(0xFFFFDAD6),
-    onErrorContainer = Color(0xFF410002),
-    background = Color(0xFFFDFCFF),
-    onBackground = Color(0xFF1A1C1E),
-    surface = Color(0xFFFDFCFF),
-    onSurface = Color(0xFF1A1C1E),
-    surfaceVariant = Color(0xFFDFE2EB),
-    onSurfaceVariant = Color(0xFF43474E),
-    outline = Color(0xFF64686F) // >=4.5:1 on light background
+    primary = Color(0xFF00695F), onPrimary = Color.White,
+    primaryContainer = Color(0xFFB9EBE2), onPrimaryContainer = Color(0xFF00201C),
+    secondary = Color(0xFF1E6C34), onSecondary = Color.White,
+    secondaryContainer = Color(0xFFC9F2D2), onSecondaryContainer = Color(0xFF0B3316),
+    tertiary = Color(0xFF7D5800), onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFFFE3A3), onTertiaryContainer = Color(0xFF3A2A00),
+    error = Color(0xFFB3261E), onError = Color.White,
+    errorContainer = Color(0xFFFFDAD6), onErrorContainer = Color(0xFF410002),
+    background = Color(0xFFF4F7F6), onBackground = Color(0xFF17201E),
+    surface = Color(0xFFFFFFFF), onSurface = Color(0xFF17201E),
+    surfaceVariant = Color(0xFFE0E8E6), onSurfaceVariant = Color(0xFF46554F),
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFEFF4F2),
+    surfaceContainer = Color(0xFFE8EFED), surfaceContainerHigh = Color(0xFFE0E8E6),
+    surfaceContainerHighest = Color(0xFFD7E1DE),
+    outline = Color(0xFF5C6B66), outlineVariant = Color(0xFFB9C6C2)
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = Color(0xFF9FCAFF),
-    onPrimary = Color(0xFF003258),
-    primaryContainer = Color(0xFF004881),
-    onPrimaryContainer = Color(0xFFD1E4FF),
-    secondary = Color(0xFFBBC7DB),
-    onSecondary = Color(0xFF253140),
-    secondaryContainer = Color(0xFF3B4858),
-    onSecondaryContainer = Color(0xFFD7E3F7),
-    tertiary = Color(0xFFD7BDE4),
-    onTertiary = Color(0xFF3B2948),
-    tertiaryContainer = Color(0xFF523F5F),
-    onTertiaryContainer = Color(0xFFF2DAFF),
-    error = Color(0xFFFFB4AB),
-    onError = Color(0xFF690005),
-    errorContainer = Color(0xFF93000A),
-    onErrorContainer = Color(0xFFFFDAD6),
-    background = Color(0xFF1A1C1E),
-    onBackground = Color(0xFFE2E2E6),
-    surface = Color(0xFF1A1C1E),
-    onSurface = Color(0xFFE2E2E6),
-    surfaceVariant = Color(0xFF43474E),
-    onSurfaceVariant = Color(0xFFC3C7CF),
-    outline = Color(0xFF8D9199)
+    primary = Color(0xFF4FD8C7), onPrimary = Color(0xFF00332E),
+    primaryContainer = Color(0xFF00594F), onPrimaryContainer = Color(0xFFB9EBE2),
+    secondary = Color(0xFF7BD88A), onSecondary = Color(0xFF0B3316),
+    secondaryContainer = Color(0xFF14532D), onSecondaryContainer = Color(0xFFC9F2D2),
+    tertiary = Color(0xFFFFC857), onTertiary = Color(0xFF3A2A00),
+    tertiaryContainer = Color(0xFF5C4300), onTertiaryContainer = Color(0xFFFFE3A3),
+    error = Color(0xFFFF8A80), onError = Color(0xFF4A0E0A),
+    errorContainer = Color(0xFF7A1F1A), onErrorContainer = Color(0xFFFFDAD6),
+    background = Color(0xFF0E1113), onBackground = Color(0xFFE6ECEA),
+    surface = Color(0xFF0E1113), onSurface = Color(0xFFE6ECEA),
+    surfaceVariant = Color(0xFF21282C), onSurfaceVariant = Color(0xFFB9C6C2),
+    surfaceContainerLowest = Color(0xFF090C0E), surfaceContainerLow = Color(0xFF12181B),
+    surfaceContainer = Color(0xFF171C1F), surfaceContainerHigh = Color(0xFF1E2529),
+    surfaceContainerHighest = Color(0xFF262F34),
+    outline = Color(0xFF8A9A96), outlineVariant = Color(0xFF33413D)
 )
 
 private val DarkerColorScheme = darkColorScheme(
-    primary = Color(0xFF9FCAFF),
-    onPrimary = Color(0xFF003258),
-    primaryContainer = Color(0xFF004881),
-    onPrimaryContainer = Color(0xFFD1E4FF),
-    secondary = Color(0xFFBBC7DB),
-    onSecondary = Color(0xFF253140),
-    secondaryContainer = Color(0xFF2D3948),
-    onSecondaryContainer = Color(0xFFD7E3F7),
-    tertiary = Color(0xFFD7BDE4),
-    onTertiary = Color(0xFF3B2948),
-    tertiaryContainer = Color(0xFF523F5F),
-    onTertiaryContainer = Color(0xFFF2DAFF),
-    error = Color(0xFFFFB4AB),
-    onError = Color(0xFF690005),
-    errorContainer = Color(0xFF93000A),
-    onErrorContainer = Color(0xFFFFDAD6),
-    background = Color(0xFF0A0B10),
-    onBackground = Color(0xFFE2E2E6),
-    surface = Color(0xFF0A0B10),
-    onSurface = Color(0xFFE2E2E6),
-    surfaceVariant = Color(0xFF191A1D),
-    onSurfaceVariant = Color(0xFFC3C7CF),
-    outline = Color(0xFF8D9199)
+    primary = Color(0xFF4FD8C7), onPrimary = Color(0xFF00332E),
+    primaryContainer = Color(0xFF00594F), onPrimaryContainer = Color(0xFFB9EBE2),
+    secondary = Color(0xFF7BD88A), onSecondary = Color(0xFF0B3316),
+    secondaryContainer = Color(0xFF14532D), onSecondaryContainer = Color(0xFFC9F2D2),
+    tertiary = Color(0xFFFFC857), onTertiary = Color(0xFF3A2A00),
+    tertiaryContainer = Color(0xFF5C4300), onTertiaryContainer = Color(0xFFFFE3A3),
+    error = Color(0xFFFF8A80), onError = Color(0xFF4A0E0A),
+    errorContainer = Color(0xFF7A1F1A), onErrorContainer = Color(0xFFFFDAD6),
+    background = Color(0xFF07090B), onBackground = Color(0xFFE6ECEA),
+    surface = Color(0xFF07090B), onSurface = Color(0xFFE6ECEA),
+    surfaceVariant = Color(0xFF171D20), onSurfaceVariant = Color(0xFFB9C6C2),
+    surfaceContainerLowest = Color(0xFF040607), surfaceContainerLow = Color(0xFF0B0F11),
+    surfaceContainer = Color(0xFF101619), surfaceContainerHigh = Color(0xFF161D20),
+    surfaceContainerHighest = Color(0xFF1D262A),
+    outline = Color(0xFF8A9A96), outlineVariant = Color(0xFF33413D)
 )
 
 private val AmoledColorScheme = darkColorScheme(
-    primary = Color(0xFF9FCAFF),
-    onPrimary = Color(0xFF003258),
-    primaryContainer = Color(0xFF004881),
-    onPrimaryContainer = Color(0xFFD1E4FF),
-    secondary = Color(0xFFBBC7DB),
-    onSecondary = Color(0xFF253140),
-    tertiary = Color(0xFFD7BDE4),
-    onTertiary = Color(0xFF3B2948),
-    tertiaryContainer = Color(0xFF523F5F),
-    onTertiaryContainer = Color(0xFFF2DAFF),
-    error = Color(0xFFFFB4AB),
-    onError = Color(0xFF690005),
-    errorContainer = Color(0xFF93000A),
-    onErrorContainer = Color(0xFFFFDAD6),
-    background = Color.Black,
-    onBackground = Color(0xFFE2E2E6),
-    surface = Color.Black,
-    onSurface = Color(0xFFE2E2E6),
-    surfaceVariant = Color(0xFF1A1A1A),
-    onSurfaceVariant = Color(0xFFC3C7CF),
-    outline = Color(0xFF8D9199),
-    secondaryContainer = Color(0xFF1A1A1A),
-    onSecondaryContainer = Color(0xFFD7E3F7),
-
-    // Explicitly set surface containers to pure black for the AMOLED theme.
-    // This ensures popups like DropdownMenu have a black background.
-    surfaceContainerLowest = Color.Black,
-    surfaceContainerLow = Color.Black,
-    surfaceContainer = Color.Black,
-    surfaceContainerHigh = Color.Black,
-    surfaceContainerHighest = Color.Black
+    primary = Color(0xFF4FD8C7), onPrimary = Color(0xFF00332E),
+    primaryContainer = Color(0xFF00594F), onPrimaryContainer = Color(0xFFB9EBE2),
+    secondary = Color(0xFF7BD88A), onSecondary = Color(0xFF0B3316),
+    secondaryContainer = Color(0xFF14532D), onSecondaryContainer = Color(0xFFC9F2D2),
+    tertiary = Color(0xFFFFC857), onTertiary = Color(0xFF3A2A00),
+    tertiaryContainer = Color(0xFF5C4300), onTertiaryContainer = Color(0xFFFFE3A3),
+    error = Color(0xFFFF8A80), onError = Color(0xFF4A0E0A),
+    errorContainer = Color(0xFF7A1F1A), onErrorContainer = Color(0xFFFFDAD6),
+    background = Color(0xFF000000), onBackground = Color(0xFFE6ECEA),
+    surface = Color(0xFF000000), onSurface = Color(0xFFE6ECEA),
+    surfaceVariant = Color(0xFF141A1C), onSurfaceVariant = Color(0xFFB9C6C2),
+    surfaceContainerLowest = Color(0xFF000000), surfaceContainerLow = Color(0xFF000000),
+    surfaceContainer = Color(0xFF050708), surfaceContainerHigh = Color(0xFF0B0F11),
+    surfaceContainerHighest = Color(0xFF12181B),
+    outline = Color(0xFF8A9A96), outlineVariant = Color(0xFF33413D)
 )
 
 val LocalAppTheme = staticCompositionLocalOf { AppTheme.SYSTEM }
 
 val ExpressiveShapes = Shapes(
-    extraSmall = RoundedCornerShape(4.dp),
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(12.dp),
-    large = RoundedCornerShape(16.dp),
-    extraLarge = RoundedCornerShape(28.dp) // For dialogs
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(32.dp) // For dialogs
 )
 
 @Composable
@@ -205,7 +165,21 @@ fun CleanSweepTheme(
 
         // For standard themes, fully replace with dynamic colors if enabled.
         useDynamicColors && supportsDynamic -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            // Dynamic accents, brand surfaces: identity (dark teal-tinted cards)
+            // survives Material You instead of being replaced by it.
+            val dynamic = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            val base = if (darkTheme) DarkColorScheme else LightColorScheme
+            base.copy(
+                primary = dynamic.primary, onPrimary = dynamic.onPrimary,
+                primaryContainer = dynamic.primaryContainer,
+                onPrimaryContainer = dynamic.onPrimaryContainer,
+                secondary = dynamic.secondary, onSecondary = dynamic.onSecondary,
+                secondaryContainer = dynamic.secondaryContainer,
+                onSecondaryContainer = dynamic.onSecondaryContainer,
+                tertiary = dynamic.tertiary, onTertiary = dynamic.onTertiary,
+                tertiaryContainer = dynamic.tertiaryContainer,
+                onTertiaryContainer = dynamic.onTertiaryContainer
+            )
         }
 
         // For standard themes when dynamic colors are off, use predefined accents.

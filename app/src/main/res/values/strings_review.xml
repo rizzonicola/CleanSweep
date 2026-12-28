@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Swiper review (SummarySheet) and permanent-delete confirmation -->
+    <string name="review_title">Review (%1$d)</string>
+    <string name="review_delete_header">To delete (%1$d)</string>
+    <string name="review_delete_mode_title">Deletion method</string>
+    <string name="review_delete_mode_trash">Move to trash</string>
+    <string name="review_delete_mode_trash_desc">Can be restored until the trash is emptied.</string>
+    <string name="review_delete_mode_permanent">Delete permanently</string>
+    <string name="review_delete_mode_permanent_desc">Cannot be undone.</string>
+    <string name="review_screenshot_originals_trash_note">Originals of screenshot conversions still go to the trash.</string>
+    <plurals name="review_selected_for_deletion">
+        <item quantity="one">%1$d item selected for deletion · %2$s</item>
+        <item quantity="other">%1$d items selected for deletion · %2$s</item>
+    </plurals>
+    <string name="review_deselect_item">Deselect %1$s from deletion</string>
+    <string name="review_permanent_confirm_title">Delete permanently?</string>
+    <plurals name="review_permanent_confirm_body">
+        <item quantity="one">%1$d item (%2$s) will be permanently deleted. This cannot be undone.</item>
+        <item quantity="other">%1$d items (%2$s) will be permanently deleted. This cannot be undone.</item>
+    </plurals>
+    <string name="review_permanent_delete_reason">Swiper review: permanent deletion confirmed by the user</string>
+</resources>

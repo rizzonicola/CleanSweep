@@ -334,6 +334,12 @@ class DirectMediaRepositoryImpl @Inject constructor(
     }.flowOn(Dispatchers.Default)
 
 
+    override suspend fun getAllMediaItems(): List<MediaItem> = withContext(Dispatchers.IO) {
+        getMediaStoreDataForBuckets(null).entries
+            .mapNotNull { (path, cache) -> File(path).takeIf { it.exists() }?.let { createMediaItemFromMediaStore(it, cache) } }
+            .sortedBy { it.dateAdded }
+    }
+
     private suspend fun getMediaStoreDataForBuckets(bucketPaths: List<String>?): Map<String, MediaStoreCache> = withContext(Dispatchers.IO) {
         val cacheMap = mutableMapOf<String, MediaStoreCache>()
         val projection = arrayOf(

@@ -64,6 +64,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.cleansweep.R
 import com.cleansweep.domain.model.FolderDetails
+import com.cleansweep.domain.session.SessionMode
 import com.cleansweep.ui.components.AppDialog
 import com.cleansweep.ui.components.AppDropdownMenu
 import com.cleansweep.ui.components.AppMenuDivider
@@ -220,7 +221,7 @@ fun SessionSetupScreen(
         },
         floatingActionButton = {
             AnimatedVisibility(
-                visible = !uiState.isContextualSelectionMode,
+                visible = !uiState.isContextualSelectionMode && uiState.sessionMode == SessionMode.FOLDER,
                 enter = fadeIn(),
                 exit = fadeOut()
             ) {
@@ -257,7 +258,7 @@ fun SessionSetupScreen(
                                         "Starting session with ${uiState.selectedBuckets.size} folders: ${uiState.selectedBuckets}"
                                     )
                                     viewModel.saveSelectedBucketsPreference()
-                                    onStartSession(uiState.selectedBuckets)
+                                    onStartSession(viewModel.startFolderSession(uiState.selectedBuckets))
                                 }
                             },
                             containerColor = if (uiState.selectedBuckets.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
@@ -296,7 +297,7 @@ fun SessionSetupScreen(
                                         "Starting session with ${uiState.selectedBuckets.size} folders: ${uiState.selectedBuckets}"
                                     )
                                     viewModel.saveSelectedBucketsPreference()
-                                    onStartSession(uiState.selectedBuckets)
+                                    onStartSession(viewModel.startFolderSession(uiState.selectedBuckets))
                                 }
                             },
                             containerColor = if (uiState.selectedBuckets.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
@@ -316,9 +317,13 @@ fun SessionSetupScreen(
         Column(modifier = Modifier
             .fillMaxSize()
             .padding(paddingValues)) {
+            val isMonthMode = uiState.sessionMode == SessionMode.MONTH
             TextField(
-                value = uiState.searchQuery,
-                onValueChange = { viewModel.updateSearchQuery(it) },
+                value = if (isMonthMode) uiState.monthSearchQuery else uiState.searchQuery,
+                onValueChange = {
+                    if (isMonthMode) viewModel.updateMonthSearchQuery(it)
+                    else viewModel.updateSearchQuery(it)
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(focusRequester),
@@ -331,15 +336,35 @@ fun SessionSetupScreen(
                     }
                 ),
                 leadingIcon = { Icon(AppIcons.Filled.Search, contentDescription = stringResource(R.string.search_hint)) },
-                trailingIcon = if (uiState.searchQuery.isNotEmpty()) {
+                trailingIcon = if ((if (isMonthMode) uiState.monthSearchQuery else uiState.searchQuery).isNotEmpty()) {
                     {
-                        IconButton(onClick = { viewModel.updateSearchQuery("") }) {
+                        IconButton(onClick = {
+                            if (isMonthMode) viewModel.updateMonthSearchQuery("")
+                            else viewModel.updateSearchQuery("")
+                        }) {
                             Icon(AppIcons.Filled.Clear, contentDescription = stringResource(R.string.clear_search))
                         }
                     }
                 } else null
             )
-            PullToRefreshBox(
+            SelectModeChips(
+                mode = uiState.sessionMode,
+                onModeChange = viewModel::setSessionMode,
+                filter = uiState.mediaTypeFilter,
+                onFilterChange = viewModel::setMediaTypeFilter,
+                sort = uiState.monthSort,
+                onSortChange = viewModel::setMonthSort
+            )
+            if (isMonthMode) {
+                MonthBucketList(
+                    months = viewModel.visibleMonthSessions(),
+                    isLoading = uiState.isLoadingMonths,
+                    onMonthSelected = { session ->
+                        val bucketIds = viewModel.startMonthSession(session)
+                        if (bucketIds.isNotEmpty()) onStartSession(bucketIds)
+                    }
+                )
+            } else PullToRefreshBox(
                 isRefreshing = uiState.isRefreshing,
                 onRefresh = viewModel::refreshFolders,
                 state = pullToRefreshState,

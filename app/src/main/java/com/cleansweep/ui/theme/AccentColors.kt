@@ -35,16 +35,16 @@ data class AccentColor(
 
 /**
  * A predefined list of accent colors available for the user to choose from.
- * Each color is contrast-verified: lightColor vs white onPrimary and darkColor vs
- * 0xFF003258 onPrimary both measure >=5.5:1, and >=5.4:1 against the app backgrounds.
+ * Each color is contrast-verified: lightColor vs white onPrimary and darkColor vs dark
+ * onPrimary both measure >=5.5:1, and >=5.4:1 against the app backgrounds.
  * Keep new accents at >=4.5:1 against those onPrimary/background pairs.
  */
 val predefinedAccentColors = listOf(
     AccentColor(
         key = "DEFAULT_BLUE",
-        displayName = "Default Blue",
-        lightColor = Color(0xFF0066CC),
-        darkColor = Color(0xFF9FCAFF)
+        displayName = "Signature Teal",
+        lightColor = Color(0xFF00695F),
+        darkColor = Color(0xFF4FD8C7)
     ),
     AccentColor(
         key = "FOREST_GREEN",

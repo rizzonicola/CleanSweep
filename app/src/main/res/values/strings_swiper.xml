@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Swiper chrome: thumbnail strip, info row, action bar. -->
+    <string name="swiper_thumbnail_description">Item %1$d of %2$d, %3$s, %4$s</string>
+    <string name="swiper_thumbnail_current_description">Item %1$d of %2$d, %3$s, %4$s, current item</string>
+    <string name="swiper_status_delete">marked for deletion</string>
+    <string name="swiper_status_keep">marked to keep</string>
+    <string name="swiper_status_skip">skipped</string>
+    <string name="swiper_status_move">marked to move</string>
+    <string name="swiper_status_screenshot">screenshot to save</string>
+    <string name="swiper_status_undecided">not decided yet</string>
+    <string name="swiper_info_description">Size %1$s, format %2$s, item %3$d of %4$d</string>
+    <string name="swiper_info_size_format">%1$s · %2$s</string>
+    <string name="swiper_position">%1$d / %2$d</string>
+    <string name="swiper_format_unknown">Unknown format</string>
+    <string name="swiper_action_delete">Delete</string>
+    <string name="swiper_action_delete_description">Delete current item</string>
+    <string name="swiper_action_undo">Undo</string>
+    <string name="swiper_action_undo_description">Undo last decision</string>
+    <string name="swiper_action_skip">Skip</string>
+    <string name="swiper_action_skip_description">Skip current item</string>
+    <string name="swiper_action_keep">Keep</string>
+    <string name="swiper_action_keep_description">Keep current item</string>
+    <string name="swiper_action_proceed">Proceed to review</string>
+    <string name="swiper_action_proceed_description">Proceed to review pending changes</string>
+    <string name="swiper_action_proceed_no_changes">No pending changes to review</string>
+</resources>

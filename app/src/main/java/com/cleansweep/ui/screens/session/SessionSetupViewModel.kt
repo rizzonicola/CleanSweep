@@ -30,12 +30,19 @@ import com.cleansweep.domain.bus.FolderUpdateEvent
 import com.cleansweep.domain.bus.FolderUpdateEventBus
 import com.cleansweep.domain.model.FolderDetails
 import com.cleansweep.domain.repository.MediaRepository
+import com.cleansweep.domain.session.MediaTypeFilter
+import com.cleansweep.domain.session.MonthSession
+import com.cleansweep.domain.session.MonthSessionStore
+import com.cleansweep.domain.session.MonthSessions
+import com.cleansweep.domain.session.MonthSort
+import com.cleansweep.domain.session.SessionMode
 import com.cleansweep.ui.components.FolderSearchManager
 import com.cleansweep.ui.navigation.RESET_SEARCH_RESULT_KEY
 import com.cleansweep.util.FileOperationsHelper
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
@@ -85,7 +92,13 @@ data class SessionSetupUiState(
     // Contextual Selection Mode
     val isContextualSelectionMode: Boolean = false,
     val contextSelectedFolderPaths: Set<String> = emptySet(),
-    val canFavoriteContextualSelection: Boolean = false
+    val canFavoriteContextualSelection: Boolean = false,
+    val sessionMode: SessionMode = SessionMode.FOLDER,
+    val monthSessions: List<MonthSession> = emptyList(),
+    val isLoadingMonths: Boolean = false,
+    val monthSort: MonthSort = MonthSort.NEWEST_FIRST,
+    val mediaTypeFilter: MediaTypeFilter = MediaTypeFilter.ALL,
+    val monthSearchQuery: String = ""
 )
 
 @HiltViewModel
@@ -117,6 +130,9 @@ class SessionSetupViewModel @Inject constructor(
     companion object {
         private const val logTag ="SessionSetupViewModel"
         private const val MIN_REFRESH_DISPLAY_TIME_MS = 500L
+        // Must mirror MAX_BUCKET_IDS in AppNavigation's swiper route:
+        // beyond it createRoute throws, so refuse before any hand-off.
+        private const val MAX_ROUTE_BUCKET_IDS = 256
     }
 
     init {
@@ -325,6 +341,108 @@ class SessionSetupViewModel @Inject constructor(
         }
     }
 
+
+    private var allMediaCache: List<com.cleansweep.data.model.MediaItem> = emptyList()
+
+    fun setSessionMode(mode: SessionMode) {
+        _uiState.update { it.copy(sessionMode = mode) }
+        if (mode == SessionMode.MONTH) loadMonthSessions()
+        if (mode == SessionMode.FOLDER) MonthSessionStore.clear()
+    }
+
+    fun setMonthSort(sort: MonthSort) { _uiState.update { it.copy(monthSort = sort) }; regroupMonths() }
+    fun setMediaTypeFilter(filter: MediaTypeFilter) { _uiState.update { it.copy(mediaTypeFilter = filter) }; regroupMonths() }
+    fun updateMonthSearchQuery(query: String) { _uiState.update { it.copy(monthSearchQuery = query) } }
+
+    fun visibleMonthSessions(): List<MonthSession> {
+        val q = _uiState.value.monthSearchQuery.trim().lowercase()
+        if (q.isEmpty()) return _uiState.value.monthSessions
+        val formatter = java.time.format.DateTimeFormatter.ofPattern(
+            "MMMM yyyy", java.util.Locale.getDefault()
+        )
+        return _uiState.value.monthSessions.filter {
+            it.month.toString().contains(q) ||
+                it.month.month.name.lowercase().contains(q) ||
+                it.month.format(formatter).lowercase().contains(q)
+        }
+    }
+
+    private var loadMonthsGeneration = 0
+    private var loadMonthsQueued = false
+
+    fun loadMonthSessions() {
+        // Guard with queueing, not dropping: a reload requested while one
+        // is in flight (e.g. re-entering MONTH after a session, so counts
+        // refresh) runs right after, coalesced to a single extra pass.
+        if (_uiState.value.isLoadingMonths) {
+            loadMonthsQueued = true
+            return
+        }
+        _uiState.update { it.copy(isLoadingMonths = true) }
+        viewModelScope.launch {
+            try {
+                do {
+                    loadMonthsQueued = false
+                    val generation = ++loadMonthsGeneration
+                    try {
+                        val items = mediaRepository.getAllMediaItems()
+                        if (generation == loadMonthsGeneration) {
+                            allMediaCache = items
+                            regroupMonths()
+                        }
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) {
+                        Log.e(logTag, "Month sessions load failed (${e.javaClass.simpleName})")
+                    }
+                } while (loadMonthsQueued)
+            } finally {
+                loadMonthsQueued = false
+                _uiState.update { it.copy(isLoadingMonths = false) }
+            }
+        }
+    }
+
+    private var regroupJob: kotlinx.coroutines.Job? = null
+    private var regroupGeneration = 0
+
+    private fun regroupMonths() {
+        // Serialized + generation-guarded: a slow stale regroup (old
+        // filter/sort) can never overwrite a newer one.
+        val generation = ++regroupGeneration
+        val cacheSnapshot = allMediaCache
+        val stateSnapshot = _uiState.value
+        regroupJob?.cancel()
+        // Grouping/sorting a whole library is CPU work: keep it off the
+        // main thread. State update is thread-safe via StateFlow.update.
+        regroupJob = viewModelScope.launch(Dispatchers.Default) {
+            val reviewed = preferencesRepository.processedMediaPathsFlow.first()
+            if (generation != regroupGeneration) return@launch
+            val grouped = MonthSessions.group(cacheSnapshot, stateSnapshot.mediaTypeFilter, stateSnapshot.monthSort, reviewed)
+            if (generation != regroupGeneration) return@launch
+            _uiState.update { it.copy(monthSessions = grouped) }
+        }
+    }
+
+    /** Returns bucketIds for the existing swiper route; ordered ids go via MonthSessionStore.
+     *  Empty list = refused (caller already guards): a month spread over
+     *  more folders than the route cap must NOT set the store, or a later
+     *  folder session would inherit a hand-off that never navigated. */
+    fun startMonthSession(session: MonthSession): List<String> {
+        val bucketIds = session.bucketIds
+        if (bucketIds.isEmpty() || bucketIds.size > MAX_ROUTE_BUCKET_IDS) {
+            MonthSessionStore.clear()
+            Log.w(logTag, "Month session refused: ${bucketIds.size} buckets over route cap")
+            return emptyList()
+        }
+        MonthSessionStore.set(session.items)
+        return bucketIds
+    }
+
+    /** Folder sessions must never inherit a stale month hand-off. */
+    fun startFolderSession(bucketIds: List<String>): List<String> {
+        MonthSessionStore.clear()
+        return bucketIds
+    }
 
     fun refreshFolders() {
         viewModelScope.launch {

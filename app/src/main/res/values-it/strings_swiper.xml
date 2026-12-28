@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Interfaccia swiper: miniature, riga info, pulsanti azione. -->
+    <string name="swiper_thumbnail_description">Elemento %1$d di %2$d, %3$s, %4$s</string>
+    <string name="swiper_thumbnail_current_description">Elemento %1$d di %2$d, %3$s, %4$s, elemento corrente</string>
+    <string name="swiper_status_delete">contrassegnato per eliminazione</string>
+    <string name="swiper_status_keep">contrassegnato da conservare</string>
+    <string name="swiper_status_skip">saltato</string>
+    <string name="swiper_status_move">contrassegnato da spostare</string>
+    <string name="swiper_status_screenshot">screenshot da salvare</string>
+    <string name="swiper_status_undecided">non ancora deciso</string>
+    <string name="swiper_info_description">Dimensione %1$s, formato %2$s, elemento %3$d di %4$d</string>
+    <string name="swiper_info_size_format">%1$s · %2$s</string>
+    <string name="swiper_position">%1$d / %2$d</string>
+    <string name="swiper_format_unknown">Formato sconosciuto</string>
+    <string name="swiper_action_delete">Elimina</string>
+    <string name="swiper_action_delete_description">Elimina elemento corrente</string>
+    <string name="swiper_action_undo">Annulla</string>
+    <string name="swiper_action_undo_description">Annulla ultima decisione</string>
+    <string name="swiper_action_skip">Salta</string>
+    <string name="swiper_action_skip_description">Salta elemento corrente</string>
+    <string name="swiper_action_keep">Conserva</string>
+    <string name="swiper_action_keep_description">Conserva elemento corrente</string>
+    <string name="swiper_action_proceed">Procedi alla revisione</string>
+    <string name="swiper_action_proceed_description">Procedi alla revisione delle modifiche in attesa</string>
+    <string name="swiper_action_proceed_no_changes">Nessuna modifica in attesa da revisionare</string>
+</resources>

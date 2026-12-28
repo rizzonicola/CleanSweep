@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="select_mode_month">Mese</string>
+    <string name="select_mode_folder">Cartella</string>
+    <string name="select_mode_filters">Filtri</string>
+    <string name="select_mode_filter_all">Tutti i media</string>
+    <string name="select_mode_filter_images">Solo immagini</string>
+    <string name="select_mode_filter_videos">Solo video</string>
+    <string name="select_mode_latest_first">Mese più recente prima</string>
+    <string name="select_mode_oldest_first">Mese più vecchio prima</string>
+    <string name="select_mode_months_empty">Nessun mese da rivedere per ora.</string>
+    <string name="select_mode_month_a11y">%1$s, %2$d di %3$d rivisti. Apri la sessione del mese.</string>
+</resources>
