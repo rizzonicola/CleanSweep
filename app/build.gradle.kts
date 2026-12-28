@@ -2,7 +2,6 @@
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("com.google.dagger.hilt.android")
     id("com.google.devtools.ksp")
     id("kotlin-parcelize")
@@ -38,10 +37,6 @@ android {
                     .orElse(providers.environmentVariable("ANDROID_KEY_PASSWORD")).orNull
             }
         }
-    }
-
-    sourceSets {
-        getByName("main").java.srcDirs("src/main/java")
     }
 
     defaultConfig {
@@ -155,8 +150,8 @@ dependencies {
     implementation("androidx.navigation:navigation-compose:2.9.7")
     implementation("androidx.compose.material3:material3-window-size-class:1.4.0")
 
-    implementation("com.google.dagger:hilt-android:2.58")
-    ksp("com.google.dagger:hilt-compiler:2.58")
+    implementation("com.google.dagger:hilt-android:2.61")
+    ksp("com.google.dagger:hilt-compiler:2.61")
     implementation("androidx.hilt:hilt-navigation-compose:1.3.0")
 
     // Room
