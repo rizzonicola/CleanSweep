@@ -119,7 +119,7 @@ fun SelectModeChips(
                         )
                     )
                 },
-                leadingIcon = { Icon(AppIcons.Filled.Sort, contentDescription = null) },
+                leadingIcon = { Icon(AppIcons.AutoMirrored.Filled.Sort, contentDescription = null) },
                 modifier = Modifier.heightIn(min = 48.dp)
             )
         }
@@ -231,7 +231,7 @@ private fun MonthBucketRow(month: MonthSession, onClick: () -> Unit) {
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        AppIcons.Filled.ArrowForwardIos,
+                        AppIcons.AutoMirrored.Filled.ArrowForwardIos,
                         contentDescription = null,
                         tint = if (month.isComplete) MaterialTheme.colorScheme.onPrimaryContainer
                                else MaterialTheme.colorScheme.onSurfaceVariant
