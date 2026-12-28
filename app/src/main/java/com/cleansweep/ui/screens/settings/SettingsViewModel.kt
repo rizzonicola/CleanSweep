@@ -494,8 +494,8 @@ class SettingsViewModel @Inject constructor(
                 val jsonArray = JSONArray(jsonString)
                 val entriesTruncated = jsonArray.length() > MAX_IMPORT_ENTRIES
                 val importedPaths = (0 until minOf(jsonArray.length(), MAX_IMPORT_ENTRIES))
-                    .map { jsonArray.optString(it)?.trim() }
-                    .filter { !it.isNullOrBlank() && it.startsWith("/") && ".." !in it.split("/") }
+                    .mapNotNull { jsonArray.optString(it)?.trim() }
+                    .filter { it.isNotBlank() && it.startsWith("/") && ".." !in it.split("/") }
                     .toSet()
 
                 if (importedPaths.isEmpty()) {

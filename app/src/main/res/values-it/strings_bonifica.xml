@@ -9,7 +9,7 @@
     <string name="bonifica_trash_empty_hint">I file rimossi passano prima da qui e possono essere ripristinati.</string>
     <string name="bonifica_trash_summary">%1$d elementi · %2$s</string>
     <string name="bonifica_trash_deleted_on">Rimosso il %1$s</string>
-    <string name="bonifica_trash_expires_on">Eliminabile automaticamente dal %1$s (pulizia alla prossima apertura dell'app)</string>
+    <string name="bonifica_trash_expires_on">Eliminabile automaticamente dal %1$s (pulizia alla prossima apertura dell\'app)</string>
     <string name="bonifica_trash_restore">Ripristina</string>
     <string name="bonifica_trash_delete_forever">Elimina definitivamente</string>
     <string name="bonifica_trash_empty_all">Svuota cestino</string>

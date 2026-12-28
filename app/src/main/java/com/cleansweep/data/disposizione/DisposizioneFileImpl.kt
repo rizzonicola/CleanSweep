@@ -67,6 +67,7 @@ class DisposizioneFileImpl internal constructor(
 
     override suspend fun disponi(target: List<FileRef>, modo: Modo): List<Esito> =
         withContext(Dispatchers.IO) {
+            val coroutineContext = currentCoroutineContext()
             synchronized(lock) {
                 riconciliaCestino()
                 purgaScaduti()
@@ -74,7 +75,7 @@ class DisposizioneFileImpl internal constructor(
                 val visti = mutableMapOf<String, Esito>()
                 val accettati = mutableListOf<File>()
                 for (ref in target) {
-                    currentCoroutineContext().ensureActive()
+                    coroutineContext.ensureActive()
                     val chiave = chiaveDi(ref)
                     val precedente = visti[chiave]
                     if (precedente != null) {
@@ -137,9 +138,21 @@ class DisposizioneFileImpl internal constructor(
             Esito.Rifiutato.AlberoTroppoGrande(ref, precedente.file, precedente.byte)
     }
 
+    private fun sovrapposto(path: String, giaAccettati: List<File>): Boolean {
+        val normalizzato = File(path).toPath().normalize().toString()
+        return giaAccettati.any { antenato ->
+            normalizzato.startsWith(
+                File(antenato.path).toPath().normalize().toString() + File.separator
+            )
+        }
+    }
+
     private fun disponiSingolo(ref: FileRef, modo: Modo, giaAccettati: List<File>): Esito {
         // 1. Risoluzione + riverifica identita' per gli indicizzati.
         val pathAtteso = pathDi(ref) ?: return Esito.Rifiutato.FuoriRadici(ref)
+        // Un genitore gia' accettato nel batch puo' aver gia' spostato il
+        // figlio: la sovrapposizione va rilevata prima del controllo esistenza.
+        if (sovrapposto(pathAtteso, giaAccettati)) return Esito.Rifiutato.Sovrapposto(ref)
         val grezzo = File(pathAtteso)
         // GiaAssente SOLO dopo verifica su disco: una riga MediaStore assente
         // o una query fallita non provano che il file non esista. E se la
@@ -202,10 +215,7 @@ class DisposizioneFileImpl internal constructor(
         }
 
         // 3. Sovrapposizione con item gia' trattati nel batch.
-        if (giaAccettati.any { antenato ->
-                file.path.startsWith(antenato.path + File.separator)
-            }
-        ) {
+        if (sovrapposto(file.path, giaAccettati)) {
             return Esito.Rifiutato.Sovrapposto(ref)
         }
 
@@ -383,10 +393,11 @@ class DisposizioneFileImpl internal constructor(
 
     override suspend fun ripristina(ids: List<TrashId>, collisione: PolicyCollisione): List<Esito> =
         withContext(Dispatchers.IO) {
+            val coroutineContext = currentCoroutineContext()
             synchronized(lock) {
                 riconciliaCestino()
                 ids.map { id ->
-                    currentCoroutineContext().ensureActive()
+                    coroutineContext.ensureActive()
                     ripristinaSingolo(id, collisione)
                 }
             }

@@ -234,7 +234,7 @@
     <string name="flag_as_incorrect">Segnala come errato</string>
     <string name="hide_group">Nascondi gruppo</string>
     <string name="scan_exact_duplicates_title">Duplicati Esatti</string>
-    <string name="scan_exact_duplicates_desc">Trova file identici byte per byte, verificati con hash SHA-256 dell'intero contenuto. Controlla ogni gruppo prima di spostare le copie nel cestino.</string>
+    <string name="scan_exact_duplicates_desc">Trova file identici byte per byte, verificati con hash SHA-256 dell\'intero contenuto. Controlla ogni gruppo prima di spostare le copie nel cestino.</string>
     <string name="scan_similar_media_title">Media Simili</string>
     <string name="scan_similar_media_desc">Trova media visivamente simili (es. scatti a raffica, video simili).</string>
     <string name="scan_first_time_note">Nota: La prima scansione potrebbe ricevere del tempo. Il processo continuerà in background se esci dall\'app.</string>

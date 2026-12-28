@@ -22,11 +22,21 @@ android {
         jvmToolchain(17)
     }
     signingConfigs {
-        create("release") {
-            // Retrieve keystore path and alias from gradle.properties
-            // Android Studio will prompt for passwords when generating signed builds.
-            storeFile = file(project.properties["CLEANSWEEP_RELEASE_STORE_FILE"] as String)
-            keyAlias = project.properties["CLEANSWEEP_RELEASE_KEY_ALIAS"] as String
+        // Release signing is optional: local builds and CI without secrets fall
+        // back to the debug key instead of failing configuration.
+        val releaseStoreFile = providers.gradleProperty("CLEANSWEEP_RELEASE_STORE_FILE")
+            .orElse(providers.environmentVariable("ANDROID_KEYSTORE_PATH"))
+        val releaseKeyAlias = providers.gradleProperty("CLEANSWEEP_RELEASE_KEY_ALIAS")
+            .orElse(providers.environmentVariable("ANDROID_KEY_ALIAS"))
+        if (releaseStoreFile.isPresent && releaseKeyAlias.isPresent) {
+            create("release") {
+                storeFile = file(releaseStoreFile.get())
+                storePassword = providers.gradleProperty("CLEANSWEEP_RELEASE_STORE_PASSWORD")
+                    .orElse(providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD")).orNull
+                keyAlias = releaseKeyAlias.get()
+                keyPassword = providers.gradleProperty("CLEANSWEEP_RELEASE_KEY_PASSWORD")
+                    .orElse(providers.environmentVariable("ANDROID_KEY_PASSWORD")).orNull
+            }
         }
     }
 
@@ -51,7 +61,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -145,8 +155,8 @@ dependencies {
     implementation("androidx.navigation:navigation-compose:2.9.7")
     implementation("androidx.compose.material3:material3-window-size-class:1.4.0")
 
-    implementation("com.google.dagger:hilt-android:2.59")
-    ksp("com.google.dagger:hilt-compiler:2.59")
+    implementation("com.google.dagger:hilt-android:2.58")
+    ksp("com.google.dagger:hilt-compiler:2.58")
     implementation("androidx.hilt:hilt-navigation-compose:1.3.0")
 
     // Room
