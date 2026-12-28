@@ -65,10 +65,9 @@ object PermissionManager {
     ): ActivityResultLauncher<Intent> {
         return activity.registerForActivityResult(
             ActivityResultContracts.StartActivityForResult()
-        ) { _ ->
-            // Check if permission was granted (regardless of result code)
-            val granted = hasAllFilesAccess()
-            onResult(granted)
+        ) {
+            // The result code is meaningless here; re-check the actual state.
+            onResult(hasAllFilesAccess())
         }
     }
 
@@ -79,9 +78,6 @@ object PermissionManager {
         context: Context,
         launcher: ActivityResultLauncher<Intent>
     ) {
-        val intent = createAllFilesAccessIntent(context)
-        if (intent != null) {
-            launcher.launch(intent)
-        }
+        createAllFilesAccessIntent(context)?.let(launcher::launch)
     }
 }

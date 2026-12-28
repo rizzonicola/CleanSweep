@@ -34,6 +34,7 @@ import androidx.navigation.compose.rememberNavController
 import com.cleansweep.ui.navigation.AppNavigation
 import com.cleansweep.ui.navigation.Screen
 import com.cleansweep.util.PermissionManager
+import kotlinx.coroutines.CancellationException
 
 /**
  * This composable contains the entire UI of the main application, AFTER all security
@@ -163,6 +164,8 @@ fun PermissionRequiredScreen() {
                     } else {
                         showCloseDialog = true
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     showCloseDialog = true
                 }

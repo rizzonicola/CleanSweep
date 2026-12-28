@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.cleansweep.R
 import com.cleansweep.domain.model.FolderDetails
@@ -86,15 +87,17 @@ fun SessionSetupScreen(
     onStartSession: (List<String>) -> Unit,
     onNavigateToSettings: () -> Unit,
     onNavigateToDuplicates: () -> Unit,
+    onNavigateToTrash: () -> Unit = {},
+    onNavigateToStorage: () -> Unit = {},
     viewModel: SessionSetupViewModel = hiltViewModel()
 ) {
-    val uiState by viewModel.uiState.collectAsState()
-    val folderSearchState by viewModel.folderSearchManager.state.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val folderSearchState by viewModel.folderSearchManager.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
-    val searchAutofocusEnabled by viewModel.searchAutofocusEnabled.collectAsState()
+    val searchAutofocusEnabled by viewModel.searchAutofocusEnabled.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val isExpandedScreen = windowSizeClass.widthSizeClass > WindowWidthSizeClass.Compact
     val pullToRefreshState = rememberPullToRefreshState()
@@ -170,9 +173,6 @@ fun SessionSetupScreen(
 
             AppDialog(
                 onDismissRequest = viewModel::dismissMarkAsSortedDialog,
-                showDontAskAgain = true,
-                dontAskAgainChecked = uiState.dontAskAgainMarkAsSorted,
-                onDontAskAgainChanged = viewModel::onDontAskAgainMarkAsSortedChanged,
                 title = { Text(text = titleText, style = MaterialTheme.typography.headlineSmall) },
                 text = { Text(text = bodyText, style = MaterialTheme.typography.bodyMedium) },
                 buttons = {
@@ -214,7 +214,9 @@ fun SessionSetupScreen(
                     uiState = uiState,
                     onNavigateToDuplicates = onNavigateToDuplicates,
                     onSortOptionChange = viewModel::changeSortOption,
-                    onNavigateToSettings = onNavigateToSettings
+                    onNavigateToSettings = onNavigateToSettings,
+                    onNavigateToTrash = onNavigateToTrash,
+                    onNavigateToStorage = onNavigateToStorage
                 )
             }
         },
@@ -550,7 +552,9 @@ private fun DefaultTopAppBar(
     uiState: SessionSetupUiState,
     onNavigateToDuplicates: () -> Unit,
     onSortOptionChange: (FolderSortOption) -> Unit,
-    onNavigateToSettings: () -> Unit
+    onNavigateToSettings: () -> Unit,
+    onNavigateToTrash: () -> Unit = {},
+    onNavigateToStorage: () -> Unit = {}
 ) {
     TopAppBar(
         title = { Text(stringResource(R.string.select_folders_title)) },
@@ -632,6 +636,24 @@ private fun DefaultTopAppBar(
                         leadingIcon = {
                             if (uiState.currentSortOption == FolderSortOption.ITEM_COUNT_ASC) Icon(Icons.Default.Check, null)
                         })
+                }
+            }
+            TooltipBox(
+                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(positioning = TooltipAnchorPosition.Above),
+                tooltip = { PlainTooltip { Text(stringResource(R.string.bonifica_storage_title)) } },
+                state = rememberTooltipState()
+            ) {
+                IconButton(onClick = onNavigateToStorage) {
+                    Icon(Icons.Default.Storage, contentDescription = stringResource(R.string.bonifica_storage_open))
+                }
+            }
+            TooltipBox(
+                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(positioning = TooltipAnchorPosition.Above),
+                tooltip = { PlainTooltip { Text(stringResource(R.string.bonifica_trash_title)) } },
+                state = rememberTooltipState()
+            ) {
+                IconButton(onClick = onNavigateToTrash) {
+                    Icon(Icons.Default.DeleteOutline, contentDescription = stringResource(R.string.bonifica_trash_open))
                 }
             }
             TooltipBox(
@@ -768,7 +790,7 @@ private fun EnhancedFolderItem(
             Box {
                 Icon(
                     imageVector = Icons.Default.Folder,
-                    contentDescription = "Folder",
+                    contentDescription = stringResource(R.string.cd_folder),
                     modifier = Modifier.size(24.dp),
                     tint = MaterialTheme.colorScheme.primary
                 )
@@ -788,7 +810,7 @@ private fun EnhancedFolderItem(
             Column(
                 modifier = Modifier.weight(1f)
             ) {
-                Text(text = folder.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(text = folder.name, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
                     text = pluralStringResource(R.plurals.folder_item_desc, folder.itemCount, folder.itemCount, formatFileSize(folder.totalSize)),
                     style = MaterialTheme.typography.bodySmall,

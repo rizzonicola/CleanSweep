@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="credits_title">Crediti</string>
+    <string name="credits_maintainer_title">Manutentore: Nicola Rizzo</string>
+    <string name="credits_maintainer_desc">Manutentore di questo fork</string>
+    <string name="credits_original_title">Progetto originale: CleanSweep di LoopOtto</string>
+    <string name="credits_original_desc">Progetto di partenza di questo fork; copyright e licenza originali sono conservati</string>
+    <string name="credits_cleanify_title">Ispirazione: Cleanify di mini-page</string>
+    <string name="credits_cleanify_desc">Idee treemap e widget ispirate a Cleanify, riscritte da zero; nessun codice di Cleanify è incluso</string>
+    <string name="credits_license_title">Licenza: GPL-3.0-or-later</string>
+    <string name="credits_license_desc">GNU General Public License, versione 3 o qualsiasi versione successiva</string>
+    <string name="credits_open_link_desc">Apri %1$s</string>
+</resources>

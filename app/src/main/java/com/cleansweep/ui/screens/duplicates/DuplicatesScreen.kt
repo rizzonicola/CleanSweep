@@ -46,6 +46,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -65,10 +66,18 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -96,11 +105,11 @@ fun DuplicatesScreen(
     onNavigateToGroup: (String) -> Unit,
     onNavigateToSettings: () -> Unit,
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var showConfirmDeleteDialog by remember { mutableStateOf(false) }
     var showConfirmDeleteAllExactDialog by remember { mutableStateOf(false) }
-    val displayedUnscannableFiles by viewModel.displayedUnscannableFiles.collectAsState()
+    val displayedUnscannableFiles by viewModel.displayedUnscannableFiles.collectAsStateWithLifecycle()
     val permissionRequiredMessage = stringResource(R.string.notification_permission_required)
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -160,36 +169,13 @@ fun DuplicatesScreen(
     }
 
     if (showConfirmDeleteAllExactDialog) {
-        var doNotAskAgain by remember { mutableStateOf(false) }
-
         AlertDialog(
             onDismissRequest = { showConfirmDeleteAllExactDialog = false },
             title = { Text(stringResource(R.string.delete_all_exact_title)) },
-            text = {
-                Column {
-                    Text(stringResource(R.string.delete_all_exact_body))
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { doNotAskAgain = !doNotAskAgain },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(
-                            checked = doNotAskAgain,
-                            onCheckedChange = { doNotAskAgain = it }
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(stringResource(R.string.do_not_ask_again))
-                    }
-                }
-            },
+            text = { Text(stringResource(R.string.delete_all_exact_body)) },
             confirmButton = {
                 Button(
                     onClick = {
-                        if (doNotAskAgain) {
-                            viewModel.setShowConfirmDeleteAllExact(false)
-                        }
                         viewModel.deleteAllExactDuplicates()
                         showConfirmDeleteAllExactDialog = false
                     },
@@ -251,11 +237,10 @@ fun DuplicatesScreen(
                                 state = rememberTooltipState()
                             ) {
                                 IconButton(onClick = {
-                                    if (uiState.showConfirmDeleteAllExact) {
-                                        showConfirmDeleteAllExactDialog = true
-                                    } else {
-                                        viewModel.deleteAllExactDuplicates()
-                                    }
+                                    // Confirmation is mandatory: a legacy
+                                    // "do not ask again" preference must
+                                    // never bypass this destructive action.
+                                    showConfirmDeleteAllExactDialog = true
                                 }) {
                                     Icon(Icons.Outlined.DeleteSweep, contentDescription = stringResource(R.string.delete_all_exact_duplicates), tint = MaterialTheme.colorScheme.error)
                                 }
@@ -386,10 +371,8 @@ fun GroupDetailsScreen(
     groupId: String,
     onNavigateUp: () -> Unit
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val group = uiState.detailedGroup
-    val context = LocalContext.current
-    val noAppToOpenMessage = stringResource(R.string.no_app_to_open)
 
     LaunchedEffect(groupId) {
         viewModel.prepareForGroupDetailView(groupId)
@@ -455,7 +438,7 @@ fun GroupDetailsScreen(
                                 expanded = showMenu,
                                 onDismissRequest = { showMenu = false }
                             ) {
-                                val groupIds = group.items.map { it.id }.toSet()
+                                val groupIds = remember(group.items) { group.items.map { it.id }.toSet() }
                                 val selectedInGroup = uiState.selectedForDeletion.intersect(groupIds)
                                 val isAllSelected = selectedInGroup.size == groupIds.size
 
@@ -579,20 +562,7 @@ fun GroupDetailsScreen(
                                 item = item,
                                 isSelected = item.id in uiState.selectedForDeletion,
                                 onToggleSelection = { viewModel.toggleSelection(item) },
-                                onOpenFile = {
-                                    val intent = viewModel.getOpenFileIntent(item)
-                                    try {
-                                        context.startActivity(intent)
-                                    } catch (e: Exception) {
-                                        Toast
-                                            .makeText(
-                                                context,
-                                                noAppToOpenMessage,
-                                                Toast.LENGTH_LONG
-                                            )
-                                            .show()
-                                    }
-                                }
+                                onOpenFile = { viewModel.openFile(item) }
                             )
                         }
                     }
@@ -715,6 +685,8 @@ fun ScanScopeInfoCard(
     AnimatedVisibility(visible = scanScope != DuplicateScanScope.ALL_FILES) {
         var expanded by remember { mutableStateOf(false) }
 
+        val expandStateDesc = stringResource(R.string.expand)
+        val collapseStateDesc = stringResource(R.string.collapse)
         val (title, list) = if (scanScope == DuplicateScanScope.INCLUDE_LIST) {
             pluralStringResource(R.plurals.scan_limited_to_folders, includeList.size, includeList.size) to includeList
         } else {
@@ -724,7 +696,8 @@ fun ScanScopeInfoCard(
         Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { expanded = !expanded },
+                .clickable(role = Role.Button) { expanded = !expanded }
+                .semantics { stateDescription = if (expanded) expandStateDesc else collapseStateDesc },
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
@@ -804,7 +777,7 @@ private fun ScanTypeSelectorRow(title: String, description: String, icon: ImageV
             Text(text = description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(modifier = Modifier.width(16.dp))
-        Checkbox(checked = isSelected, onCheckedChange = { onClick() })
+        Checkbox(checked = isSelected, onCheckedChange = null)
     }
 }
 
@@ -834,8 +807,6 @@ private fun ResultsView(
     onViewGroup: (ScanResultGroup) -> Unit,
     startScanWithPermissionCheck: () -> Unit
 ) {
-    val context = LocalContext.current
-    val noAppToOpenMessage = stringResource(R.string.no_app_to_open)
     val showEmptyMessage = uiState.resultGroups.isEmpty() && (uiState.unscannableFiles.isEmpty() || !uiState.showUnscannableSummaryCard)
 
     Column(Modifier.fillMaxSize()) {
@@ -867,14 +838,7 @@ private fun ResultsView(
                     onSelectAllButNewest = viewModel::selectAllButNewest,
                     onHideGroup = viewModel::hideGroup,
                     onFlagAsIncorrect = viewModel::flagAsIncorrect,
-                    onOpenFile = { mediaItem ->
-                        val intent = viewModel.getOpenFileIntent(mediaItem)
-                        try {
-                            context.startActivity(intent)
-                        } catch (e: Exception) {
-                            Toast.makeText(context, noAppToOpenMessage, Toast.LENGTH_SHORT).show()
-                        }
-                    },
+                    onOpenFile = { mediaItem -> viewModel.openFile(mediaItem) },
                     onShowUnscannableFiles = viewModel::showUnscannableFiles,
                     onDismissUnscannableSummary = viewModel::dismissUnscannableSummaryCard,
                     onDismissStaleResultsBanner = viewModel::dismissStaleResultsBanner,
@@ -993,7 +957,7 @@ private fun UnscannableFilesSummaryCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp)
-            .clickable(onClick = onClick),
+            .clickable(role = Role.Button, onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)
     ) {
         Row(
@@ -1104,11 +1068,11 @@ private fun UnscannableFilesDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(onClick = onToggleShowHidden)
+                        .toggleable(value = showHidden, role = Role.Checkbox) { onToggleShowHidden() }
                         .padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Checkbox(checked = showHidden, onCheckedChange = { onToggleShowHidden() })
+                    Checkbox(checked = showHidden, onCheckedChange = null)
                     Text(stringResource(R.string.show_hidden_temp_files))
                 }
             }
@@ -1475,7 +1439,7 @@ private fun DuplicateGroupCard(
     val context = LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
 
-    val groupIds = group.items.map { it.id }.toSet()
+    val groupIds = remember(group.items) { group.items.map { it.id }.toSet() }
     val selectedInGroup = selectedIds.intersect(groupIds)
     val isAllSelected = selectedInGroup.size == groupIds.size
 
@@ -1576,7 +1540,7 @@ private fun SimilarMediaGroupCard(
     val context = LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
 
-    val groupIds = group.items.map { it.id }.toSet()
+    val groupIds = remember(group.items) { group.items.map { it.id }.toSet() }
     val selectedInGroup = selectedIds.intersect(groupIds)
     val isAllSelected = selectedInGroup.size == groupIds.size
 
@@ -1676,10 +1640,18 @@ private fun MediaItemRow(
 ) {
     var showMenu by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val openLabel = stringResource(R.string.open)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.medium)
+            .semantics {
+                contentDescription = item.displayName
+                toggleableState = if (isSelected) ToggleableState.On else ToggleableState.Off
+                customActions = listOf(
+                    CustomAccessibilityAction(openLabel) { onOpenFile(); true }
+                )
+            }
             .pointerInput(Unit) {
                 detectTapGestures(
                     onTap = { onToggle() },
@@ -1688,7 +1660,7 @@ private fun MediaItemRow(
             },
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Checkbox(checked = isSelected, onCheckedChange = { onToggle() })
+        Checkbox(checked = isSelected, onCheckedChange = null)
         Box(contentAlignment = Alignment.Center) {
             val imageRequest = remember(item.uri) {
                 ImageRequest.Builder(context)
@@ -1725,7 +1697,7 @@ private fun MediaItemRow(
         Column(modifier = Modifier.weight(1f)) {
             Text("...${File(item.id).parent?.takeLast(30) ?: ""}/${item.displayName}", style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (showFileSize) {
-                Text(android.text.format.Formatter.formatShortFileSize(LocalContext.current, item.size), style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                Text(android.text.format.Formatter.formatShortFileSize(LocalContext.current, item.size), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

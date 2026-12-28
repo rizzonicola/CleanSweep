@@ -21,6 +21,7 @@ import android.content.Context
 import android.os.Environment
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
@@ -29,10 +30,12 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.cleansweep.ui.theme.AppTheme
 import com.cleansweep.ui.theme.predefinedAccentColors
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import java.io.File
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -111,10 +114,32 @@ class PreferencesRepository @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
     companion object {
-        private val DEFAULT_ALBUM_CREATION_PATH =
+        /**
+         * Single source of truth for defaults that are also needed as
+         * StateFlow initial values in ViewModels. Divergent copies caused
+         * the UI to show (and act on) a different value than the one
+         * persisted until DataStore emitted.
+         */
+        val DEFAULT_ALBUM_CREATION_PATH: String =
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES).absolutePath
+        const val DEFAULT_UNFAVORITE_REMOVES_FROM_BAR = false
+        const val DEFAULT_HIDE_SKIP_BUTTON = false
+        const val DEFAULT_VIDEO_SPEED = 1.0f
+        const val DEFAULT_SCREENSHOT_JPEG_QUALITY = "90"
+        val DEFAULT_ACCENT_COLOR_KEY: String get() = predefinedAccentColors.first().key
+
         private val KEY_DEFAULT_ALBUM_PATH = stringPreferencesKey("default_album_creation_path")
     }
+
+    /**
+     * Corruption-safe view of the store: an unreadable/corrupt file yields
+     * empty preferences (i.e. the fail-closed defaults below) instead of
+     * crashing every collector. Non-IO errors still propagate.
+     */
+    private val data: Flow<Preferences> = context.dataStore.data
+        .catch { e ->
+            if (e is IOException) emit(emptyPreferences()) else throw e
+        }
 
     private object PreferencesKeys {
         val THEME = stringPreferencesKey("theme")
@@ -169,7 +194,7 @@ class PreferencesRepository @Inject constructor(
         val UNSELECT_ALL_IN_SEARCH_SCOPE = stringPreferencesKey("unselect_all_in_search_scope")
     }
 
-    val themeFlow: Flow<AppTheme> = context.dataStore.data
+    val themeFlow: Flow<AppTheme> = data
         .map { preferences ->
             val themeName = preferences[PreferencesKeys.THEME] ?: AppTheme.SYSTEM.name
             try {
@@ -179,7 +204,7 @@ class PreferencesRepository @Inject constructor(
             }
         }
 
-    val appLocaleFlow: Flow<AppLocale> = context.dataStore.data
+    val appLocaleFlow: Flow<AppLocale> = data
         .map { preferences ->
             val localeName = preferences[PreferencesKeys.APP_LOCALE] ?: AppLocale.SYSTEM.name
             try {
@@ -189,42 +214,43 @@ class PreferencesRepository @Inject constructor(
             }
         }
 
-    val useDynamicColorsFlow: Flow<Boolean> = context.dataStore.data
+    val useDynamicColorsFlow: Flow<Boolean> = data
         .map { preferences ->
             preferences[PreferencesKeys.USE_DYNAMIC_COLORS] ?: true
         }
 
-    val accentColorKeyFlow: Flow<String> = context.dataStore.data
+    val accentColorKeyFlow: Flow<String> = data
         .map { preferences ->
-            preferences[PreferencesKeys.ACCENT_COLOR_KEY] ?: predefinedAccentColors.first().key
+            preferences[PreferencesKeys.ACCENT_COLOR_KEY]?.takeIf { key -> predefinedAccentColors.any { it.key == key } }
+                ?: DEFAULT_ACCENT_COLOR_KEY
         }
 
-    val isOnboardingCompletedFlow: Flow<Boolean> = context.dataStore.data
+    val isOnboardingCompletedFlow: Flow<Boolean> = data
         .map { preferences ->
             preferences[PreferencesKeys.ONBOARDING_COMPLETED] ?: false
         }
 
-    val compactFolderViewFlow: Flow<Boolean> = context.dataStore.data
+    val compactFolderViewFlow: Flow<Boolean> = data
         .map { preferences ->
             preferences[PreferencesKeys.COMPACT_FOLDER_VIEW] ?: false
         }
 
-    val hideFilenameFlow: Flow<Boolean> = context.dataStore.data
+    val hideFilenameFlow: Flow<Boolean> = data
         .map { preferences ->
             preferences[PreferencesKeys.HIDE_FILENAME] ?: false
         }
 
-    val invertSwipeFlow: Flow<Boolean> = context.dataStore.data
+    val invertSwipeFlow: Flow<Boolean> = data
         .map { preferences ->
             preferences[PreferencesKeys.INVERT_SWIPE] ?: false
         }
 
-    val fullScreenSwipeFlow: Flow<Boolean> = context.dataStore.data
+    val fullScreenSwipeFlow: Flow<Boolean> = data
         .map { preferences ->
             preferences[PreferencesKeys.FULL_SCREEN_SWIPE] ?: false
         }
 
-    val folderSelectionModeFlow: Flow<FolderSelectionMode> = context.dataStore.data
+    val folderSelectionModeFlow: Flow<FolderSelectionMode> = data
         .map { preferences ->
             val name = preferences[PreferencesKeys.FOLDER_SELECTION_MODE]
                 ?: FolderSelectionMode.REMEMBER.name
@@ -233,13 +259,13 @@ class PreferencesRepository @Inject constructor(
             emit(FolderSelectionMode.REMEMBER)
         }
 
-    val previouslySelectedBucketsFlow: Flow<List<String>> = context.dataStore.data
+    val previouslySelectedBucketsFlow: Flow<List<String>> = data
         .map { preferences ->
             val bucketString = preferences[PreferencesKeys.PREVIOUS_BUCKETS] ?: ""
             if (bucketString.isEmpty()) emptyList() else bucketString.split(",")
         }
 
-    val summaryViewModeFlow: Flow<SummaryViewMode> = context.dataStore.data
+    val summaryViewModeFlow: Flow<SummaryViewMode> = data
         .map { preferences ->
             val modeName =
                 preferences[PreferencesKeys.SUMMARY_VIEW_MODE] ?: SummaryViewMode.LIST.name
@@ -250,22 +276,22 @@ class PreferencesRepository @Inject constructor(
             }
         }
 
-    val rememberProcessedMediaFlow: Flow<Boolean> = context.dataStore.data
+    val rememberProcessedMediaFlow: Flow<Boolean> = data
         .map { preferences ->
             preferences[PreferencesKeys.REMEMBER_PROCESSED_MEDIA] ?: true
         }
 
-    val unfavoriteRemovesFromBarFlow: Flow<Boolean> = context.dataStore.data
+    val unfavoriteRemovesFromBarFlow: Flow<Boolean> = data
         .map { preferences ->
-            preferences[PreferencesKeys.UNFAVORITE_REMOVES_FROM_BAR] ?: false
+            preferences[PreferencesKeys.UNFAVORITE_REMOVES_FROM_BAR] ?: DEFAULT_UNFAVORITE_REMOVES_FROM_BAR
         }
 
-    val hideSkipButtonFlow: Flow<Boolean> = context.dataStore.data
+    val hideSkipButtonFlow: Flow<Boolean> = data
         .map { preferences ->
-            preferences[PreferencesKeys.HIDE_SWIPER_SKIP_BUTTON] ?: false
+            preferences[PreferencesKeys.HIDE_SWIPER_SKIP_BUTTON] ?: DEFAULT_HIDE_SKIP_BUTTON
         }
 
-    val processedMediaPathsFlow: Flow<Set<String>> = context.dataStore.data
+    val processedMediaPathsFlow: Flow<Set<String>> = data
         .map { preferences ->
             val pathsString = preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] ?: ""
             if (pathsString.isEmpty()) {
@@ -275,7 +301,7 @@ class PreferencesRepository @Inject constructor(
             }
         }
 
-    val sourceFavoriteFoldersFlow: Flow<Set<String>> = context.dataStore.data
+    val sourceFavoriteFoldersFlow: Flow<Set<String>> = data
         .map { preferences ->
             val favoritesString = preferences[PreferencesKeys.SOURCE_FAVORITE_FOLDERS] ?: ""
             if (favoritesString.isEmpty()) {
@@ -285,7 +311,7 @@ class PreferencesRepository @Inject constructor(
             }
         }
 
-    val targetFavoriteFoldersFlow: Flow<Set<String>> = context.dataStore.data
+    val targetFavoriteFoldersFlow: Flow<Set<String>> = data
         .map { preferences ->
             val favoritesString = preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS] ?: ""
             if (favoritesString.isEmpty()) {
@@ -295,7 +321,7 @@ class PreferencesRepository @Inject constructor(
             }
         }
 
-    val permanentlySortedFoldersFlow: Flow<Set<String>> = context.dataStore.data
+    val permanentlySortedFoldersFlow: Flow<Set<String>> = data
         .map { preferences ->
             val pathsString = preferences[PreferencesKeys.PERMANENTLY_SORTED_FOLDERS] ?: ""
             if (pathsString.isEmpty()) {
@@ -305,47 +331,47 @@ class PreferencesRepository @Inject constructor(
             }
         }
 
-    val hasRunDuplicateScanOnceFlow: Flow<Boolean> = context.dataStore.data
+    val hasRunDuplicateScanOnceFlow: Flow<Boolean> = data
         .map { preferences ->
             preferences[PreferencesKeys.HAS_RUN_DUPLICATE_SCAN_ONCE] ?: false
         }
 
-    val addFavoriteToTargetByDefaultFlow: Flow<Boolean> = context.dataStore.data
+    val addFavoriteToTargetByDefaultFlow: Flow<Boolean> = data
         .map { preferences ->
             preferences[PreferencesKeys.ADD_FAVORITE_TO_TARGET_BY_DEFAULT] ?: true
         }
 
-    val hintOnExistingFolderNameFlow: Flow<Boolean> = context.dataStore.data
+    val hintOnExistingFolderNameFlow: Flow<Boolean> = data
         .map { preferences ->
             preferences[PreferencesKeys.HINT_ON_EXISTING_FOLDER_NAME] ?: true
         }
 
-    val showFavoritesFirstInSetupFlow: Flow<Boolean> = context.dataStore.data
+    val showFavoritesFirstInSetupFlow: Flow<Boolean> = data
         .map { preferences ->
             preferences[PreferencesKeys.SHOW_FAVORITES_FIRST_IN_SETUP] ?: true
         }
 
-    val defaultAlbumCreationPathFlow: Flow<String> = context.dataStore.data
+    val defaultAlbumCreationPathFlow: Flow<String> = data
         .map { preferences ->
-            preferences[KEY_DEFAULT_ALBUM_PATH] ?: DEFAULT_ALBUM_CREATION_PATH
+            preferences[KEY_DEFAULT_ALBUM_PATH]?.takeIf { it.isNotBlank() } ?: DEFAULT_ALBUM_CREATION_PATH
         }
 
-    val searchAutofocusEnabledFlow: Flow<Boolean> = context.dataStore.data
+    val searchAutofocusEnabledFlow: Flow<Boolean> = data
         .map { preferences ->
             preferences[PreferencesKeys.SEARCH_AUTOFOCUS_ENABLED] ?: false
         }
 
-    val skipPartialExpansionFlow: Flow<Boolean> = context.dataStore.data
+    val skipPartialExpansionFlow: Flow<Boolean> = data
         .map { preferences ->
             preferences[PreferencesKeys.SKIP_PARTIAL_EXPANSION] ?: true
         }
 
-    val useFullScreenSummarySheetFlow: Flow<Boolean> = context.dataStore.data
+    val useFullScreenSummarySheetFlow: Flow<Boolean> = data
         .map { preferences ->
             preferences[PreferencesKeys.USE_FULL_SCREEN_SUMMARY_SHEET] ?: false
         }
 
-    val folderBarLayoutFlow: Flow<FolderBarLayout> = context.dataStore.data
+    val folderBarLayoutFlow: Flow<FolderBarLayout> = data
         .map { preferences ->
             val layoutName =
                 preferences[PreferencesKeys.FOLDER_BAR_LAYOUT] ?: FolderBarLayout.HORIZONTAL.name
@@ -356,7 +382,7 @@ class PreferencesRepository @Inject constructor(
             }
         }
 
-    val folderNameLayoutFlow: Flow<FolderNameLayout> = context.dataStore.data
+    val folderNameLayoutFlow: Flow<FolderNameLayout> = data
         .map { preferences ->
             val layoutName =
                 preferences[PreferencesKeys.FOLDER_NAME_LAYOUT] ?: FolderNameLayout.ABOVE.name
@@ -367,12 +393,12 @@ class PreferencesRepository @Inject constructor(
             }
         }
 
-    val useLegacyFolderIconsFlow: Flow<Boolean> = context.dataStore.data
+    val useLegacyFolderIconsFlow: Flow<Boolean> = data
         .map { preferences ->
             preferences[PreferencesKeys.USE_LEGACY_FOLDER_ICONS] ?: false
         }
 
-    val addFolderFocusTargetFlow: Flow<AddFolderFocusTarget> = context.dataStore.data
+    val addFolderFocusTargetFlow: Flow<AddFolderFocusTarget> = data
         .map { preferences ->
             val targetName = preferences[PreferencesKeys.ADD_FOLDER_FOCUS_TARGET] ?: AddFolderFocusTarget.SEARCH_PATH.name
             try {
@@ -382,7 +408,7 @@ class PreferencesRepository @Inject constructor(
             }
         }
 
-    val swipeSensitivityFlow: Flow<SwipeSensitivity> = context.dataStore.data
+    val swipeSensitivityFlow: Flow<SwipeSensitivity> = data
         .map { preferences ->
             val sensitivityName = preferences[PreferencesKeys.SWIPE_SENSITIVITY] ?: SwipeSensitivity.MEDIUM.name
             try {
@@ -392,7 +418,7 @@ class PreferencesRepository @Inject constructor(
             }
         }
 
-    val swipeDownActionFlow: Flow<SwipeDownAction> = context.dataStore.data
+    val swipeDownActionFlow: Flow<SwipeDownAction> = data
         .map { preferences ->
             val actionName = preferences[PreferencesKeys.SWIPE_DOWN_ACTION] ?: SwipeDownAction.NONE.name
             try {
@@ -402,85 +428,91 @@ class PreferencesRepository @Inject constructor(
             }
         }
 
-    val bottomBarExpandedFlow: Flow<Boolean> = context.dataStore.data
+    val bottomBarExpandedFlow: Flow<Boolean> = data
         .map { preferences ->
             preferences[PreferencesKeys.BOTTOM_BAR_EXPANDED] ?: false
         }
 
-    val defaultVideoSpeedFlow: Flow<Float> = context.dataStore.data
+    val defaultVideoSpeedFlow: Flow<Float> = data
         .map { preferences ->
-            preferences[PreferencesKeys.DEFAULT_VIDEO_SPEED] ?: 1.0f
+            sanitizeVideoSpeed(preferences[PreferencesKeys.DEFAULT_VIDEO_SPEED])
         }
 
-    val screenshotDeletesVideoFlow: Flow<Boolean> = context.dataStore.data
+    val screenshotDeletesVideoFlow: Flow<Boolean> = data
         .map { preferences ->
             preferences[PreferencesKeys.SCREENSHOT_DELETES_VIDEO] ?: false
         }
 
-    val screenshotJpegQualityFlow: Flow<String> = context.dataStore.data
+    val screenshotJpegQualityFlow: Flow<String> = data
         .map { preferences ->
-            preferences[PreferencesKeys.SCREENSHOT_JPEG_QUALITY] ?: "90"
+            sanitizeJpegQuality(preferences[PreferencesKeys.SCREENSHOT_JPEG_QUALITY])
         }
 
-    val similarityThresholdLevelFlow: Flow<SimilarityThresholdLevel> = context.dataStore.data
+    val similarityThresholdLevelFlow: Flow<SimilarityThresholdLevel> = data
         .map { preferences ->
             val levelName = preferences[PreferencesKeys.SIMILARITY_THRESHOLD_LEVEL] ?: SimilarityThresholdLevel.BALANCED.name
             try {
                 SimilarityThresholdLevel.valueOf(levelName)
             } catch (e: IllegalArgumentException) {
-                SimilarityThresholdLevel.BALANCED
+                // Corrupt value: strictest level, never widen similarity.
+                SimilarityThresholdLevel.STRICT
             }
         }
 
-    val duplicateScanScopeFlow: Flow<DuplicateScanScope> = context.dataStore.data
+    val duplicateScanScopeFlow: Flow<DuplicateScanScope> = data
         .map { preferences ->
             val scopeName = preferences[PreferencesKeys.DUPLICATE_SCAN_SCOPE] ?: DuplicateScanScope.ALL_FILES.name
             try {
                 DuplicateScanScope.valueOf(scopeName)
             } catch (e: IllegalArgumentException) {
-                DuplicateScanScope.ALL_FILES
+                // Corrupt value: fail closed. INCLUDE_LIST with an empty
+                // list scans nothing instead of the whole storage.
+                DuplicateScanScope.INCLUDE_LIST
             }
         }
 
-    val duplicateScanIncludeListFlow: Flow<Set<String>> = context.dataStore.data
+    val duplicateScanIncludeListFlow: Flow<Set<String>> = data
         .map { preferences ->
             val listString = preferences[PreferencesKeys.DUPLICATE_SCAN_INCLUDE_LIST] ?: ""
             if (listString.isEmpty()) emptySet() else listString.split(",").filter { it.isNotBlank() }.toSet()
         }
 
-    val duplicateScanExcludeListFlow: Flow<Set<String>> = context.dataStore.data
+    val duplicateScanExcludeListFlow: Flow<Set<String>> = data
         .map { preferences ->
             val listString = preferences[PreferencesKeys.DUPLICATE_SCAN_EXCLUDE_LIST] ?: ""
             if (listString.isEmpty()) emptySet() else listString.split(",").filter { it.isNotBlank() }.toSet()
         }
 
 
-    // Dialog Confirmation Flows
-    val showConfirmMarkAsSortedFlow: Flow<Boolean> = context.dataStore.data
-        .map { preferences -> preferences[PreferencesKeys.SHOW_CONFIRM_MARK_AS_SORTED] ?: true }
+    // Dialog Confirmation Flows.
+    // Confirmations for destructive/irreversible actions are mandatory:
+    // a legacy stored dont-ask-again value (false) is ignored, and the
+    // setters below only clear the legacy key.
+    val showConfirmMarkAsSortedFlow: Flow<Boolean> = data
+        .map { true }
 
-    val showConfirmResetAllHistoryFlow: Flow<Boolean> = context.dataStore.data
-        .map { preferences -> preferences[PreferencesKeys.SHOW_CONFIRM_RESET_ALL_HISTORY] ?: true }
+    val showConfirmResetAllHistoryFlow: Flow<Boolean> = data
+        .map { true }
 
-    val showConfirmForgetFolderFlow: Flow<Boolean> = context.dataStore.data
-        .map { preferences -> preferences[PreferencesKeys.SHOW_CONFIRM_FORGET_FOLDER] ?: true }
+    val showConfirmForgetFolderFlow: Flow<Boolean> = data
+        .map { true }
 
-    val showConfirmResetSourceFavsFlow: Flow<Boolean> = context.dataStore.data
-        .map { preferences -> preferences[PreferencesKeys.SHOW_CONFIRM_RESET_SOURCE_FAVS] ?: true }
+    val showConfirmResetSourceFavsFlow: Flow<Boolean> = data
+        .map { true }
 
-    val showConfirmResetTargetFavsFlow: Flow<Boolean> = context.dataStore.data
-        .map { preferences -> preferences[PreferencesKeys.SHOW_CONFIRM_RESET_TARGET_FAVS] ?: true }
+    val showConfirmResetTargetFavsFlow: Flow<Boolean> = data
+        .map { true }
 
-    val showConfirmDeleteAllExactFlow: Flow<Boolean> = context.dataStore.data
-        .map { preferences -> preferences[PreferencesKeys.SHOW_CONFIRM_DELETE_ALL_EXACT] ?: true }
+    val showConfirmDeleteAllExactFlow: Flow<Boolean> = data
+        .map { true }
 
-    val unselectAllInSearchScopeFlow: Flow<UnselectScanScope> = context.dataStore.data
+    val unselectAllInSearchScopeFlow: Flow<UnselectScanScope> = data
         .map { preferences ->
             val scopeName = preferences[PreferencesKeys.UNSELECT_ALL_IN_SEARCH_SCOPE] ?: UnselectScanScope.GLOBAL.name
             try {
                 UnselectScanScope.valueOf(scopeName)
             } catch (e: IllegalArgumentException) {
-                UnselectScanScope.GLOBAL
+                UnselectScanScope.VISIBLE_ONLY
             }
         }
 
@@ -503,6 +535,7 @@ class PreferencesRepository @Inject constructor(
     }
 
     suspend fun setAccentColorKey(key: String) {
+        if (predefinedAccentColors.none { it.key == key }) return
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.ACCENT_COLOR_KEY] = key
         }
@@ -603,7 +636,7 @@ class PreferencesRepository @Inject constructor(
                 val newPaths = currentPaths.split(',')
                     .filter { path ->
                         if (path.isBlank()) return@filter false
-                        val parent = try { File(path).parent } catch (e: Exception) { null }
+                        val parent = try { File(path).parent } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
                         parent != folderPath
                     }
                     .joinToString(",")
@@ -704,8 +737,9 @@ class PreferencesRepository @Inject constructor(
     }
 
     suspend fun setDefaultAlbumCreationPath(path: String) {
+        if (path.isBlank()) return
         context.dataStore.edit { preferences ->
-            preferences[KEY_DEFAULT_ALBUM_PATH] = path
+            preferences[KEY_DEFAULT_ALBUM_PATH] = path.trim()
         }
     }
 
@@ -771,7 +805,7 @@ class PreferencesRepository @Inject constructor(
 
     suspend fun setDefaultVideoSpeed(speed: Float) {
         context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.DEFAULT_VIDEO_SPEED] = speed
+            preferences[PreferencesKeys.DEFAULT_VIDEO_SPEED] = sanitizeVideoSpeed(speed)
         }
     }
 
@@ -783,7 +817,7 @@ class PreferencesRepository @Inject constructor(
 
     suspend fun setScreenshotJpegQuality(quality: String) {
         context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.SCREENSHOT_JPEG_QUALITY] = quality
+            preferences[PreferencesKeys.SCREENSHOT_JPEG_QUALITY] = sanitizeJpegQuality(quality)
         }
     }
 
@@ -801,13 +835,15 @@ class PreferencesRepository @Inject constructor(
 
     suspend fun setDuplicateScanIncludeList(folders: Set<String>) {
         context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.DUPLICATE_SCAN_INCLUDE_LIST] = folders.joinToString(",")
+            preferences[PreferencesKeys.DUPLICATE_SCAN_INCLUDE_LIST] =
+                folders.map { it.trim() }.filter { it.isNotEmpty() }.toSet().joinToString(",")
         }
     }
 
     suspend fun setDuplicateScanExcludeList(folders: Set<String>) {
         context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.DUPLICATE_SCAN_EXCLUDE_LIST] = folders.joinToString(",")
+            preferences[PreferencesKeys.DUPLICATE_SCAN_EXCLUDE_LIST] =
+                folders.map { it.trim() }.filter { it.isNotEmpty() }.toSet().joinToString(",")
         }
     }
 
@@ -881,39 +917,45 @@ class PreferencesRepository @Inject constructor(
 
     // Dialog Confirmation Setters
     suspend fun setShowConfirmMarkAsSorted(enabled: Boolean) {
-        context.dataStore.edit { prefs -> prefs[PreferencesKeys.SHOW_CONFIRM_MARK_AS_SORTED] = enabled }
+        context.dataStore.edit { prefs -> prefs.remove(PreferencesKeys.SHOW_CONFIRM_MARK_AS_SORTED) }
     }
 
     suspend fun setShowConfirmResetAllHistory(enabled: Boolean) {
-        context.dataStore.edit { prefs -> prefs[PreferencesKeys.SHOW_CONFIRM_RESET_ALL_HISTORY] = enabled }
+        context.dataStore.edit { prefs -> prefs.remove(PreferencesKeys.SHOW_CONFIRM_RESET_ALL_HISTORY) }
     }
 
     suspend fun setShowConfirmForgetFolder(enabled: Boolean) {
-        context.dataStore.edit { prefs -> prefs[PreferencesKeys.SHOW_CONFIRM_FORGET_FOLDER] = enabled }
+        context.dataStore.edit { prefs -> prefs.remove(PreferencesKeys.SHOW_CONFIRM_FORGET_FOLDER) }
     }
 
     suspend fun setShowConfirmResetSourceFavs(enabled: Boolean) {
-        context.dataStore.edit { prefs -> prefs[PreferencesKeys.SHOW_CONFIRM_RESET_SOURCE_FAVS] = enabled }
+        context.dataStore.edit { prefs -> prefs.remove(PreferencesKeys.SHOW_CONFIRM_RESET_SOURCE_FAVS) }
     }
 
     suspend fun setShowConfirmResetTargetFavs(enabled: Boolean) {
-        context.dataStore.edit { prefs -> prefs[PreferencesKeys.SHOW_CONFIRM_RESET_TARGET_FAVS] = enabled }
+        context.dataStore.edit { prefs -> prefs.remove(PreferencesKeys.SHOW_CONFIRM_RESET_TARGET_FAVS) }
     }
 
     suspend fun setShowConfirmDeleteAllExact(enabled: Boolean) {
-        context.dataStore.edit { prefs -> prefs[PreferencesKeys.SHOW_CONFIRM_DELETE_ALL_EXACT] = enabled }
+        context.dataStore.edit { prefs -> prefs.remove(PreferencesKeys.SHOW_CONFIRM_DELETE_ALL_EXACT) }
     }
 
     suspend fun resetDialogConfirmations() {
         context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.SHOW_CONFIRM_MARK_AS_SORTED] = true
-            preferences[PreferencesKeys.SHOW_CONFIRM_RESET_ALL_HISTORY] = true
-            preferences[PreferencesKeys.SHOW_CONFIRM_FORGET_FOLDER] = true
-            preferences[PreferencesKeys.SHOW_CONFIRM_RESET_SOURCE_FAVS] = true
-            preferences[PreferencesKeys.SHOW_CONFIRM_RESET_TARGET_FAVS] = true
-            preferences[PreferencesKeys.SHOW_CONFIRM_DELETE_ALL_EXACT] = true
+            preferences.remove(PreferencesKeys.SHOW_CONFIRM_MARK_AS_SORTED)
+            preferences.remove(PreferencesKeys.SHOW_CONFIRM_RESET_ALL_HISTORY)
+            preferences.remove(PreferencesKeys.SHOW_CONFIRM_FORGET_FOLDER)
+            preferences.remove(PreferencesKeys.SHOW_CONFIRM_RESET_SOURCE_FAVS)
+            preferences.remove(PreferencesKeys.SHOW_CONFIRM_RESET_TARGET_FAVS)
+            preferences.remove(PreferencesKeys.SHOW_CONFIRM_DELETE_ALL_EXACT)
         }
     }
+
+    private fun sanitizeVideoSpeed(speed: Float?): Float =
+        speed?.takeIf { it.isFinite() }?.coerceIn(0.25f, 4.0f) ?: DEFAULT_VIDEO_SPEED
+
+    private fun sanitizeJpegQuality(quality: String?): String =
+        quality?.toIntOrNull()?.coerceIn(1, 100)?.toString() ?: DEFAULT_SCREENSHOT_JPEG_QUALITY
 
     suspend fun setUnselectAllInSearchScope(scope: UnselectScanScope) {
         context.dataStore.edit { preferences ->

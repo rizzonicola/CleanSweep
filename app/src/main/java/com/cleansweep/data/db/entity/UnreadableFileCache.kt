@@ -18,9 +18,13 @@
 package com.cleansweep.data.db.entity
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "unreadable_file_cache")
+@Entity(
+    tableName = "unreadable_file_cache",
+    indices = [Index(value = ["lastModified"], name = "index_unreadable_file_cache_lastModified")]
+)
 data class UnreadableFileCache(
     @PrimaryKey
     val filePath: String,

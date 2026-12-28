@@ -1,0 +1,1 @@
+Ordina i media con swipe e controlla i duplicati prima di eliminarli

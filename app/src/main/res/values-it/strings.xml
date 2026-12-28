@@ -22,6 +22,7 @@
     <string name="confirm">Conferma</string>
     <string name="cancel">Annulla</string>
     <string name="delete">Elimina</string>
+    <string name="keep">Mantieni</string>
     <string name="retry">Riprova</string>
     <string name="close">Chiudi</string>
     <string name="back">Indietro</string>
@@ -49,11 +50,11 @@
     <string name="filename_copied">Nome file copiato!</string>
     <string name="folder_renamed_success">Cartella rinominata con successo.</string>
     <plurals name="files_deleted_success">
-        <item quantity="one">1 file eliminato con successo.</item>
-        <item quantity="many">%1$d file eliminati con successo.</item>
-        <item quantity="other">%1$d file eliminati con successo.</item>
+        <item quantity="one">1 file spostato nel cestino.</item>
+        <item quantity="many">%1$d file spostati nel cestino.</item>
+        <item quantity="other">%1$d file spostati nel cestino.</item>
     </plurals>
-    <string name="could_not_delete_all">Errore: impossibile eliminare tutti i file selezionati.</string>
+    <string name="could_not_delete_all">Errore: impossibile spostare tutti i file selezionati nel cestino.</string>
     <string name="no_files_found_on_disk">Nessun file selezionato trovato sul disco. Potrebbero essere stati eliminati esternamente.</string>
     <plurals name="files_not_found_deleting_remaining">
         <item quantity="one">1 file non trovato e verrà saltato.</item>
@@ -180,10 +181,10 @@
     <string name="summary_title_format">Revisione Modifiche (%1$d)</string>
     <string name="move_to_folder_header">Sposta in: %1$s (%2$d)</string>
     <string name="convert_to_image_header">Da Convertire in Immagine (%1$d)</string>
-    <string name="delete_header">Da Eliminare (%1$d)</string>
+    <string name="delete_header">Da Spostare nel Cestino (%1$d)</string>
     <string name="keep_header">Da Mantenere (%1$d)</string>
     <string name="confirm_changes_title">Conferma Modifiche</string>
-    <string name="confirm_changes_body">Sei sicuro di voler applicare queste modifiche ai tuoi file?</string>
+    <string name="confirm_changes_body">Applicare queste modifiche? I file contrassegnati per l\'eliminazione saranno spostati nel cestino, da cui potranno essere ripristinati finché il cestino non viene svuotato.</string>
 
     <!-- Plurals -->
     <plurals name="skipped_session_items_plurals">
@@ -212,16 +213,15 @@
         <item quantity="many">Risultato Scansione (%1$d gruppi)</item>
         <item quantity="other">Risultato Scansione (%1$d gruppi)</item>
     </plurals>
-    <string name="delete_all_exact_duplicates">Elimina Tutti i Duplicati Esatti</string>
+    <string name="delete_all_exact_duplicates">Sposta i Duplicati Esatti nel Cestino</string>
     <string name="new_scan">Nuova Scansione</string>
     <string name="change_grid_columns">Cambia colonne griglia</string>
     <string name="toggle_view_mode">Cambia Modalità Visualizzazione</string>
-    <string name="confirm_deletion_title">Conferma Eliminazione</string>
-    <string name="confirm_deletion_body">Sei sicuro di voler eliminare definitivamente i file selezionati? Questa azione non può essere annullata.</string>
-    <string name="delete_all_exact_title">Eliminare Tutti i Duplicati Esatti?</string>
-    <string name="delete_all_exact_body">Questo manterrà automaticamente il file più vecchio in ogni gruppo di duplicati esatti ed eliminerà il resto.\n\nNota: anche i gruppi contrassegnati come duplicati esatti potrebbero avere falsi positivi. Si consiglia la revisione manuale.</string>
-    <string name="do_not_ask_again">Non chiedere più</string>
-    <string name="delete_all">Elimina Tutto</string>
+    <string name="confirm_deletion_title">Spostare nel Cestino?</string>
+    <string name="confirm_deletion_body">Spostare i file selezionati nel cestino? Potranno essere ripristinati finché il cestino non viene svuotato.</string>
+    <string name="delete_all_exact_title">Spostare i Duplicati Esatti nel Cestino?</string>
+    <string name="delete_all_exact_body">Questo mantiene il file più vecchio in ogni gruppo di duplicati esatti verificato e sposta le altre copie nel cestino, da cui potranno essere ripristinate finché il cestino non viene svuotato.\n\nI gruppi esatti sono verificati con hash SHA-256 dell\'intero contenuto e ricontrollati prima della rimozione. Si consiglia comunque di controllare prima i gruppi.</string>
+    <string name="delete_all">Sposta nel Cestino</string>
     <string name="view_group_title">Visualizza Gruppo</string>
     <plurals name="view_group_items_title">
         <item quantity="one">Visualizza Gruppo (1 elemento)</item>
@@ -234,7 +234,7 @@
     <string name="flag_as_incorrect">Segnala come errato</string>
     <string name="hide_group">Nascondi gruppo</string>
     <string name="scan_exact_duplicates_title">Duplicati Esatti</string>
-    <string name="scan_exact_duplicates_desc">Trova file identici al 100%.</string>
+    <string name="scan_exact_duplicates_desc">Trova file identici byte per byte, verificati con hash SHA-256 dell'intero contenuto. Controlla ogni gruppo prima di spostare le copie nel cestino.</string>
     <string name="scan_similar_media_title">Media Simili</string>
     <string name="scan_similar_media_desc">Trova media visivamente simili (es. scatti a raffica, video simili).</string>
     <string name="scan_first_time_note">Nota: La prima scansione potrebbe ricevere del tempo. Il processo continuerà in background se esci dall\'app.</string>
@@ -357,7 +357,7 @@
     <string name="onboarding_close_dialog_title">Chiudi CleanSweep</string>
     <string name="onboarding_close_dialog_body">CleanSweep non può funzionare senza il permesso di Accesso a Tutti i File. Abbiamo provato, ma è risultato necessario affinché CleanSweep funzioni correttamente per la maggior parte degli utenti.</string>
     <string name="permission_screen_title">Accesso a Tutti i File Richiesto</string>
-    <string name="permission_screen_desc">CleanSweep necessita del permesso di Accesso a Tutti i File per organizzare foto e video in tutte le cartelle del dispositivo.</string>
+    <string name="permission_screen_desc">CleanSweep funziona interamente sul tuo dispositivo e non ha accesso a internet. Necessita del permesso di Accesso a Tutti i File per organizzare foto e video in tutte le cartelle del dispositivo.</string>
     <string name="permission_screen_instruction">Per favore concedi il permesso nelle impostazioni del dispositivo per usare CleanSweep.</string>
     <string name="open_settings">Apri Impostazioni</string>
 
@@ -365,7 +365,7 @@
     <string name="onboarding_p1_title">Benvenuto in CleanSweep</string>
     <string name="onboarding_p1_desc">Prendi il controllo della tua galleria. Un modo semplice e potente per ordinare migliaia di foto e video.\nRecupera il tuo tempo e il tuo spazio di archiviazione.</string>
     <string name="onboarding_p2_title">Scorrimento Semplice</string>
-    <string name="onboarding_p2_desc">Scorri a destra per tenere, a sinistra per eliminare. Hai sbagliato? Il pulsante Annulla è lì per te! Indeciso? Usa il pulsante Salta per decidere dopo.</string>
+    <string name="onboarding_p2_desc">Scorri a destra per tenere, a sinistra per eliminare. Hai sbagliato? Annulla funziona finché non applichi le modifiche; le eliminazioni applicate vanno nel cestino e possono essere ripristinate finché non viene svuotato. Indeciso? Usa il pulsante Salta per decidere dopo.</string>
     <string name="onboarding_p3_title">Ordinamento Potente</string>
     <string name="onboarding_p3_desc">Tocca le cartelle per spostare istantaneamente i file. Tieni premuto un elemento per inviarlo rapidamente a una cartella \'To Edit\' o accedere ad altre scorciatoie.</string>
     <string name="onboarding_p4_title">Trova Foto Simili</string>
@@ -449,7 +449,7 @@
     <string name="default_video_speed_title">Velocità Video Predefinita</string>
     <string name="default_video_speed_desc">Imposta la velocità di riproduzione predefinita per i video.</string>
     <string name="screenshot_deletes_video_title">Screenshot elimina il video originale</string>
-    <string name="screenshot_deletes_video_desc">Quando scatti uno screenshot da un video, metti automaticamente il video in coda per l\'eliminazione.</string>
+    <string name="screenshot_deletes_video_desc">Quando scatti uno screenshot da un video, metti automaticamente il video originale in coda per lo spostamento nel cestino quando applichi le modifiche.</string>
     <string name="screenshot_quality_title">Qualità Screenshot (JPEG)</string>
     <string name="screenshot_quality_desc">Una qualità superiore comporta file di dimensioni maggiori. Il valore predefinito è 90.</string>
     <string name="quality_high">Alta (95)</string>
@@ -603,7 +603,7 @@
     <string name="some_folders_not_found_title">Alcune Cartelle Non Trovate</string>
     <string name="some_folders_not_found_body">Le seguenti cartelle dal tuo file di backup non esistono. Vuoi crearle?</string>
     <string name="reset_all_warnings_title">Reimpostare Tutti gli Avvisi?</string>
-    <string name="reset_all_warnings_body">Questo farà riapparire tutte le finestre di conferma, anche se hai selezionato \'Non chiedere più\'.</string>
+    <string name="reset_all_warnings_body">Questo ripristinerà le preferenze predefinite delle finestre di conferma.</string>
     <string name="reset_history_title">Reimpostare Cronologia Media Ordinati?</string>
     <string name="reset_history_body">Questo cancellerà lo storico di tutti i media che hai ordinato. Gli elementi ordinati in precedenza riappariranno nelle nuove sessioni. L\'azione non può essere annullata.</string>
     <string name="reset_source_favs_title">Reimpostare i Preferiti Sorgente?</string>

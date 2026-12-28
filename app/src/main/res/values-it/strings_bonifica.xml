@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bonifica_trash_title">Cestino</string>
+    <string name="bonifica_trash_open">Apri cestino</string>
+    <string name="bonifica_storage_title">Archiviazione</string>
+    <string name="bonifica_storage_open">Apri analisi archiviazione</string>
+    <string name="bonifica_back">Indietro</string>
+    <string name="bonifica_trash_empty">Il cestino è vuoto</string>
+    <string name="bonifica_trash_empty_hint">I file rimossi passano prima da qui e possono essere ripristinati.</string>
+    <string name="bonifica_trash_summary">%1$d elementi · %2$s</string>
+    <string name="bonifica_trash_deleted_on">Rimosso il %1$s</string>
+    <string name="bonifica_trash_expires_on">Eliminabile automaticamente dal %1$s (pulizia alla prossima apertura dell'app)</string>
+    <string name="bonifica_trash_restore">Ripristina</string>
+    <string name="bonifica_trash_delete_forever">Elimina definitivamente</string>
+    <string name="bonifica_trash_empty_all">Svuota cestino</string>
+    <string name="bonifica_trash_empty_confirm_title">Svuotare il cestino?</string>
+    <string name="bonifica_trash_empty_confirm_body">%1$d elementi (%2$s) saranno eliminati definitivamente. Non si può annullare.</string>
+    <string name="bonifica_trash_delete_confirm_title">Eliminare definitivamente?</string>
+    <string name="bonifica_trash_delete_confirm_body">“%1$s” sarà eliminato definitivamente. Non si può annullare.</string>
+    <string name="bonifica_cancel">Annulla</string>
+    <string name="bonifica_trash_restored">Ripristinati %1$d elementi</string>
+    <string name="bonifica_trash_restore_conflict">Non ripristinato: esiste già un file con lo stesso nome. Resta nel cestino.</string>
+    <string name="bonifica_trash_restore_failed">Ripristino fallito per %1$d elementi. Restano nel cestino.</string>
+    <string name="bonifica_trash_purged">Eliminati definitivamente %1$d elementi, liberati %2$s</string>
+    <string name="bonifica_trash_purge_failed">%1$d elementi non eliminati: restano nel cestino.</string>
+    <string name="bonifica_folder">Cartella</string>
+    <string name="bonifica_storage_scanning">Scansione archiviazione…</string>
+    <string name="bonifica_storage_rescan">Riscansiona</string>
+    <string name="bonifica_storage_readonly_note">Analisi in sola lettura. Da qui non si sposta né si elimina nulla.</string>
+    <string name="bonifica_storage_total">%1$s in %2$d file</string>
+    <string name="bonifica_storage_truncated">Scansione fermata al limite di sicurezza; totali parziali.</string>
+    <string name="bonifica_storage_empty">Nessun file trovato</string>
+    <string name="bonifica_storage_view_treemap">Mappa</string>
+    <string name="bonifica_storage_view_list">Elenco</string>
+    <string name="bonifica_storage_other">Altro</string>
+    <string name="bonifica_storage_up">Livello superiore</string>
+    <string name="bonifica_storage_root">Memoria interna</string>
+    <string name="bonifica_storage_files_count">%1$d file</string>
+    <string name="bonifica_storage_share">%1$s di questo livello</string>
+    <string name="bonifica_storage_error">Impossibile misurare lo storage. Controlla il permesso e riprova.</string>
+</resources>

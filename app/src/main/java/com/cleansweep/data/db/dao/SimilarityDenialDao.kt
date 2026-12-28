@@ -30,4 +30,18 @@ interface SimilarityDenialDao {
 
     @Query("SELECT pairKey FROM similarity_denials")
     suspend fun getAllDenialKeys(): List<String>
+
+    @Query(
+        "DELETE FROM similarity_denials WHERE pathA IN (:paths) OR pathB IN (:paths)"
+    )
+    suspend fun deleteDenialsForPathsChunk(paths: List<String>)
+
+    /**
+     * Drops denials naming deleted/moved files. Chunked at 400 because
+     * each path is bound twice. Denials are user decisions: only call
+     * this for paths known to be gone, never as a blanket purge.
+     */
+    suspend fun deleteDenialsForPaths(paths: Collection<String>) {
+        paths.chunked(400).forEach { deleteDenialsForPathsChunk(it) }
+    }
 }

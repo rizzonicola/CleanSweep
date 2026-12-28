@@ -17,9 +17,13 @@
 
 package com.cleansweep.ui.screens.swiper
 
+import com.cleansweep.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,6 +51,7 @@ import com.cleansweep.ui.theme.LocalAppTheme
 import com.cleansweep.ui.theme.isDark
 import java.io.File
 import kotlin.math.min
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 private sealed class HintState {
@@ -185,7 +190,7 @@ fun AddTargetFolderDialog(
                 .widthIn(max = 400.dp)
                 .padding(24.dp)
         ) {
-            Text("Add Target Folder", style = MaterialTheme.typography.headlineSmall)
+            Text(stringResource(R.string.add_target_folder_title), style = MaterialTheme.typography.headlineSmall)
             Spacer(modifier = Modifier.height(16.dp))
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -194,7 +199,7 @@ fun AddTargetFolderDialog(
                 OutlinedTextField(
                     value = folderSearchState.searchQuery,
                     onValueChange = onSearchQueryChange,
-                    label = { Text("Search or Enter Path") },
+                    label = { Text(stringResource(R.string.search_or_enter_path)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                     modifier = Modifier
@@ -232,7 +237,8 @@ fun AddTargetFolderDialog(
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clickable {
+                                                    .heightIn(min = 48.dp)
+                                                    .clickable(role = Role.Button) {
                                                         onPathSelected(path)
                                                         newFolderNameFocusRequester.requestFocus()
                                                     }
@@ -243,7 +249,7 @@ fun AddTargetFolderDialog(
                                                 Text(
                                                     text = getFormattedPath(path),
                                                     style = MaterialTheme.typography.bodySmall,
-                                                    maxLines = 1
+                                                    maxLines = 2
                                                 )
                                             }
                                             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
@@ -275,26 +281,26 @@ fun AddTargetFolderDialog(
                             modifier = Modifier
                                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f))
                                 .fillMaxWidth()
-                                .clickable { onResetFolderSelection() }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .clickable(role = Role.Button) { onResetFolderSelection() }
+                                .padding(horizontal = 8.dp, vertical = 12.dp)
                         )
                     }
                 }
                 OutlinedTextField(
                     value = newFolderName,
                     onValueChange = { newFolderName = it },
-                    label = { Text("New Folder Name (optional)") },
-                    placeholder = { Text("Leave blank to import folder") },
+                    label = { Text(stringResource(R.string.new_folder_name_optional)) },
+                    placeholder = { Text(stringResource(R.string.leave_blank_to_import_folder)) },
                     singleLine = true,
                     supportingText = {
                         when (hintState) {
                             is HintState.ExactMatch -> {
                                 val friendlyPath = ".../${File(hintState.path).parentFile?.name}/${File(hintState.path).name}"
-                                Text("A folder with this name already exists: $friendlyPath")
+                                Text(stringResource(R.string.folder_already_exists, friendlyPath))
                             }
                             is HintState.SimilarMatch -> {
                                 val friendlyPath = ".../${File(hintState.path).parentFile?.name}/${File(hintState.path).name}"
-                                Text("A folder with a similar name exists: $friendlyPath")
+                                Text(stringResource(R.string.folder_similar_name_exists, friendlyPath))
                             }
                             HintState.None -> { /* No text */ }
                         }
@@ -328,18 +334,20 @@ fun AddTargetFolderDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(
+                        .heightIn(min = 48.dp)
+                        .toggleable(
+                            value = addToFavorites,
                             enabled = isFavoritesRowEnabled,
-                            onClick = { addToFavorites = !addToFavorites }
-                        )
+                            role = Role.Checkbox
+                        ) { addToFavorites = it }
                         .padding(vertical = 4.dp)
                 ) {
                     Checkbox(
                         checked = addToFavorites,
-                        onCheckedChange = { addToFavorites = it },
+                        onCheckedChange = null,
                         enabled = isFavoritesRowEnabled
                     )
-                    Text("Add to Target Favorites", color = if (isFavoritesRowEnabled) LocalContentColor.current else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
+                    Text(stringResource(R.string.add_to_target_favorites), color = if (isFavoritesRowEnabled) LocalContentColor.current else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
                 }
             }
             Spacer(modifier = Modifier.height(24.dp))
@@ -354,23 +362,23 @@ fun AddTargetFolderDialog(
                 // Logic to check if the selected folder is the same as the current item's parent
                 val isSameFolderAsCurrent = remember(folderSearchState.browsePath, currentItemPath) {
                     val currentPath = currentItemPath ?: return@remember false
-                    val parentDirectory = try { File(currentPath).parent } catch (e: Exception) { null }
+                    val parentDirectory = try { File(currentPath).parent } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
                     parentDirectory != null && parentDirectory == folderSearchState.browsePath
                 }
 
                 val primaryButtonText = when {
-                    isNewNameEntered -> "Create"
-                    else -> "Import"
+                    isNewNameEntered -> stringResource(R.string.create)
+                    else -> stringResource(R.string.import_action)
                 }
                 val moveButtonText = when {
-                    isNewNameEntered -> "Create & Move"
-                    else -> "Import & Move"
+                    isNewNameEntered -> stringResource(R.string.create_and_move)
+                    else -> stringResource(R.string.import_and_move)
                 }
 
                 // A move is only invalid if a new name is NOT entered AND it's the same folder.
                 val isMoveActionInvalid = !isNewNameEntered && isSameFolderAsCurrent
 
-                TextButton(onClick = onDismissRequest) { Text("Cancel") }
+                TextButton(onClick = onDismissRequest) { Text(stringResource(R.string.cancel)) }
                 Button(
                     onClick = { onConfirm(newFolderName, addToFavorites, false) },
                     enabled = isLocationValid
@@ -395,6 +403,8 @@ private fun getFormattedPath(fullPath: String): String {
         } else {
             file.name
         }
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
         // Fallback for weird paths
         fullPath.takeLast(40)

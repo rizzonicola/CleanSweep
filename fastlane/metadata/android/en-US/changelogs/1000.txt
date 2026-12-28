@@ -1,0 +1,1 @@
+Draft first-release notes under the provisional placeholder name SwipeClean: safety-focused fork of CleanSweep with verified exact duplicates, recycle bin, read-only storage overview, honest offline behaviour and no in-app updater. Final name, icon, application ID and version code must be set before release.

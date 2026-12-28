@@ -18,6 +18,7 @@
 package com.cleansweep.data.db.entity
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
@@ -30,7 +31,10 @@ import androidx.room.PrimaryKey
  * @param totalSize The total size of all media items in the folder, in bytes.
  * @param isSystemFolder A flag indicating if this is a primary system directory.
  */
-@Entity(tableName = "folder_details_cache")
+@Entity(
+    tableName = "folder_details_cache",
+    indices = [Index(value = ["name"], name = "index_folder_details_cache_name")]
+)
 data class FolderDetailsCache(
     @PrimaryKey val path: String,
     val name: String,

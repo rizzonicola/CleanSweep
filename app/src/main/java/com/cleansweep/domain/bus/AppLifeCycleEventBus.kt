@@ -17,6 +17,7 @@
 
 package com.cleansweep.domain.bus
 
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import javax.inject.Inject
@@ -30,7 +31,7 @@ import javax.inject.Singleton
 @Singleton
 class AppLifecycleEventBus @Inject constructor() {
 
-    private val _appResumeEvent = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val _appResumeEvent = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val appResumeEvent = _appResumeEvent.asSharedFlow()
 
     fun postAppResumed() {

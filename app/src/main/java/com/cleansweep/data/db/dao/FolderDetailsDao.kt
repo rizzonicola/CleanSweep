@@ -29,8 +29,16 @@ interface FolderDetailsDao {
     @Query("SELECT * FROM folder_details_cache")
     fun getAll(): Flow<List<FolderDetailsCache>>
 
-    @Query("SELECT * FROM folder_details_cache WHERE path = :path")
+    @Query("SELECT * FROM folder_details_cache WHERE path = :path LIMIT 1")
     suspend fun getFolderByPath(path: String): FolderDetailsCache?
+
+    /** Existence check without materialising the whole cache. */
+    @Query("SELECT EXISTS(SELECT 1 FROM folder_details_cache)")
+    suspend fun hasAny(): Boolean
+
+    /** Path-only projection for diff/purge computations. */
+    @Query("SELECT path FROM folder_details_cache")
+    suspend fun getAllPaths(): List<String>
 
     @Upsert
     suspend fun upsert(folder: FolderDetailsCache)
@@ -39,7 +47,12 @@ interface FolderDetailsDao {
     suspend fun upsertAll(folders: List<FolderDetailsCache>)
 
     @Query("DELETE FROM folder_details_cache WHERE path IN (:paths)")
-    suspend fun deleteByPath(paths: List<String>)
+    suspend fun deleteByPathChunk(paths: List<String>)
+
+    /** Chunked under SQLite's bound-variable limit. */
+    suspend fun deleteByPath(paths: Collection<String>) {
+        paths.chunked(500).forEach { deleteByPathChunk(it) }
+    }
 
     @Query("DELETE FROM folder_details_cache")
     suspend fun clear()

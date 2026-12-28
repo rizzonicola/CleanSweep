@@ -45,6 +45,7 @@ import com.cleansweep.ui.components.FolderSearchManager
 import com.cleansweep.ui.theme.AppTheme
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -70,15 +71,11 @@ data class SettingsUiState(
     val showAccentColorDialog: Boolean = false,
     val showResetDialogsConfirmation: Boolean = false,
     val showResetHistoryConfirmation: Boolean = false,
-    val dontAskAgainResetHistory: Boolean = false,
     val showResetSourceFavoritesConfirmation: Boolean = false,
-    val dontAskAgainResetSourceFavorites: Boolean = false,
     val showResetTargetFavoritesConfirmation: Boolean = false,
-    val dontAskAgainResetTargetFavorites: Boolean = false,
     val missingImportedFolders: List<String>? = null,
     val showConfirmForgetFolderDialog: Boolean = false,
     val folderToForget: String? = null,
-    val dontAskAgainForgetFolder: Boolean = false,
     val indexingStatus: DetailedIndexingStatus? = null,
     val isIndexingStatusLoading: Boolean = false, // To show spinner for quick refresh
     val isIndexing: Boolean = false, // For the long-running full scan
@@ -91,6 +88,9 @@ data class SettingsUiState(
     val showUnindexedFilesDialog: Boolean = false,
     val showHiddenUnindexedFiles: Boolean = false
 )
+
+private const val MAX_IMPORT_CHARS = 1_000_000
+private const val MAX_IMPORT_ENTRIES = 10_000
 
 @OptIn(FlowPreview::class)
 @HiltViewModel
@@ -125,56 +125,56 @@ class SettingsViewModel @Inject constructor(
     val currentTheme: StateFlow<AppTheme> = preferencesRepository.themeFlow
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
+            started = SharingStarted.Eagerly,
             initialValue = AppTheme.SYSTEM
         )
 
     val currentLocale: StateFlow<AppLocale> = preferencesRepository.appLocaleFlow
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
+            started = SharingStarted.Eagerly,
             initialValue = AppLocale.SYSTEM
         )
 
     val useDynamicColors: StateFlow<Boolean> = preferencesRepository.useDynamicColorsFlow
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
+            started = SharingStarted.Eagerly,
             initialValue = true
         )
 
     val accentColorKey: StateFlow<String> = preferencesRepository.accentColorKeyFlow
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = "DEFAULT_BLUE"
+            started = SharingStarted.Eagerly,
+            initialValue = PreferencesRepository.DEFAULT_ACCENT_COLOR_KEY
         )
 
     val compactFolderView: StateFlow<Boolean> = preferencesRepository.compactFolderViewFlow
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
+            started = SharingStarted.Eagerly,
             initialValue = false
         )
 
     val hideFilename: StateFlow<Boolean> = preferencesRepository.hideFilenameFlow
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
+            started = SharingStarted.Eagerly,
             initialValue = false
         )
 
     val invertSwipe: StateFlow<Boolean> = preferencesRepository.invertSwipeFlow
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
+            started = SharingStarted.Eagerly,
             initialValue = false
         )
 
     val fullScreenSwipe: StateFlow<Boolean> = preferencesRepository.fullScreenSwipeFlow
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
+            started = SharingStarted.Eagerly,
             initialValue = false
         )
 
@@ -182,7 +182,7 @@ class SettingsViewModel @Inject constructor(
         preferencesRepository.folderSelectionModeFlow
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
+                started = SharingStarted.Eagerly,
                 initialValue = FolderSelectionMode.REMEMBER
             )
 
@@ -190,7 +190,7 @@ class SettingsViewModel @Inject constructor(
         preferencesRepository.rememberProcessedMediaFlow
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
+                started = SharingStarted.Eagerly,
                 initialValue = true
             )
 
@@ -198,27 +198,27 @@ class SettingsViewModel @Inject constructor(
         preferencesRepository.unfavoriteRemovesFromBarFlow
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
-                initialValue = true
+                started = SharingStarted.Eagerly,
+                initialValue = PreferencesRepository.DEFAULT_UNFAVORITE_REMOVES_FROM_BAR
             )
 
     val hideSkipButton: StateFlow<Boolean> =
         preferencesRepository.hideSkipButtonFlow
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
-                initialValue = true
+                started = SharingStarted.Eagerly,
+                initialValue = PreferencesRepository.DEFAULT_HIDE_SKIP_BUTTON
             )
 
     val defaultAlbumCreationPath: StateFlow<String> =
         preferencesRepository.defaultAlbumCreationPathFlow
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
+            .stateIn(viewModelScope, SharingStarted.Eagerly, PreferencesRepository.DEFAULT_ALBUM_CREATION_PATH)
 
     val showFavoritesInSetup: StateFlow<Boolean> =
         preferencesRepository.showFavoritesFirstInSetupFlow
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
+                started = SharingStarted.Eagerly,
                 initialValue = true
             )
 
@@ -226,7 +226,7 @@ class SettingsViewModel @Inject constructor(
         preferencesRepository.searchAutofocusEnabledFlow
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
+                started = SharingStarted.Eagerly,
                 initialValue = false
             )
 
@@ -234,7 +234,7 @@ class SettingsViewModel @Inject constructor(
         preferencesRepository.skipPartialExpansionFlow
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
+                started = SharingStarted.Eagerly,
                 initialValue = true
             )
 
@@ -242,7 +242,7 @@ class SettingsViewModel @Inject constructor(
         preferencesRepository.useFullScreenSummarySheetFlow
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
+                started = SharingStarted.Eagerly,
                 initialValue = false
             )
 
@@ -250,7 +250,7 @@ class SettingsViewModel @Inject constructor(
         preferencesRepository.folderBarLayoutFlow
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
+                started = SharingStarted.Eagerly,
                 initialValue = FolderBarLayout.HORIZONTAL
             )
 
@@ -258,7 +258,7 @@ class SettingsViewModel @Inject constructor(
         preferencesRepository.folderNameLayoutFlow
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
+                started = SharingStarted.Eagerly,
                 initialValue = FolderNameLayout.ABOVE
             )
 
@@ -266,7 +266,7 @@ class SettingsViewModel @Inject constructor(
         preferencesRepository.useLegacyFolderIconsFlow
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
+                started = SharingStarted.Eagerly,
                 initialValue = false
             )
 
@@ -274,7 +274,7 @@ class SettingsViewModel @Inject constructor(
         preferencesRepository.addFolderFocusTargetFlow
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
+                started = SharingStarted.Eagerly,
                 initialValue = AddFolderFocusTarget.SEARCH_PATH
             )
 
@@ -282,7 +282,7 @@ class SettingsViewModel @Inject constructor(
         preferencesRepository.swipeSensitivityFlow
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
+                started = SharingStarted.Eagerly,
                 initialValue = SwipeSensitivity.MEDIUM
             )
 
@@ -290,7 +290,7 @@ class SettingsViewModel @Inject constructor(
         preferencesRepository.swipeDownActionFlow
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
+                started = SharingStarted.Eagerly,
                 initialValue = SwipeDownAction.NONE
             )
 
@@ -298,7 +298,7 @@ class SettingsViewModel @Inject constructor(
         preferencesRepository.addFavoriteToTargetByDefaultFlow
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
+                started = SharingStarted.Eagerly,
                 initialValue = true
             )
 
@@ -306,7 +306,7 @@ class SettingsViewModel @Inject constructor(
         preferencesRepository.hintOnExistingFolderNameFlow
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
+                started = SharingStarted.Eagerly,
                 initialValue = true
             )
 
@@ -314,15 +314,15 @@ class SettingsViewModel @Inject constructor(
         preferencesRepository.defaultVideoSpeedFlow
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
-                initialValue = 1.0f
+                started = SharingStarted.Eagerly,
+                initialValue = PreferencesRepository.DEFAULT_VIDEO_SPEED
             )
 
     val screenshotDeletesVideo: StateFlow<Boolean> =
         preferencesRepository.screenshotDeletesVideoFlow
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
+                started = SharingStarted.Eagerly,
                 initialValue = false
             )
 
@@ -330,15 +330,15 @@ class SettingsViewModel @Inject constructor(
         preferencesRepository.screenshotJpegQualityFlow
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
-                initialValue = "90"
+                started = SharingStarted.Eagerly,
+                initialValue = PreferencesRepository.DEFAULT_SCREENSHOT_JPEG_QUALITY
             )
 
     val similarityThresholdLevel: StateFlow<SimilarityThresholdLevel> =
         preferencesRepository.similarityThresholdLevelFlow
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
+                started = SharingStarted.Eagerly,
                 initialValue = SimilarityThresholdLevel.BALANCED
             )
 
@@ -346,7 +346,7 @@ class SettingsViewModel @Inject constructor(
         preferencesRepository.duplicateScanScopeFlow
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
+                started = SharingStarted.Eagerly,
                 initialValue = DuplicateScanScope.ALL_FILES
             )
 
@@ -354,7 +354,7 @@ class SettingsViewModel @Inject constructor(
         preferencesRepository.duplicateScanIncludeListFlow
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
+                started = SharingStarted.Eagerly,
                 initialValue = emptySet()
             )
 
@@ -362,7 +362,7 @@ class SettingsViewModel @Inject constructor(
         preferencesRepository.duplicateScanExcludeListFlow
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
+                started = SharingStarted.Eagerly,
                 initialValue = emptySet()
             )
 
@@ -370,7 +370,7 @@ class SettingsViewModel @Inject constructor(
         preferencesRepository.unselectAllInSearchScopeFlow
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000),
+                started = SharingStarted.Eagerly,
                 initialValue = UnselectScanScope.GLOBAL
             )
 
@@ -385,6 +385,8 @@ class SettingsViewModel @Inject constructor(
         try {
             val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
             packageInfo.versionName ?: "N/A"
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             "N/A"
         }
@@ -462,6 +464,8 @@ class SettingsViewModel @Inject constructor(
                 }
                 showToast(toastMessage)
 
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 showToast(context.getString(R.string.error_prefix, e.message))
             }
@@ -471,14 +475,27 @@ class SettingsViewModel @Inject constructor(
     fun importTargetFavorites(uri: Uri) {
         viewModelScope.launch {
             try {
-                val jsonString = context.contentResolver.openInputStream(uri)?.use {
-                    BufferedReader(InputStreamReader(it)).readText()
+                // Bounded read: never materialise an unbounded file before
+                // the size cap (a huge import OOMed before the check).
+                val jsonString = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    val reader = BufferedReader(InputStreamReader(stream))
+                    val buffer = CharArray(8192)
+                    val builder = StringBuilder()
+                    while (true) {
+                        val read = reader.read(buffer)
+                        if (read < 0) break
+                        if (builder.length + read > MAX_IMPORT_CHARS) {
+                            throw Exception("Import file too large.")
+                        }
+                        builder.append(buffer, 0, read)
+                    }
+                    builder.toString()
                 } ?: throw Exception("Could not read file.")
-
                 val jsonArray = JSONArray(jsonString)
-                val importedPaths = (0 until jsonArray.length())
-                    .map { jsonArray.optString(it) }
-                    .filter { !it.isNullOrBlank() }
+                val entriesTruncated = jsonArray.length() > MAX_IMPORT_ENTRIES
+                val importedPaths = (0 until minOf(jsonArray.length(), MAX_IMPORT_ENTRIES))
+                    .map { jsonArray.optString(it)?.trim() }
+                    .filter { !it.isNullOrBlank() && it.startsWith("/") && ".." !in it.split("/") }
                     .toSet()
 
                 if (importedPaths.isEmpty()) {
@@ -494,21 +511,26 @@ class SettingsViewModel @Inject constructor(
                     preferencesRepository.addTargetFavoriteFolders(existingPaths)
                 }
 
+                val truncationNote = if (entriesTruncated) {
+                    " " + context.getString(R.string.import_entries_truncated, MAX_IMPORT_ENTRIES)
+                } else ""
                 if (missingPaths.isNotEmpty()) {
                     _uiState.update { it.copy(missingImportedFolders = missingPaths) }
                     showToast(context.resources.getQuantityString(
                         R.plurals.imported_favs_missing,
                         existingPaths.size,
                         existingPaths.size
-                    ))
+                    ) + truncationNote)
                 } else {
                     showToast(context.resources.getQuantityString(
                         R.plurals.imported_favs_success,
                         existingPaths.size,
                         existingPaths.size
-                    ))
+                    ) + truncationNote)
                 }
 
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: JSONException) {
                 showToast(context.getString(R.string.import_invalid_format))
             } catch (e: Exception) {
@@ -522,7 +544,8 @@ class SettingsViewModel @Inject constructor(
             val missingFolders = _uiState.value.missingImportedFolders ?: return@launch
             val createdFolders = mutableSetOf<String>()
 
-            missingFolders.forEach { path ->
+            val storageRoot = Environment.getExternalStorageDirectory().absolutePath
+            missingFolders.filter { it.startsWith(storageRoot + "/") }.forEach { path ->
                 val parent = File(path).parent
                 val name = File(path).name
                 if (parent != null && name.isNotBlank()) {
@@ -700,8 +723,12 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun setSimilarityThresholdLevel(level: SimilarityThresholdLevel) {
-        if (level == similarityThresholdLevel.value) return
-        performSimilarityThresholdChange(level)
+        viewModelScope.launch {
+            // Compare with the persisted value, not the StateFlow initial
+            // value, which may still be stale before DataStore emits.
+            if (level == preferencesRepository.similarityThresholdLevelFlow.first()) return@launch
+            performSimilarityThresholdChange(level)
+        }
     }
 
     private fun performSimilarityThresholdChange(level: SimilarityThresholdLevel) {
@@ -748,12 +775,8 @@ class SettingsViewModel @Inject constructor(
                 showToast(context.getString(R.string.no_history_to_reset))
                 return@launch
             }
-            val shouldShowDialog = preferencesRepository.showConfirmResetAllHistoryFlow.first()
-            if (shouldShowDialog) {
-                _uiState.update { it.copy(showResetHistoryConfirmation = true) }
-            } else {
-                performResetProcessedMediaIds()
-            }
+            // Confirmation is mandatory: no dont-ask-again bypass.
+            _uiState.update { it.copy(showResetHistoryConfirmation = true) }
         }
     }
 
@@ -767,9 +790,6 @@ class SettingsViewModel @Inject constructor(
 
     fun confirmResetHistory() {
         viewModelScope.launch {
-            if (_uiState.value.dontAskAgainResetHistory) {
-                preferencesRepository.setShowConfirmResetAllHistory(false)
-            }
             performResetProcessedMediaIds()
         }
     }
@@ -780,22 +800,17 @@ class SettingsViewModel @Inject constructor(
             preferencesRepository.clearPermanentlySortedFolders()
             folderUpdateEventBus.post(FolderUpdateEvent.FullRefreshRequired)
             showToast(context.getString(R.string.sorted_history_reset_success))
-            _uiState.update { it.copy(showResetHistoryConfirmation = false, dontAskAgainResetHistory = false) }
+            _uiState.update { it.copy(showResetHistoryConfirmation = false) }
         }
     }
 
     fun forgetSortedMediaInFolder(folderPath: String) {
         viewModelScope.launch {
-            val shouldShowDialog = preferencesRepository.showConfirmForgetFolderFlow.first()
-            if (shouldShowDialog) {
-                _uiState.update {
-                    it.copy(
-                        showConfirmForgetFolderDialog = true,
-                        folderToForget = folderPath
-                    )
-                }
-            } else {
-                performForgetSortedMediaInFolder(folderPath)
+            _uiState.update {
+                it.copy(
+                    showConfirmForgetFolderDialog = true,
+                    folderToForget = folderPath
+                )
             }
             // Dismiss the search dialog regardless
             dismissFolderSearchDialog()
@@ -805,9 +820,6 @@ class SettingsViewModel @Inject constructor(
     fun confirmForgetSortedMediaInFolder() {
         viewModelScope.launch {
             val folderPath = _uiState.value.folderToForget ?: return@launch
-            if (_uiState.value.dontAskAgainForgetFolder) {
-                preferencesRepository.setShowConfirmForgetFolder(false)
-            }
             performForgetSortedMediaInFolder(folderPath)
         }
     }
@@ -822,7 +834,6 @@ class SettingsViewModel @Inject constructor(
                 it.copy(
                     showConfirmForgetFolderDialog = false,
                     folderToForget = null,
-                    dontAskAgainForgetFolder = false
                 )
             }
         }
@@ -836,20 +847,12 @@ class SettingsViewModel @Inject constructor(
                 return@launch
             }
 
-            val shouldShowDialog = preferencesRepository.showConfirmResetSourceFavsFlow.first()
-            if (shouldShowDialog) {
-                _uiState.update { it.copy(showResetSourceFavoritesConfirmation = true) }
-            } else {
-                performClearSourceFavorites()
-            }
+            _uiState.update { it.copy(showResetSourceFavoritesConfirmation = true) }
         }
     }
 
     fun confirmClearSourceFavorites() {
         viewModelScope.launch {
-            if (_uiState.value.dontAskAgainResetSourceFavorites) {
-                preferencesRepository.setShowConfirmResetSourceFavs(false)
-            }
             performClearSourceFavorites()
         }
     }
@@ -858,7 +861,7 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             preferencesRepository.clearAllSourceFavorites()
             showToast(context.getString(R.string.source_favs_cleared))
-            _uiState.update { it.copy(showResetSourceFavoritesConfirmation = false, dontAskAgainResetSourceFavorites = false) }
+            _uiState.update { it.copy(showResetSourceFavoritesConfirmation = false) }
         }
     }
 
@@ -870,20 +873,12 @@ class SettingsViewModel @Inject constructor(
                 return@launch
             }
 
-            val shouldShowDialog = preferencesRepository.showConfirmResetTargetFavsFlow.first()
-            if (shouldShowDialog) {
-                _uiState.update { it.copy(showResetTargetFavoritesConfirmation = true) }
-            } else {
-                performClearTargetFavorites()
-            }
+            _uiState.update { it.copy(showResetTargetFavoritesConfirmation = true) }
         }
     }
 
     fun confirmClearTargetFavorites() {
         viewModelScope.launch {
-            if (_uiState.value.dontAskAgainResetTargetFavorites) {
-                preferencesRepository.setShowConfirmResetTargetFavs(false)
-            }
             performClearTargetFavorites()
         }
     }
@@ -892,7 +887,7 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             preferencesRepository.clearAllTargetFavorites()
             showToast(context.getString(R.string.target_favs_cleared))
-            _uiState.update { it.copy(showResetTargetFavoritesConfirmation = false, dontAskAgainResetTargetFavorites = false) }
+            _uiState.update { it.copy(showResetTargetFavoritesConfirmation = false) }
         }
     }
 
@@ -954,23 +949,16 @@ class SettingsViewModel @Inject constructor(
     fun dismissDialog(dialog: String) {
         when(dialog) {
             "resetWarnings" -> _uiState.update { it.copy(showResetDialogsConfirmation = false) }
-            "resetHistory" -> _uiState.update { it.copy(showResetHistoryConfirmation = false, dontAskAgainResetHistory = false) }
-            "resetSource" -> _uiState.update { it.copy(showResetSourceFavoritesConfirmation = false, dontAskAgainResetSourceFavorites = false) }
-            "resetTarget" -> _uiState.update { it.copy(showResetTargetFavoritesConfirmation = false, dontAskAgainResetTargetFavorites = false) }
-            "forgetFolder" -> _uiState.update { it.copy(showConfirmForgetFolderDialog = false, folderToForget = null, dontAskAgainForgetFolder = false) }
+            "resetHistory" -> _uiState.update { it.copy(showResetHistoryConfirmation = false) }
+            "resetSource" -> _uiState.update { it.copy(showResetSourceFavoritesConfirmation = false) }
+            "resetTarget" -> _uiState.update { it.copy(showResetTargetFavoritesConfirmation = false) }
+            "forgetFolder" -> _uiState.update { it.copy(showConfirmForgetFolderDialog = false, folderToForget = null) }
         }
     }
 
-    fun onDontAskAgainChanged(dialog: String, isChecked: Boolean) {
-        when(dialog) {
-            "resetHistory" -> _uiState.update { it.copy(dontAskAgainResetHistory = isChecked) }
-            "resetSource" -> _uiState.update { it.copy(dontAskAgainResetSourceFavorites = isChecked) }
-            "resetTarget" -> _uiState.update { it.copy(dontAskAgainResetTargetFavorites = isChecked) }
-            "forgetFolder" -> _uiState.update { it.copy(dontAskAgainForgetFolder = isChecked) }
-        }
-    }
 
     fun refreshIndexingStatus() {
+        if (_uiState.value.isIndexingStatusLoading) return
         viewModelScope.launch {
             _uiState.update { it.copy(isIndexingStatusLoading = true, indexingStatus = null, unindexedFilePaths = emptyList()) }
             val status = mediaRepository.getIndexingStatus()
@@ -994,6 +982,7 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun triggerFullScan() {
+        if (_uiState.value.isIndexing) return
         viewModelScope.launch {
             _uiState.update { it.copy(isIndexing = true) }
             val success = mediaRepository.triggerFullMediaStoreScan()
@@ -1054,9 +1043,9 @@ class SettingsViewModel @Inject constructor(
     fun showDuplicateScanScopeFolderSearch(isForIncludeList: Boolean) {
         viewModelScope.launch {
             val currentList = if (isForIncludeList) {
-                duplicateScanIncludeList.value
+                preferencesRepository.duplicateScanIncludeListFlow.first()
             } else {
-                duplicateScanExcludeList.value
+                preferencesRepository.duplicateScanExcludeListFlow.first()
             }
             folderSearchManager.prepareForSearch(
                 initialPath = defaultAlbumCreationPath.value.ifBlank { null },
@@ -1073,10 +1062,12 @@ class SettingsViewModel @Inject constructor(
     fun addFolderToScanScopeList(path: String) {
         viewModelScope.launch {
             if (_uiState.value.isSearchingForIncludeList) {
-                val newList = duplicateScanIncludeList.value.toMutableSet().apply { add(path) }
+                val newList = preferencesRepository.duplicateScanIncludeListFlow.first()
+                    .toMutableSet().apply { add(path) }
                 preferencesRepository.setDuplicateScanIncludeList(newList)
             } else {
-                val newList = duplicateScanExcludeList.value.toMutableSet().apply { add(path) }
+                val newList = preferencesRepository.duplicateScanExcludeListFlow.first()
+                    .toMutableSet().apply { add(path) }
                 preferencesRepository.setDuplicateScanExcludeList(newList)
             }
         }
@@ -1085,13 +1076,18 @@ class SettingsViewModel @Inject constructor(
 
     fun removeFolderFromScanScopeList(path: String) {
         viewModelScope.launch {
-            val scope = duplicateScanScope.value
-            if (scope == DuplicateScanScope.INCLUDE_LIST) {
-                val newList = duplicateScanIncludeList.value.toMutableSet().apply { remove(path) }
-                preferencesRepository.setDuplicateScanIncludeList(newList)
-            } else if (scope == DuplicateScanScope.EXCLUDE_LIST) {
-                val newList = duplicateScanExcludeList.value.toMutableSet().apply { remove(path) }
-                preferencesRepository.setDuplicateScanExcludeList(newList)
+            when (preferencesRepository.duplicateScanScopeFlow.first()) {
+                DuplicateScanScope.INCLUDE_LIST -> {
+                    val newList = preferencesRepository.duplicateScanIncludeListFlow.first()
+                        .toMutableSet().apply { remove(path) }
+                    preferencesRepository.setDuplicateScanIncludeList(newList)
+                }
+                DuplicateScanScope.EXCLUDE_LIST -> {
+                    val newList = preferencesRepository.duplicateScanExcludeListFlow.first()
+                        .toMutableSet().apply { remove(path) }
+                    preferencesRepository.setDuplicateScanExcludeList(newList)
+                }
+                DuplicateScanScope.ALL_FILES -> Unit
             }
         }
     }

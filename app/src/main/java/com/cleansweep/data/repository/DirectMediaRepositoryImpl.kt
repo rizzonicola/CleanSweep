@@ -19,6 +19,8 @@ package com.cleansweep.data.repository
 
 import android.content.ContentUris
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
 import android.os.Environment
@@ -26,11 +28,12 @@ import android.provider.MediaStore
 import android.util.Log
 import android.webkit.MimeTypeMap
 import androidx.core.net.toUri
-import coil.ImageLoader
-import coil.request.ImageRequest
-import coil.size.Size
 import com.cleansweep.R
 import com.cleansweep.data.db.dao.FolderDetailsDao
+import com.cleansweep.data.disposizione.DisposizioneFileImpl
+import com.cleansweep.data.disposizione.Esito
+import com.cleansweep.data.disposizione.OperazioniSicure
+import com.cleansweep.data.disposizione.Origine
 import com.cleansweep.data.db.entity.FolderDetailsCache
 import com.cleansweep.data.model.MediaItem
 import com.cleansweep.di.AppModule
@@ -43,6 +46,7 @@ import com.cleansweep.domain.repository.MediaRepository
 import com.cleansweep.util.FileManager
 import com.cleansweep.util.FileOperationsHelper
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -62,7 +66,6 @@ import kotlin.coroutines.resume
 @Singleton
 class DirectMediaRepositoryImpl @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val imageLoader: ImageLoader,
     private val folderDetailsDao: FolderDetailsDao,
     private val preferencesRepository: PreferencesRepository,
     @AppModule.ApplicationScope private val externalScope: CoroutineScope,
@@ -106,7 +109,7 @@ class DirectMediaRepositoryImpl @Inject constructor(
     private fun listenForFolderUpdates() {
         externalScope.launch(Dispatchers.IO) {
             folderUpdateEventBus.events.collect { event ->
-                Log.d(logTag, "Repository received folder update event: $event")
+                Log.d(logTag, "Repository received folder update event: [redacted]")
                 when (event) {
                     is FolderUpdateEvent.FolderBatchUpdate -> {
                         val pathsToDelete = mutableListOf<String>()
@@ -179,7 +182,7 @@ class DirectMediaRepositoryImpl @Inject constructor(
             var changesFound = false
             try {
                 // This check is now only for existing caches. The initial scan is triggered by the observer.
-                val hasCache = folderDetailsDao.getAll().first().isNotEmpty()
+                val hasCache = folderDetailsDao.hasAny()
                 if (!hasCache) {
                     Log.d("CacheDebug", "Cache is empty, skipping on-resume check. Observer will trigger initial scan.")
                     return@withContext false
@@ -210,8 +213,10 @@ class DirectMediaRepositoryImpl @Inject constructor(
                 } else {
                     Log.d("CacheDebug", "No external changes detected. Cache is up-to-date.")
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.e("CacheDebug", "Error during background folder refresh", e)
+                Log.e("CacheDebug", "Error during background folder refresh (${e.javaClass.simpleName})")
                 changesFound = false // Don't signal a change if an error occurred
             } finally {
                 _isPerformingBackgroundRefresh.value = false
@@ -253,7 +258,7 @@ class DirectMediaRepositoryImpl @Inject constructor(
             emit(emptyList())
             return@flow
         }
-        Log.d(logTag, "Starting batched media fetch for buckets: $bucketIds")
+        Log.d(logTag, "Starting batched media fetch for buckets: [redacted]")
 
         // Step 1: Pre-fetch all available MediaStore data for the target buckets into a map for fast lookups.
         val mediaStoreDataMap = getMediaStoreDataForBuckets(bucketIds)
@@ -266,8 +271,10 @@ class DirectMediaRepositoryImpl @Inject constructor(
                     File(bucketPath)
                         .listFiles { file -> file.isFile && isMediaFile(file) }
                         ?.toList() ?: emptyList()
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    Log.e(logTag, "Error reading files from bucket: $bucketPath", e)
+                    Log.e(logTag, "Error reading files from bucket: [redacted] (${e.javaClass.simpleName})")
                     emptyList<File>()
                 }
             }.toSet()
@@ -279,7 +286,7 @@ class DirectMediaRepositoryImpl @Inject constructor(
         val sortedFileIndex = withContext(Dispatchers.Default) {
             val allFilePaths = fileSystemFiles.map { it.absolutePath } + mediaStoreDataMap.keys
             allFilePaths.distinct()
-                .mapNotNull { path -> try { File(path) } catch (e: Exception) { null } }
+                .mapNotNull { path -> try { File(path) } catch (e: CancellationException) { throw e } catch (e: Exception) { null } }
                 .filter { it.exists() }
                 .sortedByDescending { it.lastModified() }
         }
@@ -407,8 +414,10 @@ class DirectMediaRepositoryImpl @Inject constructor(
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Log.e(logTag, "Failed to pre-fetch MediaStore data", e)
+            Log.e(logTag, "Failed to pre-fetch MediaStore data (${e.javaClass.simpleName})")
         }
         return@withContext cacheMap
     }
@@ -444,7 +453,7 @@ class DirectMediaRepositoryImpl @Inject constructor(
 
     private suspend fun createMediaItemFromFile(file: File): MediaItem? = withContext(Dispatchers.IO) {
         try {
-            val extension = file.extension.lowercase(Locale.ROOT)
+            val extension = file.extension.let { if (it.any(Char::isUpperCase)) it.lowercase(Locale.ROOT) else it }
             val isVideo = supportedVideoExtensions.contains(extension)
             val mimeType = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
             val uri = file.toUri()
@@ -468,18 +477,40 @@ class DirectMediaRepositoryImpl @Inject constructor(
                             height = videoHeight
                         }
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    Log.e(dimensionlogTag, "Failed to get dimensions for video: ${file.path}", e)
+                    Log.e(dimensionlogTag, "Failed to get dimensions for video: [redacted] (${e.javaClass.simpleName})")
                 }
             } else { // Is image
                 try {
-                    val request = ImageRequest.Builder(context).data(file).size(Size.ORIGINAL).build()
-                    imageLoader.execute(request).drawable?.let {
-                        width = it.intrinsicWidth
-                        height = it.intrinsicHeight
+                    // Bounds only: decoding the full bitmap (previously via
+                    // Coil Size.ORIGINAL) just to read two integers could
+                    // allocate hundreds of MB for a single large photo.
+                    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(file.absolutePath, options)
+                    width = options.outWidth.coerceAtLeast(0)
+                    height = options.outHeight.coerceAtLeast(0)
+                    // Match display orientation, as the video branch does.
+                    val orientation = try {
+                        ExifInterface(file.absolutePath)
+                            .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        ExifInterface.ORIENTATION_NORMAL
                     }
+                    if (orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
+                        orientation == ExifInterface.ORIENTATION_ROTATE_270 ||
+                        orientation == ExifInterface.ORIENTATION_TRANSPOSE ||
+                        orientation == ExifInterface.ORIENTATION_TRANSVERSE
+                    ) {
+                        val tmp = width; width = height; height = tmp
+                    }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    Log.e(dimensionlogTag, "Failed to get dimensions for image: ${file.path}", e)
+                    Log.e(dimensionlogTag, "Failed to get dimensions for image. (${e.javaClass.simpleName})")
                 }
             }
 
@@ -497,8 +528,10 @@ class DirectMediaRepositoryImpl @Inject constructor(
                 width = width,
                 height = height
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Log.e(logTag, "Failed to create MediaItem for file: ${file.path}", e)
+            Log.e(logTag, "Failed to create MediaItem for file: [redacted] (${e.javaClass.simpleName})")
             null
         }
     }
@@ -508,34 +541,61 @@ class DirectMediaRepositoryImpl @Inject constructor(
         parentDirectory: String?
     ): Result<String> {
         return try {
-            val baseDir = if (!parentDirectory.isNullOrBlank()) {
+            // Nome = singolo segmento validato: niente "../../x", path
+            // assoluti, separatori o nome riservato della trash dir.
+            if (!OperazioniSicure.nomeSegmentoValido(folderName)) {
+                return Result.failure(IllegalArgumentException("Invalid folder name"))
+            }
+            val baseGrezza = if (!parentDirectory.isNullOrBlank()) {
                 File(parentDirectory)
             } else {
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
             }
-
-            if (!baseDir.exists()) {
-                baseDir.mkdirs()
+            if (OperazioniSicure.contieneSegmentoTrash(baseGrezza.path)) {
+                return Result.failure(IllegalArgumentException("Invalid parent folder"))
+            }
+            // Genitore contenuto nelle radici storage, senza symlink.
+            val radici = DisposizioneFileImpl.radiciStorage(context)
+            val baseDir = when (val v = OperazioniSicure
+                .validaDestinazione(baseGrezza.path, radici)) {
+                is OperazioniSicure.Validazione.Ok -> v.file
+                else -> return Result.failure(
+                    IllegalArgumentException("Parent folder outside storage roots")
+                )
+            }
+            if (baseDir.exists() && !baseDir.isDirectory) {
+                return Result.failure(Exception("Parent is not a directory"))
+            }
+            if (!baseDir.exists() && !OperazioniSicure.creaDirectorySicura(baseDir)) {
+                return Result.failure(Exception("Failed to create parent directory"))
             }
 
             val newFolder = File(baseDir, folderName)
-            if (newFolder.exists()) {
-                Result.success(newFolder.absolutePath)
-            } else {
-                if (newFolder.mkdir()) {
+            when {
+                java.nio.file.Files.isSymbolicLink(newFolder.toPath()) ->
+                    Result.failure(Exception("Folder path is a symbolic link"))
+                newFolder.isDirectory ->
+                    // Gia' esistente come cartella vera: idempotente.
+                    Result.success(newFolder.absolutePath)
+                newFolder.exists() ->
+                    // Esiste come file: mai falso successo.
+                    Result.failure(Exception("A file with that name already exists"))
+                OperazioniSicure.creaDirectorySicura(newFolder) -> {
                     fileOperationsHelper.scanPaths(listOf(newFolder.absolutePath))
                     Result.success(newFolder.absolutePath)
-                } else {
-                    Result.failure(Exception("Failed to create directory at ${newFolder.absolutePath}"))
                 }
+                else ->
+                    Result.failure(Exception("Failed to create directory"))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
     private fun isMediaFile(file: File): Boolean {
-        val extension = file.extension.lowercase(Locale.ROOT)
+        val extension = file.extension.let { if (it.any(Char::isUpperCase)) it.lowercase(Locale.ROOT) else it }
         return supportedImageExtensions.contains(extension) || supportedVideoExtensions.contains(extension)
     }
 
@@ -552,8 +612,10 @@ class DirectMediaRepositoryImpl @Inject constructor(
                 } else {
                     null
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                e.printStackTrace()
+                Log.e(logTag, "Operation failed (${e.javaClass.simpleName})")
                 null
             }
         }
@@ -567,64 +629,72 @@ class DirectMediaRepositoryImpl @Inject constructor(
             } else {
                 null
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
     }
 
+    /**
+     * Eliminazione = cestino, sempre. Delega al gateway unico
+     * [com.cleansweep.data.disposizione.DisposizioneFile] con
+     * [com.cleansweep.data.disposizione.Modo.Cestino]: gli item indicizzati
+     * vengono spostati fisicamente nel cestino e solo dopo la riga indice
+     * MediaStore viene rimossa; `contentResolver.delete` non e' mai il
+     * meccanismo di eliminazione del contenuto (era il bypass del cestino).
+     *
+     * L'interfaccia storica restituisce Boolean, ma gli esiti restano per
+     * item: successo solo se ogni item e' [Esito.Fatto] o [Esito.GiaAssente];
+     * rifiuti (identita' cambiata, symlink, fuori radici), conflitti e
+     * fallimenti rendono il risultato false senza convertirli in definitiva.
+     */
     override suspend fun deleteMedia(items: List<MediaItem>): Boolean = withContext(Dispatchers.IO) {
         if (items.isEmpty()) return@withContext true
 
-        val (indexedItems, unindexedItems) = items.partition { it.uri.scheme == "content" }
+        val esiti = fileOperationsHelper.eliminaNelCestino(items, Origine.MANUALE)
+        check(esiti.size == items.size) { "Gateway returned ${esiti.size} outcomes for ${items.size} items" }
 
-        var indexedSuccess = true
-        if (indexedItems.isNotEmpty()) {
-            Log.d(logTag, "Deleting ${indexedItems.size} indexed media items using ContentResolver.")
-            try {
-                // All media items from MediaStore share this base URI
-                val queryUri = MediaStore.Files.getContentUri("external")
-                val ids = indexedItems.map { ContentUris.parseId(it.uri) }.toTypedArray()
-                val placeholders = ids.joinToString { "?" }
-                val selection = "${MediaStore.Files.FileColumns._ID} IN ($placeholders)"
-                val selectionArgs = ids.map { it.toString() }.toTypedArray()
-
-                val rowsDeleted = context.contentResolver.delete(queryUri, selection, selectionArgs)
-                Log.d(logTag, "ContentResolver deleted $rowsDeleted rows.")
-                if (rowsDeleted != indexedItems.size) {
-                    Log.w(logTag, "MediaStore delete mismatch. Expected: ${indexedItems.size}, Actual: $rowsDeleted.")
-                    indexedSuccess = false
+        val rimossi = mutableListOf<String>()
+        var successo = true
+        items.zip(esiti).forEach { (item, esito) ->
+            when (esito) {
+                is Esito.Fatto -> {
+                    rimossi += item.id
+                    if (esito.avvisi.isNotEmpty()) {
+                        Log.w(logTag, "Trashed with ${esito.avvisi.size} warnings")
+                    }
                 }
-            } catch (e: Exception) {
-                Log.e(logTag, "Error deleting indexed media.", e)
-                indexedSuccess = false
-            }
-        }
-
-        var unindexedSuccess = true
-        if (unindexedItems.isNotEmpty()) {
-            Log.d(logTag, "Deleting ${unindexedItems.size} un-indexed media items using direct File API.")
-            var successCount = 0
-            val deletedPaths = mutableListOf<String>()
-            unindexedItems.forEach { item ->
-                // For unindexed items, 'id' is the absolute path
-                if (FileManager.deleteFile(item.id)) {
-                    deletedPaths.add(item.id)
-                    successCount++
-                } else {
-                    Log.w(logTag, "Failed to delete un-indexed file: ${item.id}")
+                is Esito.GiaAssente -> rimossi += item.id
+                is Esito.Conflitto -> {
+                    successo = false
+                    Log.w(logTag, "Trash conflict (${esito.javaClass.simpleName})")
+                }
+                is Esito.Rifiutato -> {
+                    successo = false
+                    Log.w(logTag, "Trash refused: ${esito.javaClass.simpleName}")
+                }
+                is Esito.Fallito -> {
+                    successo = false
+                    Log.w(logTag, "Trash failed (${esito.javaClass.simpleName})")
                 }
             }
-            if (deletedPaths.isNotEmpty()) {
-                fileOperationsHelper.scanPaths(deletedPaths)
-            }
-            if (successCount != unindexedItems.size) {
-                unindexedSuccess = false
-            }
         }
-
-        return@withContext indexedSuccess && unindexedSuccess
+        // Riallinea l'indice per i path effettivamente rimossi (il gateway
+        // rimuove gia' la riga degli indicizzati; la scansione copre gli
+        // avvisi RIGA_INDICE_NON_RIMOSSA e gli item non indicizzati).
+        if (rimossi.isNotEmpty()) {
+            fileOperationsHelper.scanPaths(rimossi)
+        }
+        Log.d(
+            logTag,
+            "deleteMedia via trash gateway: ${esiti.count { it is Esito.Fatto }} trashed, " +
+                "${esiti.count { it is Esito.GiaAssente }} already absent, " +
+                "${esiti.count { it is Esito.Rifiutato }} refused, " +
+                "${esiti.count { it is Esito.Fallito }} failed of ${items.size}"
+        )
+        successo
     }
-
 
     override suspend fun moveMedia(
         mediaIds: List<String>,
@@ -676,8 +746,10 @@ class DirectMediaRepositoryImpl @Inject constructor(
                 directory.listFiles { file -> file.isDirectory }?.forEach { subDir ->
                     queue.add(subDir)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                // Ignore
+                Log.w(logTag, "Ignored failure (${e.javaClass.simpleName})")
             }
         }
 
@@ -708,6 +780,8 @@ class DirectMediaRepositoryImpl @Inject constructor(
             folderIds.associateWith { folderId ->
                 try {
                     File(folderId).exists()
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     false
                 }
@@ -720,6 +794,8 @@ class DirectMediaRepositoryImpl @Inject constructor(
             folderIds.associateWith { path ->
                 try {
                     File(path).name
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     path
                 }
@@ -743,6 +819,8 @@ class DirectMediaRepositoryImpl @Inject constructor(
                     } else {
                         null
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     null
                 }
@@ -756,7 +834,7 @@ class DirectMediaRepositoryImpl @Inject constructor(
         return parentPath in standardPaths && folder.name.lowercase(Locale.ROOT) in conventionalNames
     }
     override suspend fun hasCache(): Boolean = withContext(Dispatchers.IO) {
-        return@withContext folderDetailsDao.getAll().first().isNotEmpty()
+        return@withContext folderDetailsDao.hasAny()
     }
 
     override suspend fun getInitialFolderDetails(): List<FolderDetails> = withContext(Dispatchers.IO) {
@@ -877,8 +955,10 @@ class DirectMediaRepositoryImpl @Inject constructor(
                     // Add all subdirectories to the queue for traversal, regardless of the parent's status.
                     files.filter { it.isDirectory }.forEach { queue.add(it) }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.w(logTag, "findViableTargetFolders: Failed to access directory: ${directory.path}", e)
+                Log.w(logTag, "findViableTargetFolders: Failed to access directory: [redacted] (${e.javaClass.simpleName})")
             }
         }
         return@withContext targetFolders
@@ -930,8 +1010,10 @@ class DirectMediaRepositoryImpl @Inject constructor(
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.w(logTag, "Failed to access directory during single-pass scan: ${directory.path}", e)
+                Log.w(logTag, "Failed to access directory during single-pass scan: [redacted] (${e.javaClass.simpleName})")
             }
         }
 
@@ -1017,8 +1099,10 @@ class DirectMediaRepositoryImpl @Inject constructor(
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Log.e(logTag, "Could not list files in $folderPath during single rescan", e)
+            Log.e(logTag, "Could not list files in [redacted] during single rescan (${e.javaClass.simpleName})")
         }
 
         if (itemCount > 0) {
@@ -1045,6 +1129,8 @@ class DirectMediaRepositoryImpl @Inject constructor(
     override suspend fun isDirectory(path: String): Boolean = withContext(Dispatchers.IO) {
         try {
             File(path).isDirectory
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             false
         }
@@ -1059,6 +1145,8 @@ class DirectMediaRepositoryImpl @Inject constructor(
                 ?.map { it.absolutePath }
                 ?.sorted()
                 ?: emptyList()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             emptyList()
         }
@@ -1105,6 +1193,8 @@ class DirectMediaRepositoryImpl @Inject constructor(
             .mapNotNull { path ->
                 try {
                     File(path).parent
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     null
                 }
@@ -1117,6 +1207,8 @@ class DirectMediaRepositoryImpl @Inject constructor(
         return@withContext allHiddenFolderPaths.mapNotNull { path ->
             try {
                 path to File(path).name
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 null
             }
@@ -1151,8 +1243,10 @@ class DirectMediaRepositoryImpl @Inject constructor(
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Log.e(logTag, "Failed to query MediaStore for all paths", e)
+            Log.e(logTag, "Failed to query MediaStore for all paths (${e.javaClass.simpleName})")
         }
         return@withContext mediaStorePaths
     }
@@ -1181,8 +1275,10 @@ class DirectMediaRepositoryImpl @Inject constructor(
                         fileSystemPaths.add(file.absolutePath)
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.w(logTag, "Could not access or list files in: ${directory.path}", e)
+                Log.w(logTag, "Could not access or list files in: [redacted] (${e.javaClass.simpleName})")
             }
         }
         return@withContext fileSystemPaths
@@ -1227,14 +1323,14 @@ class DirectMediaRepositoryImpl @Inject constructor(
 
     override suspend fun scanPathsAndWait(paths: List<String>): Boolean = withContext(Dispatchers.IO) {
         if (paths.isEmpty()) return@withContext true
-        Log.d(logTag, "Requesting synchronous MediaScanner for paths: $paths")
+        Log.d(logTag, "Requesting synchronous MediaScanner for paths: [redacted]")
 
         return@withContext suspendCancellableCoroutine { continuation ->
             val pathsToScan = paths.toTypedArray()
             val scanCount = AtomicInteger(paths.size)
 
             val listener = MediaScannerConnection.OnScanCompletedListener { path, uri ->
-                Log.d(logTag, "MediaScanner finished for $path. New URI: $uri")
+                Log.d(logTag, "MediaScanner finished for [redacted]. New URI: [redacted]")
                 if (scanCount.decrementAndGet() == 0) {
                     if (continuation.isActive) {
                         continuation.resume(true)
@@ -1249,8 +1345,10 @@ class DirectMediaRepositoryImpl @Inject constructor(
 
             try {
                 MediaScannerConnection.scanFile(context, pathsToScan, null, listener)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.e(logTag, "MediaScannerConnection.scanFile threw an exception", e)
+                Log.e(logTag, "MediaScannerConnection.scanFile threw an exception (${e.javaClass.simpleName})")
                 if (continuation.isActive) {
                     continuation.resume(false)
                 }
@@ -1285,7 +1383,7 @@ class DirectMediaRepositoryImpl @Inject constructor(
 
     override suspend fun removeFoldersFromCache(paths: Set<String>) = withContext(Dispatchers.IO) {
         if (paths.isNotEmpty()) {
-            Log.d("CacheDebug", "Surgically removing ${paths.size} folders from cache: $paths")
+            Log.d("CacheDebug", "Surgically removing ${paths.size} folders from cache: [redacted]")
             folderDetailsDao.deleteByPath(paths.toList())
         }
     }

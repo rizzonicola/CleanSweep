@@ -43,7 +43,12 @@ data class DuplicateScanState(
     val errorMessage: String? = null,
     // Metadata for the completed scan
     val timestamp: Long? = null,
-    val scanScopeType: ScanScopeType? = null
+    val scanScopeType: ScanScopeType? = null,
+    // Monotonic scan generation. Every setScanning() starts a new
+    // generation; updates carrying an older generation are dropped so a
+    // stale/cancelled scan job can never overwrite a newer scan's state,
+    // progress, or final notification.
+    val generation: Long = 0L
 )
 
 @Singleton
@@ -52,18 +57,26 @@ class DuplicateScanStateHolder @Inject constructor() {
     private val _state = MutableStateFlow(DuplicateScanState())
     val state = _state.asStateFlow()
 
-    fun setScanning(initialPhase: String, shouldShowResultsDuringScan: Boolean) {
+    /** Starts a new generation and returns it. */
+    fun setScanning(initialPhase: String, shouldShowResultsDuringScan: Boolean): Long {
+        val next = _state.value.generation + 1
         _state.value = DuplicateScanState(
             scanState = BackgroundScanState.Scanning,
             progressPhase = initialPhase,
-            shouldShowResultsDuringScan = shouldShowResultsDuringScan
+            shouldShowResultsDuringScan = shouldShowResultsDuringScan,
+            generation = next
         )
+        return next
     }
 
-    fun setProgress(progress: Float, phase: String) {
+    private fun isCurrent(generation: Long?): Boolean =
+        generation == null || generation == _state.value.generation
+
+    fun setProgress(progress: Float, phase: String, generation: Long? = null) {
+        if (!isCurrent(generation)) return
         _state.update {
-            it.copy(
-                progress = progress,
+            if (generation != null && it.generation != generation) it else it.copy(
+                progress = progress.coerceIn(0f, 1f),
                 progressPhase = phase
             )
         }
@@ -73,8 +86,10 @@ class DuplicateScanStateHolder @Inject constructor() {
         results: List<ScanResultGroup>,
         unscannableFiles: List<String>,
         timestamp: Long,
-        scanScopeType: ScanScopeType
+        scanScopeType: ScanScopeType,
+        generation: Long? = null
     ) {
+        if (!isCurrent(generation)) return
         _state.value = DuplicateScanState(
             scanState = BackgroundScanState.Complete,
             progress = 1f,
@@ -82,11 +97,13 @@ class DuplicateScanStateHolder @Inject constructor() {
             results = results,
             unscannableFiles = unscannableFiles,
             timestamp = timestamp,
-            scanScopeType = scanScopeType
+            scanScopeType = scanScopeType,
+            generation = _state.value.generation
         )
     }
 
-    fun setCancelled() {
+    fun setCancelled(generation: Long? = null) {
+        if (!isCurrent(generation)) return
         _state.update {
             it.copy(
                 scanState = BackgroundScanState.Cancelled,
@@ -97,15 +114,19 @@ class DuplicateScanStateHolder @Inject constructor() {
         }
     }
 
-    fun setError(message: String) {
+    fun setError(message: String, generation: Long? = null) {
+        if (!isCurrent(generation)) return
         _state.value = DuplicateScanState(
             scanState = BackgroundScanState.Error,
             errorMessage = message,
-            progressPhase = "Error"
+            progressPhase = "Error",
+            generation = _state.value.generation
         )
     }
 
     fun reset() {
-        _state.value = DuplicateScanState()
+        // Keep generation monotonic across resets so in-flight stale jobs
+        // stay stale instead of colliding with a fresh generation 0.
+        _state.value = DuplicateScanState(generation = _state.value.generation + 1)
     }
 }

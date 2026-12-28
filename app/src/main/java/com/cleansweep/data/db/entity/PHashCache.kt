@@ -19,13 +19,17 @@ package com.cleansweep.data.db.entity
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
  * Caches the perceptual hash (pHash) and an optional color histogram
  * for a media file (image or video).
  */
-@Entity(tableName = "phash_cache")
+@Entity(
+    tableName = "phash_cache",
+    indices = [Index(value = ["size", "p_hash"], name = "index_phash_cache_size_p_hash")]
+)
 data class PHashCache(
     @PrimaryKey
     @ColumnInfo(name = "file_path")

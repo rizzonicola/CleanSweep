@@ -22,6 +22,7 @@
     <string name="confirm">Confirm</string>
     <string name="cancel">Cancel</string>
     <string name="delete">Delete</string>
+    <string name="keep">Keep</string>
     <string name="retry">Retry</string>
     <string name="close">Close</string>
     <string name="back">Back</string>
@@ -49,10 +50,10 @@
     <string name="filename_copied">Filename copied!</string>
     <string name="folder_renamed_success">Folder renamed successfully.</string>
     <plurals name="files_deleted_success">
-        <item quantity="one">1 file deleted successfully.</item>
-        <item quantity="other">%1$d files deleted successfully.</item>
+        <item quantity="one">1 file moved to trash.</item>
+        <item quantity="other">%1$d files moved to trash.</item>
     </plurals>
-    <string name="could_not_delete_all">Error: Could not delete all selected files.</string>
+    <string name="could_not_delete_all">Error: Could not move all selected files to trash.</string>
     <string name="no_files_found_on_disk">No selected files were found on disk. They may have been deleted externally.</string>
     <plurals name="files_not_found_deleting_remaining">
         <item quantity="one">1 file was not found and will be skipped.</item>
@@ -172,10 +173,10 @@
     <string name="summary_title_format">Review Changes (%1$d)</string>
     <string name="move_to_folder_header">Move to: %1$s (%2$d)</string>
     <string name="convert_to_image_header">To Convert to Image (%1$d)</string>
-    <string name="delete_header">To Delete (%1$d)</string>
+    <string name="delete_header">To Move to Trash (%1$d)</string>
     <string name="keep_header">To Keep (%1$d)</string>
     <string name="confirm_changes_title">Confirm Changes</string>
-    <string name="confirm_changes_body">Are you sure you want to apply these changes to your files?</string>
+    <string name="confirm_changes_body">Apply these changes? Files marked for deletion will be moved to the trash, where they can be restored until the trash is emptied.</string>
 
     <!-- Plurals -->
     <plurals name="skipped_session_items_plurals">
@@ -200,16 +201,15 @@
         <item quantity="one">Scan Result (1 group)</item>
         <item quantity="other">Scan Result (%1$d groups)</item>
     </plurals>
-    <string name="delete_all_exact_duplicates">Delete All Exact Duplicates</string>
+    <string name="delete_all_exact_duplicates">Move Exact Duplicates to Trash</string>
     <string name="new_scan">New Scan</string>
     <string name="change_grid_columns">Change grid columns</string>
     <string name="toggle_view_mode">Toggle View Mode</string>
-    <string name="confirm_deletion_title">Confirm Deletion</string>
-    <string name="confirm_deletion_body">Are you sure you want to permanently delete the selected files? This action cannot be undone.</string>
-    <string name="delete_all_exact_title">Delete All Exact Duplicates?</string>
-    <string name="delete_all_exact_body">This will automatically keep the oldest file in each group of exact duplicates and delete the rest.\n\nNote: even groups flagged as exact duplicates might have false positives. Reviewing manually is recommended.</string>
-    <string name="do_not_ask_again">Do not ask again</string>
-    <string name="delete_all">Delete All</string>
+    <string name="confirm_deletion_title">Move to Trash?</string>
+    <string name="confirm_deletion_body">Move the selected files to the trash? They can be restored until the trash is emptied.</string>
+    <string name="delete_all_exact_title">Move Exact Duplicates to Trash?</string>
+    <string name="delete_all_exact_body">This keeps the oldest file in each verified exact-duplicate group and moves the other copies to the trash, where they can be restored until the trash is emptied.\n\nExact groups are verified with a full-content SHA-256 hash and rechecked before removal. Reviewing the groups first is still recommended.</string>
+    <string name="delete_all">Move to Trash</string>
     <string name="view_group_title">View Group</string>
     <plurals name="view_group_items_title">
         <item quantity="one">View Group (1 item)</item>
@@ -221,7 +221,7 @@
     <string name="flag_as_incorrect">Flag as incorrect</string>
     <string name="hide_group">Hide group</string>
     <string name="scan_exact_duplicates_title">Exact Duplicates</string>
-    <string name="scan_exact_duplicates_desc">Finds files that are 100% identical.</string>
+    <string name="scan_exact_duplicates_desc">Finds byte-for-byte identical files, verified with a full-content SHA-256 hash. Review each group before moving copies to the trash.</string>
     <string name="scan_similar_media_title">Similar Media</string>
     <string name="scan_similar_media_desc">Finds media that look alike (e.g. burst shots, similar videos).</string>
     <string name="scan_first_time_note">Note: The first scan may take some time. The process will continue in the background if you leave the app.</string>
@@ -332,7 +332,7 @@
     <string name="onboarding_close_dialog_title">Close CleanSweep</string>
     <string name="onboarding_close_dialog_body">CleanSweep cannot function without All Files Access permission. We tried to but it ended up being required for CleanSweep to work properly for most users.</string>
     <string name="permission_screen_title">All Files Access Required</string>
-    <string name="permission_screen_desc">CleanSweep needs All Files Access permission to organize your photos and videos across all folders on your device.</string>
+    <string name="permission_screen_desc">CleanSweep works entirely on your device and has no internet access. It needs All Files Access permission to organize your photos and videos across all folders on your device.</string>
     <string name="permission_screen_instruction">Please grant the permission in your device settings to use CleanSweep.</string>
     <string name="open_settings">Open Settings</string>
 
@@ -340,7 +340,7 @@
     <string name="onboarding_p1_title">Welcome to CleanSweep</string>
     <string name="onboarding_p1_desc">Take control of your gallery. A simple, powerful way to sort thousands of photos and videos.\nReclaim your time and your storage space.</string>
     <string name="onboarding_p2_title">Simple Swiping</string>
-    <string name="onboarding_p2_desc">Swipe right to keep, swipe left to delete. Made a mistake? The Undo button has your back! Not sure yet? Use the Skip button to decide later.</string>
+    <string name="onboarding_p2_desc">Swipe right to keep, swipe left to delete. Made a mistake? Undo works until you apply the changes; applied deletions go to the trash and can be restored until it is emptied. Not sure yet? Use the Skip button to decide later.</string>
     <string name="onboarding_p3_title">Powerful Sorting</string>
     <string name="onboarding_p3_desc">Tap folders to instantly move files. Long-press an item to quickly send it to a \'To Edit\' folder or access other shortcuts.</string>
     <string name="onboarding_p4_title">Find Similar Photos</string>
@@ -424,7 +424,7 @@
     <string name="default_video_speed_title">Default Video Speed</string>
     <string name="default_video_speed_desc">Set the default playback speed for videos.</string>
     <string name="screenshot_deletes_video_title">Screenshot also deletes original video</string>
-    <string name="screenshot_deletes_video_desc">When taking a screenshot from a video, automatically queue the video for deletion.</string>
+    <string name="screenshot_deletes_video_desc">When taking a screenshot from a video, automatically queue the original video to be moved to the trash when you apply changes.</string>
     <string name="screenshot_quality_title">Screenshot Quality (JPEG)</string>
     <string name="screenshot_quality_desc">Higher quality results in larger file sizes. Default is 90.</string>
     <string name="quality_high">High (95)</string>
@@ -571,7 +571,7 @@
     <string name="some_folders_not_found_title">Some Folders Not Found</string>
     <string name="some_folders_not_found_body">The following folders from your backup file do not exist. Do you want to create them?</string>
     <string name="reset_all_warnings_title">Reset All Dialog Warnings?</string>
-    <string name="reset_all_warnings_body">This will make all confirmation dialogs reappear, even if you selected \'Don\'t ask again\'.</string>
+    <string name="reset_all_warnings_body">This will restore the default confirmation-dialog preferences.</string>
     <string name="reset_history_title">Reset Sorted Media History?</string>
     <string name="reset_history_body">This will clear the record of all media you have sorted. Previously sorted items will reappear in new sessions. This cannot be undone.</string>
     <string name="reset_source_favs_title">Reset Source Favorites?</string>

@@ -17,6 +17,7 @@
 
 package com.cleansweep.domain.bus
 
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import javax.inject.Inject
@@ -30,11 +31,20 @@ import javax.inject.Singleton
 @Singleton
 class FileModificationEventBus @Inject constructor() {
 
-    private val _events = MutableSharedFlow<FileModificationEvent>()
+    // Buffered + DROP_OLDEST + tryEmit: posting must never suspend the caller.
+    // Previously replay=0/buffer=0 meant emit() hung forever when no collector
+    // was active (e.g. deleting duplicates before ever opening the Swiper),
+    // leaving isDeleting stuck after the files were already gone. Events with
+    // no active collector are simply dropped: a screen opened later loads
+    // fresh state from the repository anyway.
+    private val _events = MutableSharedFlow<FileModificationEvent>(
+        extraBufferCapacity = 64,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
     val events = _events.asSharedFlow()
 
-    suspend fun postEvent(event: FileModificationEvent) {
-        _events.emit(event)
+    fun postEvent(event: FileModificationEvent) {
+        _events.tryEmit(event)
     }
 }
 

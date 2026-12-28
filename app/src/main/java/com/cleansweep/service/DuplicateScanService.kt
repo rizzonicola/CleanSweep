@@ -23,6 +23,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -48,6 +49,7 @@ import com.cleansweep.ui.navigation.DUPLICATES_GRAPH_ROUTE
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -55,6 +57,9 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.withTimeout
 import java.io.File
 import javax.inject.Inject
 
@@ -81,6 +86,19 @@ class DuplicateScanService : LifecycleService() {
     private var scanJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
+    // Generation bookkeeping. onStartCommand runs on the main thread
+    // while job finally blocks run on IO, so every transition of
+    // scanJob/scanGeneration/pendingStart is guarded by stateLock.
+    private val stateLock = Any()
+    private var scanGeneration: Long? = null
+    private data class PendingStart(
+        val scanForExact: Boolean,
+        val scanForSimilar: Boolean,
+        val generation: Long,
+        val startId: Int
+    )
+    private var pendingStart: PendingStart? = null
+
     private data class ProgressTracker(
         val totalUnits: Int,
         var completedUnits: Int = 0,
@@ -102,6 +120,7 @@ class DuplicateScanService : LifecycleService() {
         const val ACTION_CANCEL_SCAN = "com.cleansweep.ACTION_CANCEL_SCAN"
         const val EXTRA_SCAN_EXACT = "com.cleansweep.EXTRA_SCAN_EXACT"
         const val EXTRA_SCAN_SIMILAR = "com.cleansweep.EXTRA_SCAN_SIMILAR"
+        const val EXTRA_GENERATION = "com.cleansweep.EXTRA_GENERATION"
         private const val PROGRESS_CHANNEL_ID = "DUPLICATE_SCAN_CHANNEL"
         private const val RESULT_CHANNEL_ID = "DUPLICATE_RESULT_CHANNEL"
         private const val PROGRESS_NOTIFICATION_ID = 101
@@ -115,6 +134,15 @@ class DuplicateScanService : LifecycleService() {
         private const val PREPARING_PROGRESS = 10
         private const val HASHING_PROGRESS = 80
         private const val BASE_PROGRESS_AFTER_PREPARE = GATHERING_PROGRESS + FILTERING_PROGRESS + PREPARING_PROGRESS
+
+        // Hard bounds so a pathological library can never pin the CPU,
+        // the wake lock, or the foreground service indefinitely. The scan
+        // is read-only analysis: on timeout it reports an error and the
+        // user can re-run it; nothing destructive ever happens here.
+        private const val MAX_SCAN_TIMEOUT_MS = 30 * 60_000L
+        // Wake lock must cover the whole scan timeout, otherwise a
+        // long scan stalls with the screen off until it errors.
+        private const val MAX_WAKE_LOCK_MS = MAX_SCAN_TIMEOUT_MS
     }
 
     override fun onCreate() {
@@ -129,22 +157,165 @@ class DuplicateScanService : LifecycleService() {
 
         when (intent?.action) {
             ACTION_START_SCAN -> {
-                if (scanJob?.isActive != true) {
-                    val scanForExact = intent.getBooleanExtra(EXTRA_SCAN_EXACT, true)
-                    val scanForSimilar = intent.getBooleanExtra(EXTRA_SCAN_SIMILAR, true)
-                    Log.d("DuplicateScanService", "Received START_SCAN with exact=$scanForExact, similar=$scanForSimilar")
-                    val initialPhase = getString(R.string.scanning_preparing_phase)
-                    startForeground(PROGRESS_NOTIFICATION_ID, createProgressNotification(0, stateHolder.state.value.progressPhase ?: initialPhase))
-                    startScan(scanForExact, scanForSimilar)
+                // The generation travels in the Intent: the ViewModel
+                // opened it with setScanning() before starting us.
+                // Capturing "whatever generation is current now" (the
+                // old behaviour) lost the scan entirely when a previous
+                // job was still exiting: START was ignored as "already
+                // running", the stale job's finally skipped teardown,
+                // and the UI stayed in Scanning forever with no job.
+                val generation = intent.getLongExtra(
+                    EXTRA_GENERATION,
+                    stateHolder.state.value.generation
+                )
+                // If the caller used startForegroundService() we MUST
+                // call startForeground() promptly on every start, or
+                // Android kills the app with
+                // ForegroundServiceDidNotStartInTimeException.
+                val initialPhase = getString(R.string.scanning_preparing_phase)
+                if (!enterForeground(stateHolder.state.value.progressPhase ?: initialPhase, generation)) {
+                    // Tag the error with this generation only: a failed
+                    // foreground entry must never overwrite a newer scan.
+                    stateHolder.setError(
+                        "Could not start foreground scan service.",
+                        generation = generation
+                    )
+                    teardownIfIdle(startId, generation)
+                    return START_NOT_STICKY
+                }
+                val scanForExact = intent.getBooleanExtra(EXTRA_SCAN_EXACT, true)
+                val scanForSimilar = intent.getBooleanExtra(EXTRA_SCAN_SIMILAR, true)
+                var supersededJob: Job? = null
+                var startNow = false
+                var ignoreStale = false
+                synchronized(stateLock) {
+                    val active = scanJob?.isActive == true
+                    when {
+                        active && scanGeneration == generation -> {
+                            Log.d("DuplicateScanService", "START_SCAN duplicate for generation $generation; already running.")
+                        }
+                        active && generation < (scanGeneration ?: Long.MIN_VALUE) -> {
+                            ignoreStale = true
+                        }
+                        active -> {
+                            // Newer generation while the old job is still
+                            // exiting: cancel it and queue this start;
+                            // the old job's finally launches the pending
+                            // scan instead of tearing the service down.
+                            pendingStart = PendingStart(scanForExact, scanForSimilar, generation, startId)
+                            supersededJob = scanJob
+                        }
+                        generation < stateHolder.state.value.generation &&
+                            stateHolder.state.value.scanState != BackgroundScanState.Scanning -> {
+                            ignoreStale = true
+                        }
+                        else -> startNow = true
+                    }
+                }
+                when {
+                    startNow -> {
+                        Log.d("DuplicateScanService", "Received START_SCAN gen=$generation exact=$scanForExact similar=$scanForSimilar")
+                        startScan(scanForExact, scanForSimilar, startId, generation)
+                    }
+                    supersededJob != null -> {
+                        Log.d("DuplicateScanService", "START_SCAN gen=$generation supersedes running scan; cancelling old job.")
+                        supersededJob?.cancel(CancellationException("Superseded by newer scan"))
+                    }
+                    ignoreStale -> {
+                        Log.d("DuplicateScanService", "START_SCAN gen=$generation ignored as stale.")
+                        teardownIfIdle(startId, generation)
+                    }
                 }
             }
             ACTION_CANCEL_SCAN -> {
                 Log.d("DuplicateScanService", "Received CANCEL_SCAN action.")
-                scanJob?.cancel(CancellationException("User initiated cancellation"))
+                // Cancellation only: background work never deletes or
+                // moves files; destructive actions require explicit
+                // in-app confirmation after results are shown.
+                val generation = intent.getLongExtra(
+                    EXTRA_GENERATION,
+                    stateHolder.state.value.generation
+                )
+                val jobToCancel: Job?
+                synchronized(stateLock) {
+                    // A queued newer start is cancelled too.
+                    if (pendingStart?.generation == generation) pendingStart = null
+                    jobToCancel = if (scanGeneration == null || scanGeneration == generation) scanJob else null
+                }
+                if (jobToCancel?.isActive == true) {
+                    jobToCancel.cancel(CancellationException("User initiated cancellation"))
+                } else {
+                    // No live job (already finished, or never started):
+                    // publish Cancelled for this generation and tear
+                    // down, instead of leaving the UI in Cancelling.
+                    if (stateHolder.state.value.generation == generation &&
+                        stateHolder.state.value.scanState == BackgroundScanState.Scanning
+                    ) {
+                        stateHolder.setCancelled(generation = generation)
+                    }
+                    // Stale cancel must not tear down a newer scan.
+                    teardownIfIdle(startId, generation)
+                }
+            }
+            else -> {
+                // Null/unknown intent (e.g. system restart): nothing to do.
+                teardownIfIdle(startId)
             }
         }
 
         return START_NOT_STICKY
+    }
+
+    /**
+     * Atomic idle teardown: re-checks under [stateLock] that no job and
+     * no queued start exist (and, when [generation] is given, that no
+     * newer generation owns the service) before removing foreground /
+     * wake lock / stopping. Previously the check and the teardown were
+     * separate, so a stale cancel/teardown could strip foreground from
+     * a scan that started in between. Returns true if torn down.
+     */
+    private fun teardownIfIdle(startId: Int, generation: Long? = null): Boolean =
+        synchronized(stateLock) {
+            val idle = scanJob?.isActive != true && pendingStart == null &&
+                (generation == null || scanGeneration == null || scanGeneration == generation)
+            if (idle) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                releaseWakeLock()
+                stopSelf(startId)
+            }
+            idle
+        }
+
+    private fun enterForeground(phase: String, generation: Long): Boolean = try {
+        startForeground(
+            PROGRESS_NOTIFICATION_ID,
+            createProgressNotification(0, phase, generation),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        )
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        // e.g. ForegroundServiceStartNotAllowedException from background.
+        Log.e("DuplicateScanService", "startForeground failed (${e.javaClass.simpleName})")
+        false
+    }
+
+    // Android 15+ foreground-service time limit (dataSync). Stop cleanly
+    // instead of being killed mid-scan with stale state.
+    override fun onTimeout(startId: Int) {
+        Log.w("DuplicateScanService", "Foreground service timeout (startId=$startId); cancelling scan.")
+        val (generation, job) = synchronized(stateLock) {
+            pendingStart = null
+            scanGeneration to scanJob
+        }
+        if (generation != null) stateHolder.setCancelled(generation = generation)
+        job?.cancel(CancellationException("Foreground service timeout"))
+        teardownIfIdle(startId, generation)
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        onTimeout(startId)
     }
 
     private fun acquireWakeLock(timeout: Long) {
@@ -154,9 +325,9 @@ class DuplicateScanService : LifecycleService() {
                 PowerManager.PARTIAL_WAKE_LOCK,
                 "CleanSweep::DuplicateScanWakeLock"
             ).apply {
-                acquire(timeout)
+                acquire(timeout.coerceAtMost(MAX_WAKE_LOCK_MS))
             }
-            Log.d("DuplicateScanService", "WakeLock acquired with a timeout of ${timeout}ms.")
+            Log.d("DuplicateScanService", "WakeLock acquired (capped at ${MAX_WAKE_LOCK_MS}ms).")
         }
     }
 
@@ -168,12 +339,13 @@ class DuplicateScanService : LifecycleService() {
         }
     }
 
-    private fun updateSharedProgress(tracker: ProgressTracker) {
+    private fun updateSharedProgress(tracker: ProgressTracker, generation: Long) {
+        if (stateHolder.state.value.generation != generation) return
         val progress = tracker.getProgress()
-        stateHolder.setProgress(progress, tracker.currentPhase)
+        stateHolder.setProgress(progress, tracker.currentPhase, generation)
         notificationManager.notify(
             PROGRESS_NOTIFICATION_ID,
-            createProgressNotification((progress * 100).toInt(), tracker.currentPhase)
+            createProgressNotification((progress * 100).toInt(), tracker.currentPhase, generation)
         )
     }
 
@@ -190,7 +362,14 @@ class DuplicateScanService : LifecycleService() {
         }
 
         if (listToValidate.isEmpty()) {
-            return Pair(allPaths, ScanScopeType.FULL) // No rules to apply, treat as full scan
+            // Fail closed: an INCLUDE scope with no folders means "scan
+            // nothing", never silently widen to a full-storage scan.
+            // An empty EXCLUDE list legitimately means full scan.
+            return if (scanScope == DuplicateScanScope.INCLUDE_LIST) {
+                Pair(emptyList(), ScanScopeType.SCOPED)
+            } else {
+                Pair(allPaths, ScanScopeType.FULL)
+            }
         }
 
         val validPaths = listToValidate.filter { File(it).exists() }.toSet()
@@ -209,28 +388,40 @@ class DuplicateScanService : LifecycleService() {
         }
 
         if (validPaths.isEmpty()) {
-            return Pair(allPaths, ScanScopeType.FULL) // No valid rules left to apply, treat as full scan
+            return if (scanScope == DuplicateScanScope.INCLUDE_LIST) {
+                Pair(emptyList(), ScanScopeType.SCOPED)
+            } else {
+                Pair(allPaths, ScanScopeType.FULL)
+            }
         }
 
         val filteredPaths = if (scanScope == DuplicateScanScope.INCLUDE_LIST) {
             allPaths.filter { path ->
-                validPaths.any { includePath ->
-                    path.startsWith(includePath)
-                }
+                validPaths.any { includePath -> isPathWithin(path, includePath) }
             }
         } else { // EXCLUDE_LIST
             allPaths.filterNot { path ->
-                validPaths.any { excludePath ->
-                    path.startsWith(excludePath)
-                }
+                validPaths.any { excludePath -> isPathWithin(path, excludePath) }
             }
         }
         return Pair(filteredPaths, ScanScopeType.SCOPED)
     }
 
-    private fun startScan(scanForExact: Boolean, scanForSimilar: Boolean) {
-        Log.d("DuplicateScanService", "startScan invoked.")
-        scanJob = serviceScope.launch {
+    /** Segment-boundary containment: /DCIM/Camera must not match /DCIM/CameraBackup. */
+    private fun isPathWithin(path: String, root: String): Boolean {
+        val normalizedRoot = root.trimEnd('/')
+        return path == normalizedRoot || path.startsWith("$normalizedRoot/")
+    }
+
+    private fun startScan(scanForExact: Boolean, scanForSimilar: Boolean, startId: Int, generation: Long) {
+        Log.d("DuplicateScanService", "startScan invoked (gen=$generation).")
+        // Every state write below is tagged with the generation the
+        // ViewModel opened with setScanning() and sent in the Intent.
+        // LAZY so scanJob/scanGeneration are registered before the job
+        // can run (and finish): otherwise a fast job's finally would
+        // not recognise itself as current and skip teardown.
+        val job = serviceScope.launch(start = CoroutineStart.LAZY) {
+            val thisJob = currentCoroutineContext()[Job]
             val allUnreadableOrUnscannableFiles = mutableSetOf<String>()
             lateinit var scanScopeType: ScanScopeType
 
@@ -240,26 +431,27 @@ class DuplicateScanService : LifecycleService() {
             val phaseSimilar = getString(R.string.scan_similar_media_title)
 
             try {
+              withTimeout(MAX_SCAN_TIMEOUT_MS) {
                 // Quick check for immediate cancellation
                 ensureActive()
 
                 // The ViewModel is the source of truth for the initial phase, which we read from the state holder
                 val tracker = ProgressTracker(100, 0, stateHolder.state.value.progressPhase ?: phasePreparing)
-                updateSharedProgress(tracker) // Immediately report the correct starting phase
-
-                // --- Phase 0: Load existing cache of unreadable files ---
-                val cachedUnreadable = duplicatesRepository.getUnreadableFileCache()
-                val cachedUnreadableMap = cachedUnreadable.associateBy { it.filePath }
-                Log.d("DuplicateScanService", "Loaded ${cachedUnreadable.size} items from unreadable file cache.")
+                updateSharedProgress(tracker, generation) // Immediately report the correct starting phase
 
                 // --- Phase 1: Gathering & Filtering by Scope ---
                 tracker.setPhase(phasePreparing)
-                updateSharedProgress(tracker)
+                updateSharedProgress(tracker, generation)
                 Log.d("DuplicateScanService", "Phase 1: Finding all media files.")
                 val allFileSystemPaths = mediaRepository.getAllMediaFilePaths()
                 val (scopedPaths, determinedScopeType) = validateAndFilterPaths(allFileSystemPaths.toList())
                 scanScopeType = determinedScopeType
                 Log.d("DuplicateScanService", "Scan scope is ${scanScopeType.name}. Paths after filtering: ${scopedPaths.size}/${allFileSystemPaths.size}")
+
+                // Unreadable-file cache, scoped to this scan's paths only.
+                val cachedUnreadable = duplicatesRepository.getUnreadableFileCache(scopedPaths)
+                val cachedUnreadableMap = cachedUnreadable.associateBy { it.filePath }
+                Log.d("DuplicateScanService", "Loaded ${cachedUnreadable.size} in-scope items from unreadable file cache.")
 
 
                 // Calculate dynamic timeout and acquire wakelock based on scoped paths
@@ -277,11 +469,11 @@ class DuplicateScanService : LifecycleService() {
 
                 Log.d("DuplicateScanService", "Found ${scopedPaths.size} total files from file system within scope.")
                 tracker.add(GATHERING_PROGRESS)
-                updateSharedProgress(tracker)
+                updateSharedProgress(tracker, generation)
 
                 // --- Phase 2: Pre-filtering ---
                 tracker.setPhase(phasePreparing)
-                updateSharedProgress(tracker)
+                updateSharedProgress(tracker, generation)
                 val filesToProcess = scopedPaths
                     .filterNot { HiddenFileFilter.isPathExcludedFromScan(it) }
                     .map { File(it) }
@@ -299,12 +491,12 @@ class DuplicateScanService : LifecycleService() {
 
                 Log.d("DuplicateScanService", "After hidden file and cache filters: ${filesToProcess.size} files to process.")
                 tracker.add(FILTERING_PROGRESS)
-                updateSharedProgress(tracker)
+                updateSharedProgress(tracker, generation)
 
 
                 // --- Phase 3: Fetching All MediaItem objects ---
                 tracker.setPhase(phasePreparing)
-                updateSharedProgress(tracker)
+                updateSharedProgress(tracker, generation)
                 val allMediaItems = mediaRepository.getMediaItemsFromPaths(filesToProcess.map { it.absolutePath })
 
                 // Forceful cancellation check after blocking I/O
@@ -312,7 +504,7 @@ class DuplicateScanService : LifecycleService() {
 
                 Log.d("DuplicateScanService", "MediaItem conversion complete. Found ${allMediaItems.size} items.")
                 tracker.add(PREPARING_PROGRESS)
-                updateSharedProgress(tracker)
+                updateSharedProgress(tracker, generation)
 
                 // Report files that couldn't be converted to MediaItems
                 if (filesToProcess.size > allMediaItems.size) {
@@ -334,14 +526,14 @@ class DuplicateScanService : LifecycleService() {
                     val hashingPercentage = (hashingProgress.getProgress() * HASHING_PROGRESS).toInt()
                     tracker.completedUnits = BASE_PROGRESS_AFTER_PREPARE + hashingPercentage
                     tracker.currentPhase = hashingProgress.currentPhase
-                    updateSharedProgress(tracker)
+                    updateSharedProgress(tracker, generation)
                 }
 
                 // --- Phase 4: Run Duplicate Finders ---
                 var exactResults = listOf<DuplicateGroup>()
                 if (scanForExact) {
                     hashingProgress.setPhase(phaseExact)
-                    updateSharedProgress(tracker) // Show the initial hashing phase name
+                    updateSharedProgress(tracker, generation) // Show the initial hashing phase name
                     Log.d("DuplicateScanService", "Executing exact duplicates scan.")
                     val exactScanResult = duplicateFinderUseCase.findDuplicates(
                         allMediaItems = allMediaItems,
@@ -356,11 +548,20 @@ class DuplicateScanService : LifecycleService() {
                 var similarResults = listOf<SimilarGroup>()
                 if (scanForSimilar) {
                     hashingProgress.setPhase(phaseSimilar)
-                    updateSharedProgress(tracker) // Show the initial hashing phase name
+                    updateSharedProgress(tracker, generation) // Show the initial hashing phase name
                     Log.d("DuplicateScanService", "Executing similar media scan.")
+                    // Exact-group members are excluded up front: they are
+                    // never re-hashed for similarity and can never appear
+                    // in both an exact and a similar group. When the exact
+                    // phase did not run, exactResults is empty and nothing
+                    // is excluded.
+                    val exactPaths = exactResults
+                        .flatMap { group -> group.items.map { it.id } }
+                        .toSet()
                     val similarScanResult = similarFinderUseCase.findSimilar(
                         allMediaItems = allMediaItems,
-                        onProgress = { itemsProcessed -> updateHashingProgress(itemsProcessed) }
+                        onProgress = { itemsProcessed -> updateHashingProgress(itemsProcessed) },
+                        pathsToExclude = exactPaths
                     )
                     similarResults = similarScanResult.groups
                     allUnreadableOrUnscannableFiles.addAll(similarScanResult.skippedFilePaths)
@@ -395,22 +596,19 @@ class DuplicateScanService : LifecycleService() {
                 // Update the unreadable cache for next time
                 if (allUnreadableOrUnscannableFiles.isNotEmpty()) {
                     val filesToCache = allUnreadableOrUnscannableFiles.mapNotNull {
-                        try { File(it) } catch (e: Exception) { null }
+                        try { File(it) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
                     }.filter { it.exists() }
                     duplicatesRepository.updateUnreadableFileCache(filesToCache)
                     Log.d("DuplicateScanService", "Updated unreadable file cache with ${filesToCache.size} items.")
                 }
-                preferencesRepository.setHasRunDuplicateScanOnce()
 
                 val completionTimestamp = System.currentTimeMillis()
-                stateHolder.setComplete(
-                    results = finalFilteredResults,
-                    unscannableFiles = allUnreadableOrUnscannableFiles.toList(),
-                    timestamp = completionTimestamp,
-                    scanScopeType = scanScopeType
-                )
 
-                // --- Persist the final results to the database ---
+                // --- Persist FIRST, publish Complete only after the save
+                // succeeds. Publishing Complete before saving let the UI
+                // show (and act on) results that a process death or a DB
+                // failure would silently lose.
+                ensureActive()
                 duplicatesRepository.saveScanResults(
                     groups = finalFilteredResults,
                     unscannableFiles = allUnreadableOrUnscannableFiles.toList(),
@@ -418,33 +616,95 @@ class DuplicateScanService : LifecycleService() {
                     timestamp = completionTimestamp
                 )
                 Log.d("DuplicateScanService", "Saved final scan results to the database with scope: ${scanScopeType.name}.")
+                preferencesRepository.setHasRunDuplicateScanOnce()
+                stateHolder.setComplete(
+                    results = finalFilteredResults,
+                    unscannableFiles = allUnreadableOrUnscannableFiles.toList(),
+                    timestamp = completionTimestamp,
+                    scanScopeType = scanScopeType,
+                    generation = generation
+                )
+              } // withTimeout
 
+            } catch (e: TimeoutCancellationException) {
+                Log.w("DuplicateScanService", "Scan timed out after ${MAX_SCAN_TIMEOUT_MS}ms.")
+                stateHolder.setError(
+                    "Scan timed out. Try a narrower scan scope.",
+                    generation = generation
+                )
+            } catch (e: CancellationException) {
+                Log.d("DuplicateScanService", "Scan was cancelled. Reason: ${e.javaClass.simpleName}")
+                stateHolder.setCancelled(generation = generation)
+                throw e // never swallow cancellation
             } catch (e: Exception) {
-                if (e is CancellationException) {
-                    Log.d("DuplicateScanService", "Scan was cancelled. Reason: ${e.message}")
-                    stateHolder.setCancelled()
-                } else {
-                    Log.e("DuplicateScanService", "Error during scan", e)
-                    stateHolder.setError("Error during scan: ${e.message}")
-                }
+                Log.e("DuplicateScanService", "Error during scan (${e.javaClass.simpleName})")
+                stateHolder.setError("Error during scan: ${e.message}", generation = generation)
             } finally {
-                Log.d("DuplicateScanService", "Scan job finally block. Final state: ${stateHolder.state.value.scanState}.")
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                showFinalNotification(stateHolder.state.value)
-                releaseWakeLock()
-                stopSelf()
+                // Decide teardown atomically: a queued newer start is
+                // launched here (the superseded job must not tear the
+                // service down under it); otherwise the foreground
+                // state is always released so it can never be orphaned,
+                // and the final notification is posted only when this
+                // generation is still the current one.
+                var pending: PendingStart? = null
+                var isCurrentJob = false
+                synchronized(stateLock) {
+                    if (scanJob === thisJob) {
+                        isCurrentJob = true
+                        scanJob = null
+                        scanGeneration = null
+                        pending = pendingStart
+                        pendingStart = null
+                    }
+                }
+                val pendingToStart = pending
+                if (isCurrentJob && pendingToStart != null &&
+                    pendingToStart.generation == stateHolder.state.value.generation &&
+                    stateHolder.state.value.scanState == BackgroundScanState.Scanning
+                ) {
+                    Log.d("DuplicateScanService", "Launching queued scan gen=${pendingToStart.generation}.")
+                    startScan(
+                        pendingToStart.scanForExact,
+                        pendingToStart.scanForSimilar,
+                        pendingToStart.startId,
+                        pendingToStart.generation
+                    )
+                } else if (isCurrentJob) {
+                    Log.d("DuplicateScanService", "Scan job finally block. Final state: ${stateHolder.state.value.scanState}.")
+                    if (stateHolder.state.value.generation == generation) {
+                        showFinalNotification(stateHolder.state.value)
+                    }
+                    // Atomic: if a newer scan/pending appeared since
+                    // the lock was released, leave it untouched.
+                    teardownIfIdle(startId, generation)
+                } else {
+                    Log.d("DuplicateScanService", "Stale scan job finished; leaving current scan untouched.")
+                }
             }
         }
+        synchronized(stateLock) {
+            scanJob = job
+            scanGeneration = generation
+        }
+        job.start()
     }
 
-    private fun createProgressNotification(progress: Int, phase: String): Notification {
+    private fun createProgressNotification(progress: Int, phase: String, generation: Long): Notification {
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val pendingIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
-        val cancelIntent = Intent(this, DuplicateScanService::class.java).apply { action = ACTION_CANCEL_SCAN }
-        val cancelPendingIntent = PendingIntent.getService(this, 1, cancelIntent, PendingIntent.FLAG_IMMUTABLE)
+        val cancelIntent = Intent(this, DuplicateScanService::class.java).apply {
+            action = ACTION_CANCEL_SCAN
+            // Generation-tagged: a stale notification's cancel can
+            // never cancel a newer scan.
+            putExtra(EXTRA_GENERATION, generation)
+        }
+        val cancelPendingIntent = PendingIntent.getService(
+            this, 1, cancelIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
 
         return NotificationCompat.Builder(this, PROGRESS_CHANNEL_ID)
             .setContentTitle(getString(R.string.scanning_progress_title))
@@ -540,6 +800,7 @@ class DuplicateScanService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        scanJob?.cancel(CancellationException("Service destroyed"))
         super.onDestroy()
         serviceJob.cancel()
         notificationManager.cancel(PROGRESS_NOTIFICATION_ID)

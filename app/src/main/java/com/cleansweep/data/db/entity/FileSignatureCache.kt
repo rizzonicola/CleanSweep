@@ -18,19 +18,27 @@
 package com.cleansweep.data.db.entity
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
- * Caches a calculated signature of a file to avoid re-calculating it on subsequent scans.
- * A signature represents the file's content (e.g., from a partial hash or pixel hash)
- * but is not guaranteed to be a full, byte-for-byte content hash.
+ * Caches a verified exact-duplicate signature of a file to avoid
+ * re-calculating it on subsequent scans.
+ *
+ * Only versioned full-content signatures are trusted
+ * ("exact:v2:sha256:<hex>:<size>", written by DuplicateFinderUseCase).
+ * Legacy weak signatures from partial/pixel hashing may still exist in old
+ * databases; they are ignored, recomputed and deleted, never trusted.
  *
  * @param filePath The absolute path to the file, serving as its unique ID.
  * @param lastModified The last modification timestamp of the file when it was hashed.
  * @param size The size of the file in bytes when it was hashed.
  * @param signature The pre-calculated signature of the file.
  */
-@Entity(tableName = "file_signature_cache")
+@Entity(
+    tableName = "file_signature_cache",
+    indices = [Index(value = ["size", "hash"], name = "index_file_signature_cache_size_hash")]
+)
 data class FileSignatureCache(
     @PrimaryKey val filePath: String,
     val lastModified: Long,

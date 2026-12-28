@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bonifica_trash_title">Trash</string>
+    <string name="bonifica_trash_open">Open trash</string>
+    <string name="bonifica_storage_title">Storage</string>
+    <string name="bonifica_storage_open">Open storage analysis</string>
+    <string name="bonifica_back">Back</string>
+    <string name="bonifica_trash_empty">Trash is empty</string>
+    <string name="bonifica_trash_empty_hint">Files you remove go here first and can be restored.</string>
+    <string name="bonifica_trash_summary">%1$d items · %2$s</string>
+    <string name="bonifica_trash_deleted_on">Removed %1$s</string>
+    <string name="bonifica_trash_expires_on">Eligible for auto-deletion from %1$s (cleaned up when the app next runs)</string>
+    <string name="bonifica_trash_restore">Restore</string>
+    <string name="bonifica_trash_delete_forever">Delete forever</string>
+    <string name="bonifica_trash_empty_all">Empty trash</string>
+    <string name="bonifica_trash_empty_confirm_title">Empty trash?</string>
+    <string name="bonifica_trash_empty_confirm_body">%1$d items (%2$s) will be permanently deleted. This cannot be undone.</string>
+    <string name="bonifica_trash_delete_confirm_title">Delete forever?</string>
+    <string name="bonifica_trash_delete_confirm_body">“%1$s” will be permanently deleted. This cannot be undone.</string>
+    <string name="bonifica_cancel">Cancel</string>
+    <string name="bonifica_trash_restored">Restored %1$d items</string>
+    <string name="bonifica_trash_restore_conflict">Not restored: a file with the same name already exists. It stays in trash.</string>
+    <string name="bonifica_trash_restore_failed">Restore failed for %1$d items. They stay in trash.</string>
+    <string name="bonifica_trash_purged">Permanently deleted %1$d items, freed %2$s</string>
+    <string name="bonifica_trash_purge_failed">%1$d items could not be deleted and stay in trash.</string>
+    <string name="bonifica_folder">Folder</string>
+    <string name="bonifica_storage_scanning">Scanning storage…</string>
+    <string name="bonifica_storage_rescan">Rescan</string>
+    <string name="bonifica_storage_readonly_note">Read-only analysis. Nothing is moved or deleted from here.</string>
+    <string name="bonifica_storage_total">%1$s in %2$d files</string>
+    <string name="bonifica_storage_truncated">Scan stopped at the safety limit; totals are partial.</string>
+    <string name="bonifica_storage_empty">No files found</string>
+    <string name="bonifica_storage_view_treemap">Treemap</string>
+    <string name="bonifica_storage_view_list">List</string>
+    <string name="bonifica_storage_other">Other</string>
+    <string name="bonifica_storage_up">Up one level</string>
+    <string name="bonifica_storage_root">Internal storage</string>
+    <string name="bonifica_storage_files_count">%1$d files</string>
+    <string name="bonifica_storage_share">%1$s of this level</string>
+    <string name="bonifica_storage_error">Could not measure storage. Check the storage permission and retry.</string>
+</resources>

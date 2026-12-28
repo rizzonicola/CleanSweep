@@ -49,14 +49,29 @@ class CoilPreloader @Inject constructor(
     fun preload(mediaItems: List<MediaItem>) {
         if (mediaItems.isEmpty()) return
 
-        mediaItems.forEach { item ->
+        // Bounded thumbnail preload only. Callers pass whole result sets
+        // (e.g. every duplicate group); enqueueing all of them at original
+        // size decoded full-resolution bitmaps nobody was about to see and
+        // evicted the useful entries from the memory cache. The UI requests
+        // the display size itself when an item is actually shown.
+        // Stop after MAX_PRELOAD_ITEMS unique URIs instead of de-duplicating
+        // the caller's whole result set first (same first-60-unique result).
+        val seenUris = HashSet<android.net.Uri>(MAX_PRELOAD_ITEMS)
+        for (item in mediaItems) {
+            if (seenUris.size >= MAX_PRELOAD_ITEMS) break
+            if (!seenUris.add(item.uri)) continue
             val request = ImageRequest.Builder(context)
                 .data(item.uri)
-                // By not specifying a target, we tell Coil to just load the image
-                // into the cache and then discard the result.
+                .size(THUMBNAIL_SIZE_PX, THUMBNAIL_SIZE_PX)
                 .target(null)
                 .build()
             imageLoader.enqueue(request)
         }
+    }
+
+    companion object {
+        /** Items beyond this are loaded on demand by the UI. */
+        const val MAX_PRELOAD_ITEMS = 60
+        const val THUMBNAIL_SIZE_PX = 256
     }
 }

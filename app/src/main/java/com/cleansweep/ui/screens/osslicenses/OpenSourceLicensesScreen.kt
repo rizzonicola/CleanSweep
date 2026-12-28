@@ -17,6 +17,8 @@
 
 package com.cleansweep.ui.screens.osslicenses
 
+import com.cleansweep.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -74,7 +76,7 @@ fun OpenSourceLicensesScreen(onNavigateUp: () -> Unit) {
                     val licenseContent = library.licenses.firstOrNull()?.licenseContent
                     Text(
                         text = if (licenseContent.isNullOrBlank()) {
-                            "License content not found. Please check the library's website for more information."
+                            stringResource(R.string.oss_license_content_missing)
                         } else {
                             licenseContent
                         }
@@ -83,7 +85,7 @@ fun OpenSourceLicensesScreen(onNavigateUp: () -> Unit) {
             },
             confirmButton = {
                 TextButton(onClick = { selectedLibrary = null }) {
-                    Text("OK")
+                    Text(stringResource(R.string.ok))
                 }
             }
         )
@@ -92,12 +94,12 @@ fun OpenSourceLicensesScreen(onNavigateUp: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Open-Source Licenses") },
+                title = { Text(stringResource(R.string.oss_licenses_title)) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateUp) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Navigate back"
+                            contentDescription = stringResource(R.string.back)
                         )
                     }
                 },

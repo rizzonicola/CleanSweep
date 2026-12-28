@@ -29,7 +29,7 @@ object HiddenFileFilter {
      * @param fileName The name of the file (e.g., ".nomedia", "_thumb.jpg", "-app_img.jpg).
      * @return `true` if the file is considered hidden, `false` otherwise.
      */
-    fun toBeHidden(fileName: String): Boolean {
+    private fun toBeHidden(fileName: String): Boolean {
         return fileName.startsWith(hiddenPrefix)
     }
 
@@ -59,19 +59,5 @@ object HiddenFileFilter {
      */
     fun isUiHidden(path: String): Boolean {
         return isPathExcludedFromScan(path) || toBeHidden(path.substringAfterLast('/'))
-    }
-
-    /**
-     * Filters a list of file paths, returning only those that are not considered
-     * "normally hidden" system files based on their filename. Used for UI filtering.
-     *
-     * @param paths A list of full file paths.
-     * @return A new list containing only user-facing file paths.
-     */
-    fun filterHiddenFiles(paths: List<String>): List<String> {
-        return paths.filterNot { path ->
-            val fileName = path.substringAfterLast('/')
-            toBeHidden(fileName)
-        }
     }
 }

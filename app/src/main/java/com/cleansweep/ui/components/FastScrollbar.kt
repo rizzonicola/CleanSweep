@@ -18,6 +18,7 @@
 package com.cleansweep.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -59,9 +60,10 @@ private fun FastScrollbarInternal(
     renderInfo: ScrollbarRenderInfo,
     modifier: Modifier = Modifier
 ) {
+    val reduceMotion = rememberReduceMotion()
     val alpha by animateFloatAsState(
         targetValue = if (isScrollInProgress && renderInfo.isVisible) SCROLLBAR_ACTIVE_ALPHA else SCROLLBAR_INACTIVE_ALPHA,
-        animationSpec = tween(durationMillis = if (isScrollInProgress) 75 else 500),
+        animationSpec = if (reduceMotion) snap() else tween(durationMillis = if (isScrollInProgress) 75 else 500),
         label = "ScrollbarAlpha"
     )
 
@@ -85,7 +87,7 @@ private fun FastScrollbarInternal(
 
         val animatedThumbYPx by animateFloatAsState(
             targetValue = targetThumbYPx,
-            animationSpec = spring(),
+            animationSpec = if (reduceMotion) snap() else spring(),
             label = "ScrollbarPosition"
         )
         val thumbYDp = with(density) { animatedThumbYPx.toDp() }

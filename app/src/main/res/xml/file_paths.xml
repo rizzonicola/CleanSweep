@@ -1,4 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  FileProvider paths: cache-only, least privilege.
+
+  Only files the app itself copied into cacheDir/shared/ may be exposed to
+  other apps (share / open-with). Arbitrary user media on external storage
+  must NOT be grantable through this provider: indexed media is shared via
+  its MediaStore content:// URI, non-indexed media must first be copied
+  into cacheDir/shared/ by the Kotlin call sites.
+
+  Previously this declared <external-path path="."/>, i.e. the whole
+  external storage was grantable. See audit cleansweep/01-security.md (B1).
+-->
 <paths>
-    <external-path name="external_files" path="."/>
+    <cache-path
+        name="shared"
+        path="shared/" />
 </paths>

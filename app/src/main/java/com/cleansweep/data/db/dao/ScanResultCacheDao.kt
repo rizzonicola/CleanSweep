@@ -42,14 +42,37 @@ interface ScanResultCacheDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMediaItemRefs(items: List<MediaItemRefCacheEntry>)
 
-    @Query("SELECT * FROM scan_result_groups WHERE groupType != 'UNSCANNABLE_SUMMARY' AND scopeType = :scopeType ORDER BY timestamp DESC")
+    @Query("SELECT * FROM scan_result_groups WHERE groupType != 'SUMMARY_UNSCANNABLE' AND scopeType = :scopeType ORDER BY timestamp DESC")
     suspend fun getAllScanResultGroups(scopeType: String): List<ScanResultGroupCacheEntry>
 
-    @Query("SELECT * FROM scan_result_groups WHERE groupType = 'UNSCANNABLE_SUMMARY' AND scopeType = :scopeType LIMIT 1")
+    @Query("SELECT * FROM scan_result_groups WHERE groupType = 'SUMMARY_UNSCANNABLE' AND scopeType = :scopeType ORDER BY timestamp DESC LIMIT 1")
     suspend fun getUnscannableFilesEntry(scopeType: String): ScanResultGroupCacheEntry?
 
-    @Query("SELECT * FROM media_item_refs WHERE groupId = :groupId")
+    @Query("SELECT * FROM media_item_refs WHERE groupId = :groupId ORDER BY id")
     suspend fun getMediaItemRefsForGroup(groupId: String): List<MediaItemRefCacheEntry>
+
+    /**
+     * Every ref for a scope in one query (join on the indexed
+     * scope/group columns) instead of one query per group.
+     */
+    @Query(
+        "SELECT media_item_refs.* FROM media_item_refs " +
+            "INNER JOIN scan_result_groups ON media_item_refs.groupId = scan_result_groups.uniqueId " +
+            "WHERE scan_result_groups.scopeType = :scopeType " +
+            "AND scan_result_groups.groupType != 'SUMMARY_UNSCANNABLE' " +
+            "ORDER BY media_item_refs.id"
+    )
+    suspend fun getMediaItemRefsForScope(scopeType: String): List<MediaItemRefCacheEntry>
+
+    @Query("DELETE FROM media_item_refs WHERE groupId = :groupId")
+    suspend fun clearMediaItemRefsForGroup(groupId: String)
+
+    /** Refs whose group row no longer exists (pre-FK or interrupted writes). */
+    @Query(
+        "DELETE FROM media_item_refs WHERE groupId NOT IN " +
+            "(SELECT uniqueId FROM scan_result_groups)"
+    )
+    suspend fun purgeOrphanMediaItemRefs()
 
     @Query("DELETE FROM scan_result_groups WHERE scopeType = :scopeType")
     suspend fun clearScanResultGroupsByScope(scopeType: String)
@@ -90,12 +113,20 @@ interface ScanResultCacheDao {
         groups.forEach { group ->
             when (group) {
                 is DuplicateGroup -> {
-                    upsertScanResultGroup(group.toCacheEntry(timestamp, scopeType))
-                    upsertMediaItemRefs(group.items.map { it.toCacheEntry(group.uniqueId) })
+                    val entry = group.toCacheEntry(timestamp, scopeType)
+                    upsertScanResultGroup(entry)
+                    clearMediaItemRefsForGroup(entry.uniqueId)
+                    upsertMediaItemRefs(
+                        group.items.distinctBy { it.id }.map { it.toCacheEntry(entry.uniqueId) }
+                    )
                 }
                 is SimilarGroup -> {
-                    upsertScanResultGroup(group.toCacheEntry(timestamp, scopeType))
-                    upsertMediaItemRefs(group.items.map { it.toCacheEntry(group.uniqueId) })
+                    val entry = group.toCacheEntry(timestamp, scopeType)
+                    upsertScanResultGroup(entry)
+                    clearMediaItemRefsForGroup(entry.uniqueId)
+                    upsertMediaItemRefs(
+                        group.items.distinctBy { it.id }.map { it.toCacheEntry(entry.uniqueId) }
+                    )
                 }
             }
         }
@@ -116,9 +147,10 @@ interface ScanResultCacheDao {
             return null // No results to load for this scope
         }
 
+        val refsByGroup = getMediaItemRefsForScope(scopeType.name).groupBy { it.groupId }
         val results = mutableListOf<ScanResultGroup>()
         for (groupEntry in groupEntries) {
-            val mediaItemRefs = getMediaItemRefsForGroup(groupEntry.uniqueId)
+            val mediaItemRefs = refsByGroup[groupEntry.uniqueId].orEmpty()
             // Re-add group only if it's still valid (at least 2 items)
             if (mediaItemRefs.size > 1) {
                 when (groupEntry.groupType) {

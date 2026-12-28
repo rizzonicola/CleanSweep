@@ -46,7 +46,8 @@ object DatabaseModule {
             CleanSweepDatabase.DATABASE_NAME
         ).addMigrations(
             CleanSweepDatabase.MIGRATION_1_2,
-            CleanSweepDatabase.MIGRATION_2_3
+            CleanSweepDatabase.MIGRATION_2_3,
+            CleanSweepDatabase.MIGRATION_3_4
         ).build()
     }
 

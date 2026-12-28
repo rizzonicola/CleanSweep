@@ -17,6 +17,7 @@
 
 package com.cleansweep.domain.bus
 
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import javax.inject.Inject
@@ -64,10 +65,16 @@ sealed class FolderUpdateEvent {
  */
 @Singleton
 class FolderUpdateEventBus @Inject constructor() {
-    private val _events = MutableSharedFlow<FolderUpdateEvent>(extraBufferCapacity = 1)
+    // Buffered + DROP_OLDEST + tryEmit: posting must never suspend the caller
+    // (a dead/slow collector previously blocked delete/apply completion).
+    // Dropped deltas are recoverable via FullRefreshRequired / fresh loads.
+    private val _events = MutableSharedFlow<FolderUpdateEvent>(
+        extraBufferCapacity = 64,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
     val events = _events.asSharedFlow()
 
-    suspend fun post(event: FolderUpdateEvent) {
-        _events.emit(event)
+    fun post(event: FolderUpdateEvent) {
+        _events.tryEmit(event)
     }
 }

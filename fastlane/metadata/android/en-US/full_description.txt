@@ -1,0 +1,18 @@
+Draft metadata: “SwipeClean” is a provisional placeholder name for this fork. The final name, icon and application ID still have to be chosen before any public or F-Droid release.
+
+SwipeClean helps you review photos, videos and files stored on your device in ordered swipe sessions, organise them into folders, and inspect duplicate or similar media before deciding what to remove.
+
+It is a maintained, safety-focused fork based on CleanSweep by LoopOtto. It is not affiliated with or endorsed by the original project. The source code is available under the GNU General Public License, version 3 or later.
+
+Features:
+* Ordered swipe review sessions, with a summary and the chance to revise decisions before applying them
+* Exact-duplicate groups verified with a SHA-256 hash of the whole file content, with identity and keeper checks before removal
+* Similar-media detection for manual review; similarity is heuristic and can group different files or miss similar ones
+* A recycle bin for removals, with restore and explicit confirmation before permanent emptying
+* A read-only storage overview and an informational storage widget
+* No account, advertising, analytics or in-app updater; the app is designed to work offline and updates should come from F-Droid
+
+Permissions and important limits:
+SwipeClean currently requires All Files Access because its core purpose is to find, move and remove media across shared storage, including folders that media indexing may miss. There is not yet a reduced MediaStore/SAF-only mode if you refuse that permission. Only grant it if you understand that the app can access files in shared storage.
+
+This is a file-management tool: review every removal carefully and keep an independent backup of important data. Similar-media results always need manual checking. Android 10 or later is required.

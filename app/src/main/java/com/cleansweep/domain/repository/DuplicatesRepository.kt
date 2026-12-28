@@ -28,6 +28,7 @@ import com.cleansweep.data.db.entity.UnreadableFileCache
 import com.cleansweep.data.model.MediaItem
 import com.cleansweep.domain.model.ScanResultGroup
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -116,6 +117,12 @@ class DuplicatesRepository @Inject constructor(
     suspend fun getUnreadableFileCache(): List<UnreadableFileCache> = withContext(Dispatchers.IO) {
         return@withContext unreadableFileCacheDao.getAll()
     }
+
+    /** Scoped variant: only rows for [paths] (the current scan scope). */
+    suspend fun getUnreadableFileCache(paths: Collection<String>): List<UnreadableFileCache> =
+        withContext(Dispatchers.IO) {
+            unreadableFileCacheDao.getByPaths(paths)
+        }
 
     suspend fun updateUnreadableFileCache(newlyUnreadable: List<File>) = withContext(Dispatchers.IO) {
         if (newlyUnreadable.isEmpty()) return@withContext
@@ -219,6 +226,8 @@ class DuplicatesRepository @Inject constructor(
             val itemModifiedSeconds = item.dateModified / 1000
 
             file.exists() && fileModifiedSeconds == itemModifiedSeconds && file.length() == item.size
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             false
         }

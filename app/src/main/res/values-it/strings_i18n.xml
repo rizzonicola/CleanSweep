@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="oss_licenses_title">Licenze Open Source</string>
+    <string name="oss_license_content_missing">Contenuto della licenza non trovato. Controlla il sito web della libreria per maggiori informazioni.</string>
+    <string name="cd_folder">Cartella</string>
+    <string name="add_target_folder_title">Aggiungi Cartella di Destinazione</string>
+    <string name="search_or_enter_path">Cerca o Inserisci Percorso</string>
+    <string name="new_folder_name_optional">Nome Nuova Cartella (facoltativo)</string>
+    <string name="leave_blank_to_import_folder">Lascia vuoto per importare la cartella</string>
+    <string name="folder_already_exists">Esiste già una cartella con questo nome: %1$s</string>
+    <string name="folder_similar_name_exists">Esiste una cartella con un nome simile: %1$s</string>
+    <string name="add_to_target_favorites">Aggiungi ai Preferiti di Destinazione</string>
+    <string name="import_action">Importa</string>
+    <string name="create_and_move">Crea e Sposta</string>
+    <string name="import_and_move">Importa e Sposta</string>
+    <string name="rename_folder_title">Rinomina Cartella</string>
+    <string name="renaming_folder">Rinomina di: %1$s</string>
+    <string name="new_folder_name">Nuovo nome cartella</string>
+    <string name="import_entries_truncated">Sono state importate solo le prime %1$d voci.</string>
+    <string name="too_many_folders_selected">Seleziona al massimo %1$d cartelle per sessione.</string>
+</resources>

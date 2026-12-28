@@ -24,12 +24,32 @@ import com.cleansweep.data.db.entity.FileSignatureCache
 
 @Dao
 interface FileSignatureDao {
+    /**
+     * Whole-cache load. Prefer [getHashesByPaths] with the paths actually
+     * in scan scope: loading everything invites purge decisions about
+     * files outside the current scope.
+     */
     @Query("SELECT * FROM file_signature_cache")
     suspend fun getAllHashes(): List<FileSignatureCache>
+
+    @Query("SELECT * FROM file_signature_cache WHERE filePath IN (:paths)")
+    suspend fun getHashesByPathsChunk(paths: List<String>): List<FileSignatureCache>
+
+    /** Scoped lookup, chunked under SQLite's bound-variable limit. */
+    suspend fun getHashesByPaths(paths: Collection<String>): List<FileSignatureCache> =
+        paths.chunked(CHUNK_SIZE).flatMap { getHashesByPathsChunk(it) }
 
     @Upsert
     suspend fun upsertHashes(hashes: List<FileSignatureCache>)
 
     @Query("DELETE FROM file_signature_cache WHERE filePath IN (:paths)")
-    suspend fun deleteHashesByPath(paths: List<String>)
+    suspend fun deleteHashesByPathChunk(paths: List<String>)
+
+    /** Chunked: a single IN (...) over a whole library can exceed SQLite limits. */
+    suspend fun deleteHashesByPath(paths: Collection<String>) {
+        paths.chunked(CHUNK_SIZE).forEach { deleteHashesByPathChunk(it) }
+    }
+
 }
+
+private const val CHUNK_SIZE = 500

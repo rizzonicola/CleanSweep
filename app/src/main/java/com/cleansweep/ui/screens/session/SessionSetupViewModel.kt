@@ -35,6 +35,7 @@ import com.cleansweep.ui.navigation.RESET_SEARCH_RESULT_KEY
 import com.cleansweep.util.FileOperationsHelper
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
@@ -80,7 +81,6 @@ data class SessionSetupUiState(
     // Mark as Sorted Dialog State
     val showMarkAsSortedConfirmation: Boolean = false,
     val foldersToMarkAsSorted: List<FolderDetails> = emptyList(),
-    val dontAskAgainMarkAsSorted: Boolean = false,
 
     // Contextual Selection Mode
     val isContextualSelectionMode: Boolean = false,
@@ -195,11 +195,15 @@ class SessionSetupViewModel @Inject constructor(
     private fun observeFolderUpdates() {
         viewModelScope.launch {
             folderUpdateEventBus.events.collect { event ->
+                // Deltas are not applied incrementally (counts would drift
+                // if any event is dropped): every folder change triggers
+                // a guarded full refresh, so dropped/stale deltas can
+                // never leave stale counts behind.
+                Log.d(logTag, "Folder update event received. Triggering a manual refresh.")
                 if (event is FolderUpdateEvent.FullRefreshRequired) {
-                    Log.d(logTag, "FullRefreshRequired event received. Triggering a manual refresh.")
                     hasInitializedSelection = false // Reset selection logic
-                    refreshFolders()
                 }
+                refreshFolders()
             }
         }
     }
@@ -228,7 +232,7 @@ class SessionSetupViewModel @Inject constructor(
                 processFolderDetails(foldersToProcess, favorites, showFavorites, query, sortOption)
 
             }.filterNotNull().catch { e ->
-                Log.e(logTag, "Error in folder processing flow", e)
+                Log.e(logTag, "Error in folder processing flow (${e.javaClass.simpleName})")
                 val errorMessage = context.getString(R.string.failed_load_folders, e.message)
                 _uiState.update { it.copy(error = errorMessage, isSearching = false) }
             }.collect { (newCategories, newFavorites, allFolders) ->
@@ -333,8 +337,10 @@ class SessionSetupViewModel @Inject constructor(
             _isManualRefreshing.value = true
             try {
                 mediaRepository.getMediaFoldersWithDetails(forceRefresh = true)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.e(logTag, "Error refreshing folders", e)
+                Log.e(logTag, "Error refreshing folders (${e.javaClass.simpleName})")
                 val errorMessage = context.getString(R.string.failed_refresh_folders, e.message)
                 _uiState.update {
                     it.copy(error = errorMessage)
@@ -499,15 +505,11 @@ class SessionSetupViewModel @Inject constructor(
 
     fun markFolderAsSorted(folder: FolderDetails) {
         viewModelScope.launch {
-            val shouldShowDialog = preferencesRepository.showConfirmMarkAsSortedFlow.first()
-            if (shouldShowDialog) {
-                _uiState.update { it.copy(
-                    showMarkAsSortedConfirmation = true,
-                    foldersToMarkAsSorted = listOf(folder)
-                ) }
-            } else {
-                performMarkFoldersAsSorted(setOf(folder.path))
-            }
+            // Confirmation is mandatory: no dont-ask-again bypass.
+            _uiState.update { it.copy(
+                showMarkAsSortedConfirmation = true,
+                foldersToMarkAsSorted = listOf(folder)
+            ) }
         }
     }
 
@@ -516,9 +518,6 @@ class SessionSetupViewModel @Inject constructor(
             val folderPaths = _uiState.value.foldersToMarkAsSorted.map { it.path }.toSet()
             if (folderPaths.isEmpty()) return@launch
 
-            if (_uiState.value.dontAskAgainMarkAsSorted) {
-                preferencesRepository.setShowConfirmMarkAsSorted(false)
-            }
             performMarkFoldersAsSorted(folderPaths)
         }
     }
@@ -555,23 +554,18 @@ class SessionSetupViewModel @Inject constructor(
                     selectedBuckets = updatedSelection,
                     toastMessage = message,
                     showMarkAsSortedConfirmation = false,
-                    foldersToMarkAsSorted = emptyList(),
-                    dontAskAgainMarkAsSorted = false
+                    foldersToMarkAsSorted = emptyList()
                 )
             }
         }
     }
 
 
-    fun onDontAskAgainMarkAsSortedChanged(isChecked: Boolean) {
-        _uiState.update { it.copy(dontAskAgainMarkAsSorted = isChecked) }
-    }
 
     fun dismissMarkAsSortedDialog() {
         _uiState.update { it.copy(
             showMarkAsSortedConfirmation = false,
-            foldersToMarkAsSorted = emptyList(),
-            dontAskAgainMarkAsSorted = false
+            foldersToMarkAsSorted = emptyList()
         ) }
     }
 
@@ -690,15 +684,10 @@ class SessionSetupViewModel @Inject constructor(
                 return@launch
             }
 
-            val shouldShowDialog = preferencesRepository.showConfirmMarkAsSortedFlow.first()
-            if (shouldShowDialog) {
-                _uiState.update { it.copy(
-                    showMarkAsSortedConfirmation = true,
-                    foldersToMarkAsSorted = foldersToMark
-                ) }
-            } else {
-                performMarkFoldersAsSorted(selectedPaths)
-            }
+            _uiState.update { it.copy(
+                showMarkAsSortedConfirmation = true,
+                foldersToMarkAsSorted = foldersToMark
+            ) }
             exitContextualSelectionMode()
         }
     }

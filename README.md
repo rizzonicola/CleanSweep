@@ -1,100 +1,129 @@
-# CleanSweep
+# CleanSweep — fork bonificato
+
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![GitHub issues](https://img.shields.io/github/issues/LoopOtto/cleansweep)](https://github.com/LoopOtto/cleansweep/issues)
-[![GitHub release (latest by date)](https://img.shields.io/github/v/release/LoopOtto/cleansweep)](https://github.com/LoopOtto/cleansweep/releases)
 
-**Tired of a cluttered photo gallery? Get organized with a swipe!**
+Fork di [CleanSweep di LoopOtto](https://github.com/loopotto/CleanSweep),
+mantenuto da [Nicola Rizzo](https://github.com/rizzonicola)
+(Android, Kotlin/Jetpack Compose) sottoposto a una bonifica completa di
+sicurezza, stabilità, prestazioni e onestà dei testi, dopo un audit statico
+approfondito del codice originale e del progetto derivato Cleanify.
 
-CleanSweep is a powerful and private application for Android that helps you reclaim storage space and organize your photos and videos with a fun, simple, Tinder-like interface. Swipe right to keep, swipe left to delete. It's that easy.
+> **Stato: lavoro in corso, nessuna release.** Questa copia locale non è
+> ancora stata verificata con build e test su device. Non usarla su una
+> libreria foto reale senza un backup completo e indipendente finché la
+> bonifica non è chiusa e verificata. Vedi [CHANGELOG.md](CHANGELOG.md)
+> (sezione *Unreleased*) per cosa sta cambiando.
 
-Best of all, **CleanSweep is 100% offline.** Your files and your data never leave your device, ensuring your memories remain private.
+## Cosa fa
 
-## Key Features
+- **Swiper con sessioni ordinate**: scorri foto e video in ordine (per
+  cartella/data), tieni o elimina, sposta nelle cartelle preferite con un
+  tocco, con riepilogo e possibilità di correggere le decisioni prima di
+  applicarle.
+- **Ricerca duplicati**: gruppi *exact* e *similar* con livelli di
+  somiglianza configurabili e strumenti "tieni il più vecchio/nuovo".
+- **Estrazione fotogramma** da video.
+- Tema scuro AMOLED, impostazioni ampie, italiano completo.
 
-CleanSweep is packed with smart features to make media management a breeze. **We are actively seeking translations for new and existing strings to make the app available worldwide!**
-### The Fun & Easy Way to Organize
-*   ✨ **Intuitive Swiping:** Quickly sort through thousands of files. Swipe right to keep, left to delete.
-*   📁 **One-Tap Sorting:** Add your favorite folders, and they'll appear at the bottom of the screen. Simply tap a folder icon to instantly move the current photo or video.
-*   ✂️ **Clip Video Moments:** Turn a favorite moment from a video into a still image with the built-in frame extractor.
+## Principi di sicurezza del fork
 
-### A Tailor-Made Experience
+Questi sono i criteri che la bonifica deve soddisfare prima di qualsiasi
+release; finché un punto non è verificato da test, va considerato un
+obiettivo, non una garanzia:
 
-CleanSweep is built on the belief that your tools should work *your* way. The app features a comprehensive settings menu that lets you fine-tune nearly every aspect of the experience to match your personal workflow.
+1. **Niente cancellazioni silenziose o irreversibili per sorpresa.**
+   Le eliminazioni passano da un unico gateway di disposizione con
+   cestino: definitiva solo con conferma esplicita che dichiara cosa
+   succede, quanti file e quanto spazio.
+2. **"Exact" significa exact.** Un gruppo di duplicati esatti è tale solo
+   dopo verifica con hash completo del contenuto (SHA-256) su file della
+   stessa dimensione. Hash parziali o thumbnail possono solo pre-filtrare
+   i candidati, mai autorizzare una cancellazione. Prima di eliminare si
+   riverificano identità del file e sopravvivenza di almeno una copia
+   (keeper).
+3. **Niente sovrascritture silenziose.** Spostamenti, restore e
+   conversione video→immagine non devono mai distruggere un file omonimo
+   esistente; le copie tra volumi sono verificate prima di rimuovere la
+   sorgente.
+4. **Fail-closed.** Errori, hash invalidi, permessi negati o configurazioni
+   corrotte fermano l'operazione o la rendono reversibile; non la
+   trasformano in una cancellazione più ampia.
+5. **Test prima dei refactor.** I flussi distruttivi devono avere test
+   unitari che nascono rossi sui difetti noti e diventano verdi con la
+   correzione.
 
-*   ⚙️ **Deep Customization:** From changing swipe sensitivity and theming to controlling how folder names are displayed, you have the power to create your perfect setup.
-*   🧠 **Smart Defaults:** While highly configurable, the app comes with sensible defaults so you can be productive right out of the box.
-*   👆 **Your Workflow, Your Rules:** Adjust everything from video playback speed to confirmation dialogs and default folder selections to make CleanSweep truly your own.
+## Privacy, senza claim gonfiati
 
-### Powerful Duplicate Finder
-Free up gigabytes of space by getting rid of unnecessary copies.
-*   🔎 **Finds Exact & Similar Media:** CleanSweep detects files that are 100% identical, as well as photos and videos that look visually similar (like burst shots or trimmed clips).
-*   🎛️ **You Control the Similarity:** Choose your desired level of "sameness" (Strict, Balanced, or Loose) to fine-tune the scan and get the results you want.
-*   🗑️ **Smart Deletion:** Tools like "Keep Oldest" or "Keep Newest" let you clean up entire groups of duplicates with a single tap.
+- L'app **non dichiara il permesso `INTERNET`** e non contiene updater
+  in-app, analytics, tracker, WebView o invio di diagnostica: nel codice
+  sorgente auditato non c'è traffico di rete dell'app. (La verifica finale
+  va fatta sul manifest unito dell'APK compilato.)
+- I file restano sul device; l'elaborazione è locale. Restano però copie
+  derivate locali (cache di hash/thumbnail, database Room, preferenze) e
+  i log di sistema: la bonifica include esclusione dal backup cloud e
+  rimozione dei log con path completi nelle build release.
+- Link esterni, condivisione e apertura con altre app avvengono solo su
+  azione esplicita dell'utente e passano il controllo a quelle app.
 
-### Smart and Fast Performance
-*   ⚡ **Finds *All* Your Media:** CleanSweep performs a deep scan to find media files that other apps might miss, ensuring nothing is overlooked.
-*   🚀 **Optimized for Speed:** By smartly caching information, future scans become significantly faster. The app is designed to get you organizing without the wait.
-*   ⚫ **AMOLED-Friendly:** A sleek, true-black dark mode that looks great on any screen.
+## Permessi e limiti noti
 
-## Privacy First
-We take your privacy seriously. CleanSweep is designed from the ground up to respect your data:
-*   **Completely Offline:** The app works without any internet connection.
-*   **No Tracking or Analytics:** We don't collect any data on how you use the app.
-*   **Your Files Stay Yours:** Your photos and videos are never uploaded or shared. All processing happens securely on your device.
+| Permesso | Perché |
+|---|---|
+| **Accesso a tutti i file** (`MANAGE_EXTERNAL_STORAGE`) | Trovare, spostare ed eliminare media ovunque nella memoria condivisa. È un permesso ampio: un bug qui ha raggio d'impatto su tutta la memoria. |
+| **Notifiche** | Progresso di scansioni lunghe in background. |
 
-## Gallery
+Limiti onesti allo stato attuale:
+
+- **Android 10+** (minSdk 29).
+- Senza "Accesso a tutti i file" l'app upstream non offre un modo
+  degradato MediaStore/SAF: o permesso completo o niente. Ridurre questa
+  dipendenza è un obiettivo della bonifica, non ancora una funzione.
+- La somiglianza visiva (*similar*) è euristica: può raggruppare file
+  diversi o separare file simili. Va sempre revisionata a mano; solo gli
+  *exact* verificati con hash completo sono identità di contenuto.
+- Cache e risultati di scansione possono diventare obsoleti se i file
+  cambiano fuori dall'app: per questo la riverifica pre-cancellazione è
+  obbligatoria nel design del fork.
+- Nessuna garanzia finché build, test unitari/strumentati e prova su
+  device con dataset di test non sono verdi.
+
+## Galleria (upstream)
+
 <p align="center">
-  <img src="docs/images/01.png" width="45%" alt="Folder Selection" />
+  <img src="docs/images/01.png" width="45%" alt="Selezione cartella" />
   &nbsp;
-  <img src="docs/images/02.png" width="45%" alt="Swipe to Sort" />
+  <img src="docs/images/02.png" width="45%" alt="Swiper" />
 </p>
 <p align="center">
-  <img src="docs/images/03.png" width="45%" alt="Duplicate Finder" />
+  <img src="docs/images/03.png" width="45%" alt="Ricerca duplicati" />
   &nbsp;
-  <img src="docs/images/04.png" width="45%" alt="Quickly Organize" />
+  <img src="docs/images/04.png" width="45%" alt="Organizzazione rapida" />
 </p>
 
-*Note: AMOLED theme has a slightly different look on purpose!*
+Screenshot del progetto originale; l'interfaccia del fork può differire.
 
-## Getting Started
+## Sviluppo
 
-1.  **Requirements:** You'll need a device running **Android 10 or newer**.
-2.  **Installation:** Download the latest release from the [Releases page](https://github.com/LoopOtto/cleansweep/releases).
-3.  **Onboarding:** The first time you open CleanSweep, a helpful tutorial will walk you through all the features and gestures.
+- Kotlin, Jetpack Compose + Material 3, Hilt, Room, Coil, Media3/ExoPlayer,
+  DataStore, WorkManager.
+- Le modifiche della bonifica sono tracciate in
+  [CHANGELOG.md](CHANGELOG.md); provenienza e attribuzioni in
+  [NOTICE.md](NOTICE.md).
+- Contributi e traduzioni: vedi [CONTRIBUTING.md](CONTRIBUTING.md)
+  (linee guida upstream, da aggiornare per il fork).
 
-## Permissions Explained
-CleanSweep needs certain permissions to manage your files. Here’s a simple breakdown of why each one is necessary:
+## Crediti e licenza
 
-| Permission Needed    | Why We Need It                                                                                                                                      |
-|:---------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------|
-| **All Files Access** | This is the core permission. It allows CleanSweep to find, move, and delete your photos and videos, no matter where they are stored on your device. |
-| **Notifications**    | To show you the progress of long-running tasks, like a duplicate scan, even when the app is in the background.                                      |
+- **Manutentore di questo fork:** Nicola Rizzo
+  ([github.com/rizzonicola](https://github.com/rizzonicola)).
+- **Progetto di partenza:** CleanSweep di LoopOtto
+  ([github.com/loopotto/CleanSweep](https://github.com/loopotto/CleanSweep)),
+  © 2025 LoopOtto. Questo fork ne deriva e ne conserva copyright e licenza.
+- **Ispirazione:** le idee treemap e widget sono ispirate a Cleanify di
+  mini-page ([github.com/mini-page/Cleanify](https://github.com/mini-page/Cleanify))
+  e sono state riscritte da zero; nessun codice di Cleanify è incluso.
 
-## For Developers
+Dettagli e catena di provenienza in [NOTICE.md](NOTICE.md).
 
-### Technologies Used
-CleanSweep is built with a modern Android development approach, leveraging the following key technologies and libraries:
-
-*   **Language:** Kotlin
-*   **UI Toolkit:** Jetpack Compose with Material 3
-*   **Dependency Injection:** Hilt
-*   **Local Database:** Room Persistence Library (for caching file signatures and scan results)
-*   **Image Loading:** Coil
-*   **Media Playback:** ExoPlayer (Media3)
-*   **Asynchronous Storage:** DataStore Preferences
-*   **Background Processing:** WorkManager
-
-### Contributing
-We welcome contributions of all kinds, from bug reports to feature requests, code improvements and translations!
-
-To ensure a smooth and collaborative process, please read our **[Contributing Guidelines](CONTRIBUTING.md)** before you start. This document outlines our development workflow, coding standards, and how to submit your changes.
-
-**Note:** Translation contributions are highly valued and will be merged promptly after review. Feature requests from project supporters, such as donors and contributors, will also receive priority.
-## Donating
-If you enjoy using CleanSweep and want to support its development, check out our **[Funding Page](FUNDING.md)**(only crypto for now, GitHub sponsors coming soon)
-
-## License
-
-Copyright (c) 2025 LoopOtto.
-
-This project is licensed under the GNU General Public License v3.0. See the [LICENSE](LICENSE) file for the full license text.
+Licenza: **GPL-3.0-or-later** (GNU General Public License, versione 3 o
+qualsiasi versione successiva) — vedi [LICENSE](LICENSE).

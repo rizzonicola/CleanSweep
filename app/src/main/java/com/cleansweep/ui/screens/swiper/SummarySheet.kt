@@ -135,7 +135,7 @@ private fun RevertableSheetItemCard(
                 .align(Alignment.TopEnd)
                 .padding(4.dp)
                 .background(Color.Black.copy(alpha = 0.5f), CircleShape)
-                .size(24.dp)
+                .size(48.dp)
         ) {
             Icon(
                 imageVector = Icons.Default.Restore,
@@ -474,7 +474,7 @@ private fun MediaItemRow(change: PendingChange, subtitle: String? = null, onReve
                     .align(Alignment.TopEnd)
                     .padding(4.dp)
                     .background(Color.Black.copy(alpha = 0.5f), CircleShape)
-                    .size(24.dp)
+                    .size(48.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.Restore,
@@ -486,7 +486,7 @@ private fun MediaItemRow(change: PendingChange, subtitle: String? = null, onReve
         }
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = change.item.displayName, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(text = change.item.displayName, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) {
                 Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

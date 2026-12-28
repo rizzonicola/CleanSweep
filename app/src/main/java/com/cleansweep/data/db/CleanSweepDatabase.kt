@@ -47,7 +47,7 @@ import com.cleansweep.data.db.entity.UnreadableFileCache
         UnreadableFileCache::class,
         SimilarityDenial::class
     ],
-    version = 3,
+    version = 4,
     autoMigrations = [],
     exportSchema = true
 )
@@ -80,8 +80,90 @@ abstract class CleanSweepDatabase : RoomDatabase() {
                         PRIMARY KEY(pairKey)
                     )
                 """.trimIndent())
-                // Purge the old similar_groups table if it exists to reclaim space
+                // The v1/v2 schema named this table similar_group_cache
+                // (see schemas 1.json/2.json); dropping "similar_groups"
+                // was a no-op that left the orphan table behind.
+                db.execSQL("DROP TABLE IF EXISTS similar_group_cache")
+            }
+        }
+
+        /**
+         * v4: cache-query indices only, plus cleanup of artefacts the
+         * broken 2->3 migration left behind. No user data lives in this
+         * database (hash/folder/scan caches + similarity denials, which
+         * are untouched), so every statement here is safe to re-run.
+         *
+         * NOTE for integration: DatabaseModule must register this
+         * migration, otherwise Room refuses to open a v3 database.
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Orphan table from the wrong-name drop in MIGRATION_2_3
+                // for databases that already upgraded to v3.
+                db.execSQL("DROP TABLE IF EXISTS similar_group_cache")
                 db.execSQL("DROP TABLE IF EXISTS similar_groups")
+
+                // v1-v3 declared index_media_item_refs_groupId on
+                // media_item_refs; the v4 entity no longer does. Room
+                // validates the post-migration schema exactly, so leaving
+                // the old index behind crashes every upgrade with an
+                // existing database ("Migration didn't properly handle").
+                db.execSQL("DROP INDEX IF EXISTS index_media_item_refs_groupId")
+
+                // Legacy summary rows may carry the other spelling.
+                db.execSQL(
+                    "UPDATE scan_result_groups SET groupType = 'SUMMARY_UNSCANNABLE' " +
+                        "WHERE groupType = 'UNSCANNABLE_SUMMARY'"
+                )
+
+                // Refs whose group is gone, then duplicate refs for the
+                // same group+item (re-saves inserted fresh auto-id rows),
+                // so the unique index below can be created.
+                db.execSQL(
+                    "DELETE FROM media_item_refs WHERE groupId NOT IN " +
+                        "(SELECT uniqueId FROM scan_result_groups)"
+                )
+                db.execSQL(
+                    "DELETE FROM media_item_refs WHERE id NOT IN " +
+                        "(SELECT MIN(id) FROM media_item_refs GROUP BY groupId, mediaItemId)"
+                )
+
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_file_signature_cache_size_hash " +
+                        "ON file_signature_cache (size, hash)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_phash_cache_size_p_hash " +
+                        "ON phash_cache (size, p_hash)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_folder_details_cache_name " +
+                        "ON folder_details_cache (name)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_scan_result_groups_scopeType_groupType_timestamp " +
+                        "ON scan_result_groups (scopeType, groupType, timestamp)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_media_item_refs_groupId_mediaItemId " +
+                        "ON media_item_refs (groupId, mediaItemId)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_media_item_refs_mediaItemId " +
+                        "ON media_item_refs (mediaItemId)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_unreadable_file_cache_lastModified " +
+                        "ON unreadable_file_cache (lastModified)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_similarity_denials_pathA " +
+                        "ON similarity_denials (pathA)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_similarity_denials_pathB " +
+                        "ON similarity_denials (pathB)"
+                )
             }
         }
     }

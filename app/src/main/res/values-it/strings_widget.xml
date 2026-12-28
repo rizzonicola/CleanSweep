@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ~ CleanSweep
+  ~ Copyright (c) 2025 LoopOtto
+  ~ Copyright (c) 2026 Nicola Rizzo
+  ~
+  ~ This program is free software: you can redistribute it and/or modify
+  ~ it under the terms of the GNU General Public License as published by
+  ~ the Free Software Foundation, either version 3 of the License, or
+  ~ (at your option) any later version.
+  ~
+  ~ This program is distributed in the hope that it will be useful,
+  ~ but WITHOUT ANY WARRANTY; without even the implied warranty of
+  ~ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+  ~ GNU General Public License for more details.
+  ~
+  ~ You should have received a copy of the GNU General Public License
+  ~ along with this program. If not, see <https://www.gnu.org/licenses/>.
+  -->
+<resources>
+    <string name="widget_storage_description">Spazio libero e ultima sessione completata</string>
+    <string name="widget_storage_open_app">Apri CleanSweep</string>
+    <string name="widget_storage_refresh">Aggiorna widget</string>
+    <string name="widget_storage_free_value">%1$s liberi</string>
+    <string name="widget_storage_total_value">su %1$s totali</string>
+    <string name="widget_storage_unavailable">Archiviazione non disponibile</string>
+    <string name="widget_last_session_none">Nessuna sessione completata</string>
+    <string name="widget_last_session_value">Ultima sessione %1$s\nEsaminati %2$d · Mantenuti %3$d · Rimossi %4$d\nSpostati nel cestino %5$s</string>
+</resources>

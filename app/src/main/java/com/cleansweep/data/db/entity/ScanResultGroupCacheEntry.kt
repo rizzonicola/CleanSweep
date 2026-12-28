@@ -19,12 +19,21 @@ package com.cleansweep.data.db.entity
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.cleansweep.domain.model.DuplicateGroup
 import com.cleansweep.domain.model.SimilarGroup
 import com.cleansweep.domain.repository.ScanScopeType
 
-@Entity(tableName = "scan_result_groups")
+@Entity(
+    tableName = "scan_result_groups",
+    indices = [
+        Index(
+            value = ["scopeType", "groupType", "timestamp"],
+            name = "index_scan_result_groups_scopeType_groupType_timestamp"
+        )
+    ]
+)
 data class ScanResultGroupCacheEntry(
     @PrimaryKey val uniqueId: String, // Unique ID for the group (e.g., pHash for similar, signature for exact)
     val groupType: String, // "EXACT" or "SIMILAR"
@@ -39,7 +48,7 @@ data class ScanResultGroupCacheEntry(
 // Helper functions to convert between domain models and cache entities
 fun DuplicateGroup.toCacheEntry(timestamp: Long, scopeType: ScanScopeType): ScanResultGroupCacheEntry {
     return ScanResultGroupCacheEntry(
-        uniqueId = this.uniqueId,
+        uniqueId = "${scopeType.name}:EXACT:${this.uniqueId}",
         groupType = "EXACT",
         pHash = null,
         signature = this.signature,
@@ -50,7 +59,7 @@ fun DuplicateGroup.toCacheEntry(timestamp: Long, scopeType: ScanScopeType): Scan
 
 fun SimilarGroup.toCacheEntry(timestamp: Long, scopeType: ScanScopeType): ScanResultGroupCacheEntry {
     return ScanResultGroupCacheEntry(
-        uniqueId = this.uniqueId,
+        uniqueId = "${scopeType.name}:SIMILAR:${this.uniqueId}",
         groupType = "SIMILAR",
         pHash = this.pHash,
         signature = null,
@@ -61,7 +70,8 @@ fun SimilarGroup.toCacheEntry(timestamp: Long, scopeType: ScanScopeType): ScanRe
 
 fun List<String>.toUnscannableFilesCacheEntry(timestamp: Long, scopeType: ScanScopeType): ScanResultGroupCacheEntry {
     return ScanResultGroupCacheEntry(
-        uniqueId = "UNSCANNABLE_SUMMARY", // A special unique ID for the summary entry
+        // Namespaced by scope: FULL and SCOPED summaries must not overwrite each other.
+        uniqueId = "${scopeType.name}:SUMMARY_UNSCANNABLE",
         groupType = "SUMMARY_UNSCANNABLE",
         unscannableFilePaths = this,
         pHash = null,

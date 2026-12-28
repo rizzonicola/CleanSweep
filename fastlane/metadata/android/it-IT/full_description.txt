@@ -1,0 +1,18 @@
+Metadata in bozza: “SwipeClean” è un nome provvisorio usato come placeholder per questo fork. Nome definitivo, icona e application ID devono ancora essere scelti prima di qualsiasi release pubblica o su F-Droid.
+
+SwipeClean aiuta a controllare foto, video e file presenti sul dispositivo in sessioni swipe ordinate, organizzarli in cartelle e ispezionare media duplicati o simili prima di decidere cosa rimuovere.
+
+È un fork mantenuto e orientato alla sicurezza, basato su CleanSweep di LoopOtto. Non è affiliato né approvato dal progetto originale. Il codice sorgente è disponibile sotto GNU General Public License, versione 3 o successiva.
+
+Funzioni:
+* Sessioni di revisione swipe ordinate, con riepilogo e possibilità di correggere le decisioni prima di applicarle
+* Gruppi di duplicati esatti verificati con hash SHA-256 dell’intero contenuto, con controlli di identità e copia da conservare prima della rimozione
+* Rilevamento di media simili da controllare manualmente; la somiglianza è euristica e può raggruppare file diversi o non riconoscere file simili
+* Cestino per le rimozioni, con ripristino e conferma esplicita prima dello svuotamento definitivo
+* Panoramica dello storage in sola lettura e widget informativo sullo spazio
+* Nessun account, pubblicità, analytics o updater interno; l’app è progettata per funzionare offline e gli aggiornamenti devono arrivare da F-Droid
+
+Permessi e limiti importanti:
+SwipeClean richiede attualmente l’accesso a tutti i file perché la sua funzione principale è trovare, spostare e rimuovere media in tutto lo storage condiviso, incluse cartelle che l’indicizzazione dei media potrebbe non vedere. Non esiste ancora una modalità ridotta basata solo su MediaStore/SAF se rifiuti quel permesso. Concedilo solo se hai chiaro che l’app può accedere ai file nello storage condiviso.
+
+È uno strumento di gestione file: controlla con attenzione ogni rimozione e conserva un backup indipendente dei dati importanti. I risultati sui media simili vanno sempre verificati a mano. È richiesto Android 10 o successivo.

@@ -19,6 +19,7 @@ package com.cleansweep.ui.screens.onboarding
 
 import android.Manifest
 import android.os.Build
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -44,7 +45,9 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.cleansweep.R
 import com.cleansweep.ui.components.AppDialog
+import com.cleansweep.ui.components.rememberReduceMotion
 import com.cleansweep.util.PermissionManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 data class OnboardingPage(
@@ -98,6 +101,7 @@ fun OnboardingScreen(
     var showPermissionScreen by remember { mutableStateOf(false) }
     var showCloseDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val reduceMotion = rememberReduceMotion()
 
     // Storage permission launcher for MANAGE_EXTERNAL_STORAGE - only initialize if we have a ComponentActivity
     val storagePermissionLauncher = remember {
@@ -113,8 +117,10 @@ fun OnboardingScreen(
             } else {
                 null
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            println("Error creating permission launcher: ${e.message}")
+            Log.w("Onboarding", "Error creating permission launcher (${e.javaClass.simpleName})")
             null
         }
     }
@@ -171,7 +177,7 @@ fun OnboardingScreen(
                 TextButton(
                     onClick = {
                         scope.launch {
-                            pagerState.animateScrollToPage(pages.size - 1)
+                            if (reduceMotion) pagerState.scrollToPage(pages.size - 1) else pagerState.animateScrollToPage(pages.size - 1)
                         }
                     },
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)
@@ -204,8 +210,10 @@ fun OnboardingScreen(
                             if (intent != null) {
                                 context.startActivity(intent)
                             }
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: Exception) {
-                            // If all fails, keep showing permission screen
+                            Log.w("Onboarding", "Failed to open storage settings (${e.javaClass.simpleName}); keeping permission screen")
                         }
                     }
                 },
@@ -266,7 +274,7 @@ fun OnboardingScreen(
                     OutlinedButton(
                         onClick = {
                             scope.launch {
-                                pagerState.animateScrollToPage(pagerState.currentPage - 1)
+                                if (reduceMotion) pagerState.scrollToPage(pagerState.currentPage - 1) else pagerState.animateScrollToPage(pagerState.currentPage - 1)
                             }
                         },
                         modifier = Modifier
@@ -286,7 +294,7 @@ fun OnboardingScreen(
                 Button(
                     onClick = {
                         scope.launch {
-                            pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                            if (reduceMotion) pagerState.scrollToPage(pagerState.currentPage + 1) else pagerState.animateScrollToPage(pagerState.currentPage + 1)
                         }
                     },
                     modifier = if (pagerState.currentPage > 0) {

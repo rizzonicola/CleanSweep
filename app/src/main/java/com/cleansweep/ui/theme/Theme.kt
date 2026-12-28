@@ -64,7 +64,7 @@ private val LightColorScheme = lightColorScheme(
     onSurface = Color(0xFF1A1C1E),
     surfaceVariant = Color(0xFFDFE2EB),
     onSurfaceVariant = Color(0xFF43474E),
-    outline = Color(0xFF73777F)
+    outline = Color(0xFF64686F) // >=4.5:1 on light background
 )
 
 private val DarkColorScheme = darkColorScheme(
@@ -142,6 +142,7 @@ private val AmoledColorScheme = darkColorScheme(
     onSurfaceVariant = Color(0xFFC3C7CF),
     outline = Color(0xFF8D9199),
     secondaryContainer = Color(0xFF1A1A1A),
+    onSecondaryContainer = Color(0xFFD7E3F7),
 
     // Explicitly set surface containers to pure black for the AMOLED theme.
     // This ensures popups like DropdownMenu have a black background.
@@ -198,7 +199,7 @@ fun CleanSweepTheme(
             } else {
                 val accentColor = predefinedAccentColors.find { it.key == accentColorKey }
                     ?: predefinedAccentColors.first()
-                baseColorScheme.copy(primary = accentColor.darkColor)
+                baseColorScheme.copy(primary = accentColor.darkColor, onPrimary = Color(0xFF003258))
             }
         }
 
@@ -217,8 +218,10 @@ fun CleanSweepTheme(
             }
             val accentColor = predefinedAccentColors.find { it.key == accentColorKey }
                 ?: predefinedAccentColors.first()
+            // Accent/onPrimary pairs are contrast-verified >=4.5:1 (see AccentColors).
             baseColorScheme.copy(
-                primary = if (darkTheme) accentColor.darkColor else accentColor.lightColor
+                primary = if (darkTheme) accentColor.darkColor else accentColor.lightColor,
+                onPrimary = if (darkTheme) Color(0xFF003258) else Color.White
             )
         }
     }

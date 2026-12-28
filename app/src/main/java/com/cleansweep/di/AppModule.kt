@@ -18,18 +18,15 @@
 package com.cleansweep.di
 
 import android.content.Context
-import android.os.Build
-import androidx.work.WorkManager
+import android.util.Log
 import coil.ImageLoader
-import coil.decode.GifDecoder
-import coil.decode.ImageDecoderDecoder
-import com.cleansweep.domain.bus.FileModificationEventBus
-import com.cleansweep.util.ProactiveIndexer
+import com.cleansweep.util.AppImageLoader
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -54,46 +51,36 @@ object AppModule {
     @Singleton
     @ApplicationScope
     fun provideApplicationScope(): CoroutineScope {
-        // Use SupervisorJob so that if one coroutine fails, it doesn't cancel the whole scope
-        return CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        // SupervisorJob: one failing child must not cancel the whole scope.
+        // The handler is the last line of defence for fire-and-forget work:
+        // without it an uncaught exception in a root launch reaches the
+        // thread's default handler and crashes the process. Log only the
+        // exception type — messages routinely embed absolute file paths.
+        val handler = CoroutineExceptionHandler { _, throwable ->
+            Log.e("ApplicationScope", "Uncaught: ${throwable.javaClass.simpleName}")
+        }
+        return CoroutineScope(SupervisorJob() + Dispatchers.Default + handler)
     }
 
     @Provides
     @Singleton
-    fun provideImageLoader(@ApplicationContext context: Context): ImageLoader {
-        return ImageLoader.Builder(context)
-            .respectCacheHeaders(false)
-            .build()
-    }
+    fun provideImageLoader(@ApplicationContext context: Context): ImageLoader =
+        AppImageLoader.get(context)
 
     // --- Provider for the GIF-specific ImageLoader ---
     @Provides
     @Singleton
     @GifImageLoader
-    fun provideGifImageLoader(@ApplicationContext context: Context): ImageLoader {
-        return ImageLoader.Builder(context)
-            .components {
-                add(ImageDecoderDecoder.Factory())
-            }
-            .respectCacheHeaders(false)
-            .build()
-    }
+    // Animated GIF/WebP decoding is part of the shared loader
+    // (ImageDecoderDecoder), so the GIF qualifier resolves to the same
+    // instance and cache instead of a second loader.
+    fun provideGifImageLoader(@ApplicationContext context: Context): ImageLoader =
+        AppImageLoader.get(context)
 
-    @Provides
-    @Singleton
-    fun provideFileModificationEventBus(): FileModificationEventBus {
-        return FileModificationEventBus()
-    }
-
-    @Provides
-    @Singleton
-    fun provideWorkManager(@ApplicationContext context: Context): WorkManager {
-        return WorkManager.getInstance(context)
-    }
-
-    @Provides
-    @Singleton
-    fun provideProactiveIndexer(@ApplicationContext context: Context): ProactiveIndexer {
-        return ProactiveIndexer(context)
-    }
+    // No providers for FileModificationEventBus / ProactiveIndexer: both are
+    // @Singleton classes with @Inject constructors, so an explicit @Provides
+    // for the same type is a duplicate Dagger binding (compile error).
+    // No WorkManager provider either: nothing injects it (ProactiveIndexer
+    // resolves its own instance), and providing it invites eager
+    // WorkManager initialisation at startup.
 }

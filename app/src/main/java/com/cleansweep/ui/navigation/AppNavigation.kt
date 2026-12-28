@@ -23,6 +23,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import android.widget.Toast
+import com.cleansweep.R
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
@@ -41,15 +44,64 @@ import com.cleansweep.ui.screens.osslicenses.OpenSourceLicensesScreen
 import com.cleansweep.ui.screens.session.SessionSetupScreen
 import com.cleansweep.ui.screens.session.SessionSetupViewModel
 import com.cleansweep.ui.screens.settings.SettingsScreen
+import com.cleansweep.ui.screens.storage.StorageScreen
 import com.cleansweep.ui.screens.swiper.SwiperScreen
+import com.cleansweep.ui.screens.trash.TrashScreen
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import kotlinx.coroutines.CancellationException
 
 // A constant for the new nested graph route.
 const val DUPLICATES_GRAPH_ROUTE = "duplicates_graph"
+// The ONLY deep link in the app: exact path, no arguments, used by the duplicate-scan
+// result notification with an explicit package. The manifest intent-filter for it must
+// stay non-BROWSABLE; never add deep links to swiper/group-details or with arguments,
+// as those routes lead straight to destructive actions.
 private const val DEEP_LINK_URI_BASE = "app://com.cleansweep"
 const val RESET_SEARCH_RESULT_KEY = "reset_search_result"
+
+private const val MAX_BUCKET_IDS = 256
+private const val MAX_ENCODED_ARG_LENGTH = 65_536
+private const val MAX_BUCKET_ID_LENGTH = 4_096
+private const val MAX_GROUP_ID_LENGTH = 512
+
+/** Decodes bucket ids from a nav argument, failing closed (empty list) on any malformed input. */
+private fun decodeBucketIds(encodedBucketIds: String?): List<String> {
+    if (encodedBucketIds.isNullOrEmpty() || encodedBucketIds.length > MAX_ENCODED_ARG_LENGTH) {
+        return emptyList()
+    }
+    return try {
+        URLDecoder.decode(encodedBucketIds, StandardCharsets.UTF_8.toString())
+            .split("|")
+            .take(MAX_BUCKET_IDS)
+            .map { encodedPath ->
+                String(
+                    android.util.Base64.decode(encodedPath, android.util.Base64.URL_SAFE),
+                    StandardCharsets.UTF_8
+                )
+            }
+            .filter { it.isNotBlank() && it.length <= MAX_BUCKET_ID_LENGTH && it.none(Char::isISOControl) }
+            .distinct()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        emptyList()
+    }
+}
+
+/** Decodes a group id, returning empty string instead of crashing on malformed %-escapes. */
+private fun decodeGroupId(encodedGroupId: String?): String {
+    if (encodedGroupId.isNullOrEmpty() || encodedGroupId.length > MAX_GROUP_ID_LENGTH) return ""
+    return try {
+        URLDecoder.decode(encodedGroupId, StandardCharsets.UTF_8.toString())
+            .takeIf { it.none(Char::isISOControl) } ?: ""
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        ""
+    }
+}
 
 sealed class Screen(val route: String) {
     object Onboarding : Screen("onboarding")
@@ -60,7 +112,11 @@ sealed class Screen(val route: String) {
     }
     object Swiper : Screen("swiper/{bucketIds}") {
         fun createRoute(bucketIds: List<String>): String {
-            val encodedPaths = bucketIds.joinToString("|") { path ->
+            val distinctIds = bucketIds.filter { it.isNotBlank() }.distinct()
+            require(distinctIds.size <= MAX_BUCKET_IDS) {
+                "Too many folders selected (max $MAX_BUCKET_IDS)"
+            }
+            val encodedPaths = distinctIds.joinToString("|") { path ->
                 // Using standard Base64 encoding for paths
                 android.util.Base64.encodeToString(
                     path.toByteArray(StandardCharsets.UTF_8),
@@ -72,6 +128,10 @@ sealed class Screen(val route: String) {
     }
     object Settings : Screen("settings")
     object Libraries: Screen("libraries") // New screen for licenses
+    // Bonifica screens. No deep links on purpose: trash can purge
+    // permanently, so it must only be reachable by in-app navigation.
+    object Trash : Screen("trash")
+    object Storage : Screen("storage")
 
     // Routes for the duplicates feature, now part of a nested graph
     object Duplicates : Screen("duplicates_overview")
@@ -91,6 +151,7 @@ fun AppNavigation(
     windowSizeClass: WindowSizeClass,
     startDestination: String = Screen.Onboarding.route
 ) {
+    val context = LocalContext.current
     NavHost(
         navController = navController,
         startDestination = startDestination
@@ -128,12 +189,23 @@ fun AppNavigation(
             SessionSetupScreen(
                 windowSizeClass = windowSizeClass,
                 onStartSession = { bucketIds ->
-                    viewModel.saveSelectedBucketsPreference()
-                    navController.navigate(Screen.Swiper.createRoute(bucketIds))
+                    if (bucketIds.filter { it.isNotBlank() }.distinct().size > MAX_BUCKET_IDS) {
+                        // Declared, never silently truncated.
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.too_many_folders_selected, MAX_BUCKET_IDS),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    } else {
+                        viewModel.saveSelectedBucketsPreference()
+                        navController.navigate(Screen.Swiper.createRoute(bucketIds)) { launchSingleTop = true }
+                    }
                 },
-                onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
+                onNavigateToSettings = { navController.navigate(Screen.Settings.route) { launchSingleTop = true } },
                 // Navigate to the start of the new duplicates graph
-                onNavigateToDuplicates = { navController.navigate(DUPLICATES_GRAPH_ROUTE) },
+                onNavigateToDuplicates = { navController.navigate(DUPLICATES_GRAPH_ROUTE) { launchSingleTop = true } },
+                onNavigateToTrash = { navController.navigate(Screen.Trash.route) { launchSingleTop = true } },
+                onNavigateToStorage = { navController.navigate(Screen.Storage.route) { launchSingleTop = true } },
                 viewModel = viewModel
             )
         }
@@ -142,15 +214,7 @@ fun AppNavigation(
             route = Screen.Swiper.route,
             arguments = listOf(navArgument("bucketIds") { type = NavType.StringType })
         ) { backStackEntry ->
-            val encodedBucketIds = backStackEntry.arguments?.getString("bucketIds") ?: ""
-            val bucketIds = try {
-                if (encodedBucketIds.isNotEmpty()) {
-                    val decodedString = URLDecoder.decode(encodedBucketIds, StandardCharsets.UTF_8.toString())
-                    decodedString.split("|").map { encodedPath ->
-                        String(android.util.Base64.decode(encodedPath, android.util.Base64.URL_SAFE), StandardCharsets.UTF_8)
-                    }.filter { it.isNotEmpty() }
-                } else { emptyList() }
-            } catch (e: Exception) { emptyList() }
+            val bucketIds = decodeBucketIds(backStackEntry.arguments?.getString("bucketIds"))
 
             SwiperScreen(
                 windowSizeClass = windowSizeClass,
@@ -162,8 +226,8 @@ fun AppNavigation(
                         ?.set(RESET_SEARCH_RESULT_KEY, true)
                     navController.popBackStack()
                 },
-                onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
-                onNavigateToDuplicates = { navController.navigate(DUPLICATES_GRAPH_ROUTE) }
+                onNavigateToSettings = { navController.navigate(Screen.Settings.route) { launchSingleTop = true } },
+                onNavigateToDuplicates = { navController.navigate(DUPLICATES_GRAPH_ROUTE) { launchSingleTop = true } }
             )
         }
 
@@ -176,6 +240,18 @@ fun AppNavigation(
 
         composable(Screen.Libraries.route) {
             OpenSourceLicensesScreen(
+                onNavigateUp = { navController.navigateUp() }
+            )
+        }
+
+        composable(Screen.Trash.route) {
+            TrashScreen(
+                onNavigateUp = { navController.navigateUp() }
+            )
+        }
+
+        composable(Screen.Storage.route) {
+            StorageScreen(
                 onNavigateUp = { navController.navigateUp() }
             )
         }
@@ -201,9 +277,9 @@ fun AppNavigation(
                     viewModel = viewModel,
                     onNavigateUp = { navController.navigateUp() },
                     onNavigateToGroup = { groupId ->
-                        navController.navigate(Screen.GroupDetails.createRoute(groupId))
+                        navController.navigate(Screen.GroupDetails.createRoute(groupId)) { launchSingleTop = true }
                     },
-                    onNavigateToSettings = { navController.navigate(Screen.Settings.route) }
+                    onNavigateToSettings = { navController.navigate(Screen.Settings.route) { launchSingleTop = true } }
                 )
             }
 
@@ -216,8 +292,7 @@ fun AppNavigation(
                     navController.getBackStackEntry(DUPLICATES_GRAPH_ROUTE)
                 }
                 val viewModel = hiltViewModel<DuplicatesViewModel>(parentEntry)
-                val encodedGroupId = navBackStackEntry.arguments?.getString("groupId") ?: ""
-                val groupId = URLDecoder.decode(encodedGroupId, StandardCharsets.UTF_8.toString())
+                val groupId = decodeGroupId(navBackStackEntry.arguments?.getString("groupId"))
 
                 GroupDetailsScreen(
                     viewModel = viewModel,

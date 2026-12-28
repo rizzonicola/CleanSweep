@@ -1,0 +1,1 @@
+Bozza delle note della prima release con nome provvisorio placeholder SwipeClean: fork di CleanSweep orientato alla sicurezza, con duplicati esatti verificati, cestino, panoramica storage in sola lettura, comportamento offline onesto e nessun updater interno. Nome, icona, application ID e version code definitivi vanno impostati prima della release.

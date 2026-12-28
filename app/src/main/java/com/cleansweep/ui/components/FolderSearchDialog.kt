@@ -17,10 +17,13 @@
 
 package com.cleansweep.ui.components
 
+import com.cleansweep.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -150,7 +153,8 @@ fun FolderSearchDialog(
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clickable {
+                                                    .heightIn(min = 48.dp)
+                                                    .clickable(role = Role.Button) {
                                                         onFolderSelected(path)
                                                         if (autoConfirmOnSelection) {
                                                             onConfirm()
@@ -161,7 +165,7 @@ fun FolderSearchDialog(
                                             ) {
                                                 Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.padding(end = 12.dp))
                                                 Column {
-                                                    Text(text = name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Text(text = name, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                                     Text(text = displayPath, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 }
                                             }
@@ -207,7 +211,7 @@ fun FolderSearchDialog(
                     modifier = Modifier.align(Alignment.End),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    TextButton(onClick = onDismiss) { Text("Cancel") }
+                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
                     if (!autoConfirmOnSelection) {
                         Button(
                             onClick = onConfirm,

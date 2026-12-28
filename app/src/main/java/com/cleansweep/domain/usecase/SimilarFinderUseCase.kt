@@ -34,6 +34,7 @@ import com.cleansweep.domain.model.SimilarGroup
 import com.cleansweep.domain.repository.DuplicatesRepository
 import com.cleansweep.domain.util.PHashUtil
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -42,7 +43,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.security.MessageDigest
 import javax.inject.Inject
+import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 
 class SimilarFinderUseCase @Inject constructor(
@@ -61,55 +65,85 @@ class SimilarFinderUseCase @Inject constructor(
         val skippedFilePaths: List<String>
     )
 
+    private data class ParsedImageHash(val hash: ULong, val histogram: IntArray, val fileModifiedMs: Long)
+
+    private data class ParsedVideoHash(
+        val frameHashes: List<ULong>,
+        val informativeFrames: List<Boolean>,
+        val durationMs: Long,
+        val aspectRatioMilli: Int,
+        val fileModifiedMs: Long
+    )
+
+    private data class ImageNode(val path: String, val parsed: ParsedImageHash)
+    private data class VideoNode(val path: String, val parsed: ParsedVideoHash)
+    private data class VideoFrames(
+        val bitmaps: List<Bitmap>,
+        val durationMs: Long,
+        val aspectRatioMilli: Int
+    )
+
     private object ColorHistogramUtil {
         private const val BINS_PER_CHANNEL = 4
         private const val HISTOGRAM_SIZE = BINS_PER_CHANNEL * BINS_PER_CHANNEL * BINS_PER_CHANNEL
         private const val QUANTIZATION_FACTOR = 256 / BINS_PER_CHANNEL
+        private const val EXPECTED_PIXEL_COUNT = 16 * 16
 
         fun generateHistogramString(bitmap: Bitmap): String {
             val scaledBitmap = bitmap.scale(16, 16)
-            val histogram = IntArray(HISTOGRAM_SIZE)
-            val pixels = IntArray(scaledBitmap.width * scaledBitmap.height)
-            scaledBitmap.getPixels(pixels, 0, scaledBitmap.width, 0, 0, scaledBitmap.width, scaledBitmap.height)
-            if (!scaledBitmap.isRecycled) scaledBitmap.recycle()
+            try {
+                val histogram = IntArray(HISTOGRAM_SIZE)
+                val pixels = IntArray(scaledBitmap.width * scaledBitmap.height)
+                scaledBitmap.getPixels(pixels, 0, scaledBitmap.width, 0, 0, scaledBitmap.width, scaledBitmap.height)
 
-            for (pixel in pixels) {
-                val r = Color.red(pixel) / QUANTIZATION_FACTOR
-                val g = Color.green(pixel) / QUANTIZATION_FACTOR
-                val b = Color.blue(pixel) / QUANTIZATION_FACTOR
-                val index = (r * BINS_PER_CHANNEL + g) * BINS_PER_CHANNEL + b
-                histogram[index]++
+                for (pixel in pixels) {
+                    val r = Color.red(pixel) / QUANTIZATION_FACTOR
+                    val g = Color.green(pixel) / QUANTIZATION_FACTOR
+                    val b = Color.blue(pixel) / QUANTIZATION_FACTOR
+                    val index = (r * BINS_PER_CHANNEL + g) * BINS_PER_CHANNEL + b
+                    histogram[index]++
+                }
+                return histogram.joinToString(",")
+            } finally {
+                if (scaledBitmap !== bitmap && !scaledBitmap.isRecycled) scaledBitmap.recycle()
             }
-            return histogram.joinToString(",")
         }
 
-        fun areHistogramsSimilar(histStrA: String, histStrB: String, threshold: Double): Boolean {
-            try {
-                val histA = histStrA.split(',').map { it.toIntOrNull() ?: 0 }
-                val histB = histStrB.split(',').map { it.toIntOrNull() ?: 0 }
-                if (histA.size != HISTOGRAM_SIZE || histB.size != HISTOGRAM_SIZE) return false
-
-                var intersection = 0.0
-                var totalA = 0.0
-                var totalB = 0.0
-                for (i in 0 until HISTOGRAM_SIZE) {
-                    intersection += min(histA[i], histB[i])
-                    totalA += histA[i]
-                    totalB += histB[i]
-                }
-                if (totalA == 0.0 || totalB == 0.0) return totalA == totalB
-                val normalizedIntersection = (2.0 * intersection) / (totalA + totalB)
-                val distance = 1.0 - normalizedIntersection
-                return distance <= threshold
-            } catch (e: Exception) {
-                Log.e("ColorHistogramUtil", "Failed to compare histograms", e)
-                return false
+        /** Strict validation: corrupt/legacy histograms are never trusted. */
+        fun parseHistogramOrNull(histogram: String?): IntArray? {
+            if (histogram.isNullOrBlank()) return null
+            val parts = histogram.split(',')
+            if (parts.size != HISTOGRAM_SIZE) return null
+            val values = IntArray(HISTOGRAM_SIZE)
+            var total = 0
+            for ((index, part) in parts.withIndex()) {
+                val value = part.toIntOrNull() ?: return null
+                if (value < 0 || value > EXPECTED_PIXEL_COUNT) return null
+                values[index] = value
+                total += value
             }
+            return if (total == EXPECTED_PIXEL_COUNT) values else null
+        }
+
+        fun areHistogramsSimilar(histA: IntArray, histB: IntArray, threshold: Double): Boolean {
+            // Parsed once at node construction; previously both histogram
+            // strings were re-split/re-parsed on every candidate comparison.
+            var intersection = 0
+            for (i in 0 until HISTOGRAM_SIZE) {
+                intersection += min(histA[i], histB[i])
+            }
+            val normalizedIntersection = (2.0 * intersection) / (EXPECTED_PIXEL_COUNT + EXPECTED_PIXEL_COUNT)
+            return 1.0 - normalizedIntersection <= threshold
         }
     }
 
     /**
      * Scans the provided media items and finds groups that are visually similar.
+     *
+     * [pathsToExclude] must contain every path already present in an exact
+     * duplicate group: excluded paths are never hashed for grouping, never
+     * returned in a similar group, and their cache rows are left untouched.
+     * Each returned item belongs to at most one similar group.
      */
     suspend fun findSimilar(
         allMediaItems: List<MediaItem>,
@@ -118,55 +152,129 @@ class SimilarFinderUseCase @Inject constructor(
     ): SimilarScanResult = withContext(Dispatchers.Default) {
         Log.d(TAG, "Starting similar media scan.")
 
-        val pHashCache = pHashDao.getAllHashes().associateBy { it.filePath }
-        if (allMediaItems.isEmpty()) {
+        val distinctItems = allMediaItems.distinctBy { it.id }
+        if (distinctItems.isEmpty()) {
             onProgress(0)
             return@withContext SimilarScanResult(emptyList(), emptyList())
         }
 
-        Log.d(TAG, "Found ${allMediaItems.size} total media items to analyze.")
-        val skippedFiles = mutableListOf<String>()
+        val mediaToProcess = distinctItems.filter { it.id !in pathsToExclude }
+        // Scoped lookup only: exact-excluded and out-of-scope rows are
+        // neither loaded nor touched.
+        val pHashCache = pHashDao
+            .getHashesByPaths(mediaToProcess.map { it.id })
+            .associateBy { it.filePath }
 
-        val mediaToProcess = allMediaItems.filter { it.id !in pathsToExclude }
-        val itemsToHashMap = mediaToProcess.associateBy { it.id }
-        val itemsToHash = mediaToProcess.filter { mediaItem ->
+        // Only current, in-scope, metadata-matching, version-valid cache rows
+        // may influence grouping. Legacy (unversioned), corrupt, stale and
+        // out-of-scope rows are ignored here and rehashed if in scope; they
+        // are never purged just for being outside this scan's scope.
+        val validCachedHashes = mutableMapOf<String, PHashCache>()
+        val itemsToHash = mutableListOf<MediaItem>()
+        for (mediaItem in mediaToProcess) {
             val cached = pHashCache[mediaItem.id]
-            cached == null || cached.lastModified != mediaItem.dateModified || cached.size != mediaItem.size ||
-                    (!mediaItem.isVideo && cached.histogram == null)
-        }
-
-        val fullHashMap = pHashCache.toMutableMap()
-        if (itemsToHash.isNotEmpty()) {
-            val hashingResult = processInParallel(itemsToHash, onProgress)
-            val newHashes = hashingResult.newHashes
-            skippedFiles.addAll(hashingResult.skippedFilePaths)
-
-            if (newHashes.isNotEmpty()) {
-                pHashDao.upsertHashes(newHashes)
-                newHashes.forEach { fullHashMap[it.filePath] = it }
+            if (cached != null && isCacheEntryUsable(mediaItem, cached)) {
+                validCachedHashes[mediaItem.id] = cached
+            } else {
+                itemsToHash.add(mediaItem)
             }
         }
 
-        // Report any remaining items that didn't need hashing as "processed"
-        val remainingCount = allMediaItems.size - itemsToHash.size
+        val skippedFiles = mutableListOf<String>()
+        val fullHashMap = validCachedHashes.toMutableMap()
+        if (itemsToHash.isNotEmpty()) {
+            val hashingResult = processInParallel(itemsToHash, onProgress)
+            skippedFiles.addAll(hashingResult.skippedFilePaths)
+            if (hashingResult.newHashes.isNotEmpty()) {
+                pHashDao.upsertHashes(hashingResult.newHashes)
+                hashingResult.newHashes.forEach { fullHashMap[it.filePath] = it }
+            }
+        }
+
+        // Cached and exact-excluded items count as processed for progress.
+        val remainingCount = distinctItems.size - itemsToHash.size
         if (remainingCount > 0) {
             onProgress(remainingCount)
         }
 
-        val allCurrentPaths = itemsToHashMap.keys
-        val allDeviceMediaMap = allMediaItems.associateBy { it.id }
-        val deletedPaths = pHashCache.keys - allCurrentPaths
-        if (deletedPaths.isNotEmpty()) {
-            pHashDao.deleteHashesByPath(deletedPaths.toList())
-        }
-
         val similarityLevel = preferencesRepository.similarityThresholdLevelFlow.first()
         val denialKeys = duplicatesRepository.getSimilarityDenialKeys()
+        val mediaByPath = mediaToProcess.associateBy { it.id }
 
-        val finalGroups = groupSimilarMedia(fullHashMap, allCurrentPaths, allDeviceMediaMap, similarityLevel, denialKeys)
+        val finalGroups = groupSimilarMedia(fullHashMap, mediaByPath, similarityLevel, denialKeys)
 
         Log.d(TAG, "Similar media scan finished.")
-        return@withContext SimilarScanResult(finalGroups, skippedFiles)
+        SimilarScanResult(finalGroups, skippedFiles.distinct())
+    }
+
+    /**
+     * Cache format v2, encoded in the existing p_hash column so no schema
+     * migration is needed:
+     *  - image: `v2:i:<16 hex>:<fileModifiedMs>`
+     *  - video: `v2:v:<hex>,<hex>,<hex>:<durationMs>:<aspectMilli>:<quality bits>:<fileModifiedMs>`
+     * The real file mtime is part of the fingerprint because MediaStore
+     * dateModified granularity can hide a same-size replacement.
+     * Anything else (including every pre-v2 row) is stale by definition and
+     * must be rehashed before it can group anything.
+     */
+    private fun isCacheEntryUsable(mediaItem: MediaItem, cached: PHashCache): Boolean {
+        if (cached.filePath != mediaItem.id) return false
+        if (cached.lastModified != mediaItem.dateModified || cached.size != mediaItem.size) return false
+        val file = File(mediaItem.id)
+        if (file.isFile && file.length() != mediaItem.size) return false
+        val fingerprintMs = if (mediaItem.isVideo) {
+            parseVideoHash(cached.pHash)?.fileModifiedMs
+        } else {
+            parseImageHash(cached)?.fileModifiedMs
+        } ?: return false
+        // 0 means the file was not stat-able at hash time; then the
+        // MediaStore metadata above is the only available fingerprint.
+        return fingerprintMs == 0L || !file.isFile || file.lastModified() == fingerprintMs
+    }
+
+    private fun parseImageHash(cached: PHashCache): ParsedImageHash? {
+        val parts = cached.pHash.split(':')
+        if (parts.size != 4 || parts[0] != CACHE_VERSION || parts[1] != "i") return null
+        val hash = PHashUtil.parseHashOrNull(parts[2]) ?: return null
+        val fileModifiedMs = parts[3].toLongOrNull()?.takeIf { it >= 0 } ?: return null
+        val histogram = ColorHistogramUtil.parseHistogramOrNull(cached.histogram) ?: return null
+        return ParsedImageHash(hash, histogram, fileModifiedMs)
+    }
+
+    private fun parseVideoHash(encoded: String): ParsedVideoHash? {
+        val parts = encoded.split(':')
+        if (parts.size != 7 || parts[0] != CACHE_VERSION || parts[1] != "v") return null
+        val hashParts = parts[2].split(',')
+        if (hashParts.size != VIDEO_FRAME_COUNT) return null
+        val frameHashes = hashParts.map { PHashUtil.parseHashOrNull(it) ?: return null }
+        val durationMs = parts[3].toLongOrNull()?.takeIf { it > 0 } ?: return null
+        val aspectRatioMilli = parts[4].toIntOrNull()?.takeIf { it >= 0 } ?: return null
+        val quality = parts[5]
+        if (quality.length != VIDEO_FRAME_COUNT || quality.any { it != '0' && it != '1' }) return null
+        val fileModifiedMs = parts[6].toLongOrNull()?.takeIf { it >= 0 } ?: return null
+        return ParsedVideoHash(
+            frameHashes = frameHashes,
+            informativeFrames = quality.map { it == '1' },
+            durationMs = durationMs,
+            aspectRatioMilli = aspectRatioMilli,
+            fileModifiedMs = fileModifiedMs
+        )
+    }
+
+    private fun encodeVideoHash(
+        frameHashes: List<String>,
+        informativeFrames: List<Boolean>,
+        durationMs: Long,
+        aspectRatioMilli: Int,
+        fileModifiedMs: Long
+    ): String {
+        val quality = informativeFrames.joinToString("") { if (it) "1" else "0" }
+        return "$CACHE_VERSION:v:${frameHashes.joinToString(",")}:$durationMs:$aspectRatioMilli:$quality:$fileModifiedMs"
+    }
+
+    private fun fileModifiedMs(mediaItem: MediaItem): Long {
+        val file = File(mediaItem.id)
+        return if (file.isFile) file.lastModified() else 0L
     }
 
     private data class HashingResult(val newHashes: List<PHashCache>, val skippedFilePaths: List<String>)
@@ -180,25 +288,32 @@ class SimilarFinderUseCase @Inject constructor(
         val newHashes = mutableListOf<PHashCache>()
         val skippedPaths = mutableListOf<String>()
 
-        val CHUNK_SIZE = (Runtime.getRuntime().availableProcessors() * 2).coerceAtLeast(1)
-        items.chunked(CHUNK_SIZE).forEach { chunk ->
+        val chunkSize = (Runtime.getRuntime().availableProcessors() * 2).coerceIn(1, 8)
+        items.chunked(chunkSize).forEach { chunk ->
+            ensureActive()
             val results = chunk.map { mediaItem ->
                 async {
                     try {
-                        generateHashes(mediaItem)?.let { (pHash, histogram) ->
-                            if (pHash != null) {
-                                PHashCache(mediaItem.id, mediaItem.dateModified, mediaItem.size, pHash, histogram)
-                            } else null
+                        val generated = generateHashes(mediaItem)
+                        if (generated == null) {
+                            null to mediaItem.id
+                        } else {
+                            val (pHash, histogram) = generated
+                            PHashCache(mediaItem.id, mediaItem.dateModified, mediaItem.size, pHash, histogram) to null
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
-                        Log.e(TAG, "Error while processing ${mediaItem.id}. Skipping file.", e)
-                        skippedPaths.add(mediaItem.id)
-                        null
+                        Log.e(TAG, "Error while processing [redacted]. Skipping file. (${e.javaClass.simpleName})")
+                        null to mediaItem.id
                     }
                 }
             }.awaitAll()
 
-            newHashes.addAll(results.filterNotNull())
+            results.forEach { (hash, skippedPath) ->
+                if (hash != null) newHashes.add(hash)
+                if (skippedPath != null) skippedPaths.add(skippedPath)
+            }
             onProgress(chunk.size)
         }
 
@@ -207,59 +322,123 @@ class SimilarFinderUseCase @Inject constructor(
 
     private suspend fun groupSimilarMedia(
         fullHashMap: Map<String, PHashCache>,
-        allPaths: Set<String>,
-        allDeviceMediaMap: Map<String, MediaItem>,
+        mediaByPath: Map<String, MediaItem>,
         similarityLevel: SimilarityThresholdLevel,
         denialKeys: Set<String>
     ): List<SimilarGroup> = coroutineScope {
-        val imagePaths = allPaths.filter { allDeviceMediaMap[it]?.isVideo == false }
-        val videoPaths = allPaths.filter { allDeviceMediaMap[it]?.isVideo == true }
+        val imageNodes = mutableListOf<ImageNode>()
+        val videoNodes = mutableListOf<VideoNode>()
+        for ((path, mediaItem) in mediaByPath) {
+            val cached = fullHashMap[path] ?: continue
+            if (mediaItem.isVideo) {
+                parseVideoHash(cached.pHash)?.let { videoNodes.add(VideoNode(path, it)) }
+            } else {
+                parseImageHash(cached)?.let { imageNodes.add(ImageNode(path, it)) }
+            }
+        }
+        imageNodes.sortBy { it.path }
+        videoNodes.sortBy { it.path }
 
-        val imageBuckets = buildBuckets(fullHashMap, imagePaths)
-        val videoBuckets = buildBuckets(fullHashMap, videoPaths)
+        val imageGroupsDeferred = async { groupImages(imageNodes, similarityLevel, denialKeys) }
+        val videoGroupsDeferred = async { groupVideos(videoNodes, similarityLevel, denialKeys) }
+        val grouped = imageGroupsDeferred.await() + videoGroupsDeferred.await()
 
-        val imageGroupsDeferred = async { groupImages(imageBuckets, fullHashMap, similarityLevel, denialKeys) }
-        val videoGroupsDeferred = async { groupVideos(videoBuckets, fullHashMap, similarityLevel, denialKeys) }
-
-        val imageGroups = imageGroupsDeferred.await()
-        val videoGroups = videoGroupsDeferred.await()
-
-        (imageGroups + videoGroups)
-            .mapNotNull { (groupId, paths) ->
-                val items = paths.mapNotNull { allDeviceMediaMap[it] }
-                if (items.size > 1) {
-                    SimilarGroup(
-                        pHash = groupId,
-                        items = items.sortedBy { it.dateModified }
-                    )
-                } else null
-            }.sortedByDescending { it.items.sumOf { item -> item.size } }
+        grouped.mapNotNull { (groupId, paths) ->
+            val items = paths.mapNotNull { mediaByPath[it] }
+            if (items.size > 1) {
+                SimilarGroup(
+                    pHash = groupId,
+                    items = items.sortedBy { it.dateModified }
+                )
+            } else null
+        }.sortedByDescending { it.items.sumOf { item -> item.size } }
     }
 
-    private fun buildBuckets(
-        fullHashMap: Map<String, PHashCache>,
-        allPaths: List<String>
-    ): Map<String, List<String>> {
-        val BUCKET_KEY_LENGTH = 2
-        return allPaths.mapNotNull { path ->
-            fullHashMap[path]?.let { it to path }
-        }.groupBy(
-            { (cache, _) ->
-                cache.pHash.substringBefore(',').take(BUCKET_KEY_LENGTH)
-            },
-            { (_, path) -> path }
-        )
+    /**
+     * Banded candidate index (LSH-style) instead of prefix buckets.
+     *
+     * A 64-bit hash is split into four 16-bit bands. If two hashes are within
+     * Hamming distance `threshold`, at least one band is within
+     * `threshold / 4` (pigeonhole), so enumerating band values within that
+     * radius finds every true candidate without comparing all pairs. Dense
+     * buckets of identical/near-identical hashes are consumed by the first
+     * centre that groups them, so they do not degenerate into O(n^2) scans.
+     */
+    private class BandIndex(hashesPerNode: List<List<ULong>>, private val radius: Int) {
+        private val bands: Array<MutableMap<Int, MutableList<Int>>> =
+            Array(BAND_COUNT) { mutableMapOf() }
+        private val masks: List<Int> = masksUpToRadius(radius)
+
+        init {
+            hashesPerNode.forEachIndexed { nodeIndex, hashes ->
+                val seen = mutableSetOf<Long>()
+                for (hash in hashes) {
+                    for (band in 0 until BAND_COUNT) {
+                        val value = bandValue(hash, band)
+                        if (seen.add((band.toLong() shl 32) or value.toLong())) {
+                            bands[band].getOrPut(value) { mutableListOf() }.add(nodeIndex)
+                        }
+                    }
+                }
+            }
+        }
+
+        fun candidatesFor(hashes: List<ULong>): Set<Int> {
+            val result = mutableSetOf<Int>()
+            for (hash in hashes) {
+                for (band in 0 until BAND_COUNT) {
+                    val value = bandValue(hash, band)
+                    for (mask in masks) {
+                        bands[band][value xor mask]?.let { result.addAll(it) }
+                    }
+                }
+            }
+            return result
+        }
+
+        private fun bandValue(hash: ULong, band: Int): Int =
+            ((hash shr (band * BAND_BITS)) and BAND_MASK).toInt()
+
+        companion object {
+            private const val BAND_COUNT = 4
+            private const val BAND_BITS = 16
+            private val BAND_MASK = 0xFFFFuL
+
+            private fun masksUpToRadius(radius: Int): List<Int> {
+                if (radius <= 0) return listOf(0)
+                val masks = mutableListOf(0)
+                fun choose(start: Int, remaining: Int, current: Int) {
+                    if (remaining == 0) {
+                        masks.add(current)
+                        return
+                    }
+                    for (bit in start until BAND_BITS) {
+                        choose(bit + 1, remaining - 1, current or (1 shl bit))
+                    }
+                }
+                for (bits in 1..radius) choose(0, bits, 0)
+                return masks
+            }
+        }
     }
+
+    /** Unique, membership-derived group id: distinct groups can never merge. */
+    private fun groupId(prefix: String, memberPaths: Set<String>): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(memberPaths.sorted().joinToString("\n").toByteArray(Charsets.UTF_8))
+        return prefix + digest.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun isDeniedAgainstAny(path: String, groupPaths: Set<String>, denialKeys: Set<String>): Boolean =
+        // Common case (no denials): skip pair-key string allocation entirely.
+        denialKeys.isNotEmpty() &&
+            groupPaths.any { member -> SimilarityDenial.createKey(path, member) in denialKeys }
 
     private suspend fun groupImages(
-        imageBuckets: Map<String, List<String>>,
-        fullHashMap: Map<String, PHashCache>,
+        nodes: List<ImageNode>,
         similarityLevel: SimilarityThresholdLevel,
         denialKeys: Set<String>
-    ): Map<String, Set<String>> = coroutineScope {
-        val groups = mutableMapOf<String, MutableSet<String>>()
-        val visited = mutableSetOf<String>()
-
+    ): List<Pair<String, Set<String>>> = coroutineScope {
         val pHashSimilarityThreshold = when (similarityLevel) {
             SimilarityThresholdLevel.STRICT -> 3
             SimilarityThresholdLevel.BALANCED -> 5
@@ -272,152 +451,158 @@ class SimilarFinderUseCase @Inject constructor(
         }
         val pHashScreenshotThreshold = 2
 
-        val sortedBucketKeys = imageBuckets.keys.sorted()
-        val bucketKeyIndexMap = sortedBucketKeys.withIndex().associate { (index, key) -> key to index }
+        val index = BandIndex(nodes.map { listOf(it.parsed.hash) }, pHashSimilarityThreshold / 4)
+        val visited = BooleanArray(nodes.size)
+        val groups = mutableListOf<Pair<String, Set<String>>>()
 
-        for ((_, pathsInBucket) in imageBuckets) {
-            for (pathA in pathsInBucket) {
-                ensureActive()
-                if (pathA in visited) continue
+        for (centerIndex in nodes.indices) {
+            ensureActive()
+            if (visited[centerIndex]) continue
+            visited[centerIndex] = true
+            val center = nodes[centerIndex]
+            val currentGroup = mutableSetOf(center.path)
 
-                val cacheA = fullHashMap[pathA] ?: continue
-                val currentGroup = mutableSetOf(pathA)
-                visited.add(pathA)
+            val candidateIndices = index.candidatesFor(listOf(center.parsed.hash))
+                .filter { it != centerIndex && !visited[it] }
+                .sortedBy { nodes[it].path }
+            for (candidateIndex in candidateIndices) {
+                if (visited[candidateIndex]) continue
+                val candidate = nodes[candidateIndex]
+                if (isDeniedAgainstAny(candidate.path, currentGroup, denialKeys)) continue
 
-                val bucketKey = cacheA.pHash.take(2)
-                val bucketIndex = bucketKeyIndexMap[bucketKey] ?: continue
-                val searchIndices = (bucketIndex - 1)..(bucketIndex + 1)
-                val searchSpacePaths = searchIndices.flatMap { index ->
-                    sortedBucketKeys.getOrNull(index)?.let { key -> imageBuckets[key] } ?: emptyList()
+                val threshold = if (isScreenshot(center.path) || isScreenshot(candidate.path)) {
+                    pHashScreenshotThreshold
+                } else {
+                    pHashSimilarityThreshold
                 }
-
-                for (pathB in searchSpacePaths) {
-                    if (pathA == pathB || pathB in visited) continue
-                    val cacheB = fullHashMap[pathB] ?: continue
-
-                    // Logical Denial check: Have these files been flagged as different by the user?
-                    if (SimilarityDenial.createKey(pathA, pathB) in denialKeys) continue
-
-                    val pHashThreshold = if (isScreenshot(pathA) || isScreenshot(pathB)) pHashScreenshotThreshold else pHashSimilarityThreshold
-                    if (PHashUtil.hammingDistance(cacheA.pHash, cacheB.pHash) <= pHashThreshold) {
-                        val histA = cacheA.histogram
-                        val histB = cacheB.histogram
-                        if (histA != null && histB != null && ColorHistogramUtil.areHistogramsSimilar(histA, histB, colorHistogramDistanceThreshold)) {
-                            currentGroup.add(pathB)
-                        }
-                    }
-                }
-
-                if (currentGroup.size > 1) {
-                    val groupId = "img-${cacheA.pHash}"
-                    groups.getOrPut(groupId) { mutableSetOf() }.addAll(currentGroup)
-                    visited.addAll(currentGroup)
+                val distance = PHashUtil.hammingDistance(center.parsed.hash, candidate.parsed.hash)
+                if (distance <= threshold &&
+                    ColorHistogramUtil.areHistogramsSimilar(
+                        center.parsed.histogram,
+                        candidate.parsed.histogram,
+                        colorHistogramDistanceThreshold
+                    )
+                ) {
+                    currentGroup.add(candidate.path)
+                    visited[candidateIndex] = true
                 }
             }
+
+            if (currentGroup.size > 1) {
+                groups.add(groupId("img-v2-", currentGroup) to currentGroup.toSet())
+            }
         }
-        groups.mapValues { it.value }
+        groups
     }
 
     private suspend fun groupVideos(
-        videoBuckets: Map<String, List<String>>,
-        fullHashMap: Map<String, PHashCache>,
+        nodes: List<VideoNode>,
         similarityLevel: SimilarityThresholdLevel,
         denialKeys: Set<String>
-    ): Map<String, Set<String>> = coroutineScope {
-        val groups = mutableMapOf<String, MutableSet<String>>()
-        val visited = mutableSetOf<String>()
-
+    ): List<Pair<String, Set<String>>> = coroutineScope {
         val videoPHashThreshold = when (similarityLevel) {
             SimilarityThresholdLevel.STRICT -> 2
             SimilarityThresholdLevel.BALANCED -> 4
             SimilarityThresholdLevel.LOOSE -> 7
         }
 
-        val sortedBucketKeys = videoBuckets.keys.sorted()
-        val bucketKeyIndexMap = sortedBucketKeys.withIndex().associate { (index, key) -> key to index }
+        val index = BandIndex(nodes.map { it.parsed.frameHashes }, videoPHashThreshold / 4)
+        val visited = BooleanArray(nodes.size)
+        val groups = mutableListOf<Pair<String, Set<String>>>()
 
-        for ((_, pathsInBucket) in videoBuckets) {
-            for (pathA in pathsInBucket) {
-                ensureActive()
-                if (pathA in visited) continue
+        for (centerIndex in nodes.indices) {
+            ensureActive()
+            if (visited[centerIndex]) continue
+            visited[centerIndex] = true
+            val center = nodes[centerIndex]
+            val currentGroup = mutableSetOf(center.path)
 
-                val cacheA = fullHashMap[pathA] ?: continue
-                val currentGroup = mutableSetOf(pathA)
-                visited.add(pathA)
-
-                val bucketKey = cacheA.pHash.substringBefore(',').take(2)
-                val bucketIndex = bucketKeyIndexMap[bucketKey] ?: continue
-                val searchIndices = (bucketIndex - 1)..(bucketIndex + 1)
-                val searchSpacePaths = searchIndices.flatMap { index ->
-                    sortedBucketKeys.getOrNull(index)?.let { key -> videoBuckets[key] } ?: emptyList()
-                }
-
-                for (pathB in searchSpacePaths) {
-                    if (pathA == pathB || pathB in visited) continue
-                    val cacheB = fullHashMap[pathB] ?: continue
-
-                    // Logical Denial check: Have these files been flagged as different by the user?
-                    if (SimilarityDenial.createKey(pathA, pathB) in denialKeys) continue
-
-                    if (areVideoHashesSimilar(cacheA.pHash, cacheB.pHash, videoPHashThreshold)) {
-                        currentGroup.add(pathB)
-                    }
-                }
-
-                if (currentGroup.size > 1) {
-                    visited.addAll(currentGroup)
-                    val groupId = "vid-${cacheA.pHash.substringBefore(',')}"
-                    groups.getOrPut(groupId) { mutableSetOf() }.addAll(currentGroup)
+            val candidateIndices = index.candidatesFor(center.parsed.frameHashes)
+                .filter { it != centerIndex && !visited[it] }
+                .sortedBy { nodes[it].path }
+            for (candidateIndex in candidateIndices) {
+                if (visited[candidateIndex]) continue
+                val candidate = nodes[candidateIndex]
+                if (isDeniedAgainstAny(candidate.path, currentGroup, denialKeys)) continue
+                if (areVideoHashesSimilar(center.parsed, candidate.parsed, videoPHashThreshold)) {
+                    currentGroup.add(candidate.path)
+                    visited[candidateIndex] = true
                 }
             }
+
+            if (currentGroup.size > 1) {
+                groups.add(groupId("vid-v2-", currentGroup) to currentGroup.toSet())
+            }
         }
-        groups.mapValues { it.value }
+        groups
     }
 
-    private fun areVideoHashesSimilar(hashesA: String, hashesB: String, threshold: Int): Boolean {
-        val hashListA = hashesA.split(',').filter { it.isNotBlank() }
-        val hashListB = hashesB.split(',').filter { it.isNotBlank() }
-        if (hashListA.isEmpty() || hashListB.isEmpty()) return false
+    /**
+     * Robust video similarity: never one common frame. At least two
+     * corresponding, informative frames (10%/50%/90%) must match within the
+     * threshold, no informative corresponding frame may be wildly different,
+     * and duration and aspect ratio must agree. Flat frames (black, logos,
+     * fades) are marked uninformative at hash time and cannot establish a
+     * match. Anything unknown fails closed.
+     */
+    private fun areVideoHashesSimilar(a: ParsedVideoHash, b: ParsedVideoHash, threshold: Int): Boolean {
+        val durationTolerance = max(1_000L, min(a.durationMs, b.durationMs) / 10)
+        if (abs(a.durationMs - b.durationMs) > durationTolerance) return false
 
-        // Check if any hash in A is similar to any hash in B
-        return hashListA.any { hashA ->
-            hashListB.any { hashB ->
-                PHashUtil.hammingDistance(hashA, hashB) <= threshold
-            }
+        if (a.aspectRatioMilli <= 0 || b.aspectRatioMilli <= 0) return false
+        val aspectTolerance = max(50, min(a.aspectRatioMilli, b.aspectRatioMilli) / 20)
+        if (abs(a.aspectRatioMilli - b.aspectRatioMilli) > aspectTolerance) return false
+
+        var informativePairs = 0
+        var matchingPairs = 0
+        for (position in 0 until VIDEO_FRAME_COUNT) {
+            if (!a.informativeFrames[position] || !b.informativeFrames[position]) continue
+            informativePairs++
+            val distance = PHashUtil.hammingDistance(a.frameHashes[position], b.frameHashes[position])
+            if (distance > threshold + 3) return false
+            if (distance <= threshold) matchingPairs++
         }
+        return informativePairs >= 2 && matchingPairs >= 2
     }
 
     private fun isScreenshot(filePath: String): Boolean {
-        return filePath.contains("/screenshots", ignoreCase = true) || File(filePath).name.startsWith("screen", ignoreCase = true)
+        return filePath.contains("/screenshots", ignoreCase = true) ||
+            filePath.substringAfterLast('/').startsWith("screen", ignoreCase = true)
     }
 
-    private fun generateHashes(mediaItem: MediaItem): Pair<String?, String?>? {
+    private fun generateHashes(mediaItem: MediaItem): Pair<String, String?>? {
         return if (mediaItem.isVideo) {
-            val bitmaps = getVideoFrames(mediaItem)
-            if (bitmaps.isEmpty()) return null
-            val pHashes = bitmaps.mapNotNull {
-                try {
-                    val scaledBitmap = it.scale(9, 8)
-                    val hash = PHashUtil.calculateDHash(scaledBitmap)
-                    scaledBitmap.recycle()
-                    hash
-                } finally {
-                    if (!it.isRecycled) it.recycle()
+            val frames = getVideoFrames(mediaItem) ?: return null
+            try {
+                if (frames.bitmaps.size != VIDEO_FRAME_COUNT) return null
+                val frameHashes = frames.bitmaps.map { PHashUtil.calculateDHash(it) }
+                if (frameHashes.any { !PHashUtil.isValidHash(it) }) return null
+                val informative = frames.bitmaps.map {
+                    PHashUtil.luminanceStdDev(it) >= MIN_INFORMATIVE_STDDEV
                 }
+                Pair(
+                    encodeVideoHash(
+                        frameHashes,
+                        informative,
+                        frames.durationMs,
+                        frames.aspectRatioMilli,
+                        fileModifiedMs(mediaItem)
+                    ),
+                    null
+                )
+            } finally {
+                frames.bitmaps.forEach { if (!it.isRecycled) it.recycle() }
             }
-            if (pHashes.isEmpty()) null else Pair(pHashes.joinToString(","), null)
         } else {
-            val bitmap = getThumbnail(mediaItem, 256)
-            bitmap?.let {
-                try {
-                    val pHashBitmap = it.scale(9, 8)
-                    val pHash = PHashUtil.calculateDHash(pHashBitmap)
-                    val histogram = ColorHistogramUtil.generateHistogramString(it)
-                    pHashBitmap.recycle()
-                    Pair(pHash, histogram)
-                } finally {
-                    if (!it.isRecycled) it.recycle()
-                }
+            val bitmap = getThumbnail(mediaItem, 256) ?: return null
+            try {
+                val pHash = PHashUtil.calculateDHash(bitmap)
+                if (!PHashUtil.isValidHash(pHash)) return null
+                val histogram = ColorHistogramUtil.generateHistogramString(bitmap)
+                if (ColorHistogramUtil.parseHistogramOrNull(histogram) == null) return null
+                Pair("$IMAGE_CACHE_PREFIX$pHash:${fileModifiedMs(mediaItem)}", histogram)
+            } finally {
+                if (!bitmap.isRecycled) bitmap.recycle()
             }
         }
     }
@@ -425,42 +610,94 @@ class SimilarFinderUseCase @Inject constructor(
     private fun getThumbnail(mediaItem: MediaItem, size: Int): Bitmap? {
         return try {
             context.contentResolver.loadThumbnail(mediaItem.uri, Size(size, size), null)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Log.w(TAG, "Thumbnail generation failed for ${mediaItem.id}. Message: ${e.message}")
+            Log.w(TAG, "Thumbnail generation failed for [redacted]. Message: ${e.javaClass.simpleName}")
             null
         }
     }
 
-    private fun getVideoFrames(mediaItem: MediaItem): List<Bitmap> {
+    private fun getVideoFrames(mediaItem: MediaItem): VideoFrames? {
         val retriever = MediaMetadataRetriever()
         val frameList = mutableListOf<Bitmap>()
         try {
             retriever.setDataSource(context, mediaItem.uri)
-            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-            if (durationMs <= 0) return emptyList()
+            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L
+            if (durationMs <= 0) return null
 
-            // Timestamps: 10% and 50% into the video
-            val frameTimestamps = listOf(
-                (durationMs * 0.10).toLong() * 1000,
-                (durationMs * 0.50).toLong() * 1000
-            )
-
-            for (timeUs in frameTimestamps) {
-                retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let {
-                    frameList.add(it)
-                }
+            var width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                ?.toIntOrNull() ?: mediaItem.width
+            var height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                ?.toIntOrNull() ?: mediaItem.height
+            val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+                ?.toIntOrNull() ?: 0
+            if (rotation == 90 || rotation == 270) {
+                val swap = width
+                width = height
+                height = swap
             }
+            val aspectRatioMilli = if (width > 0 && height > 0) width * 1000 / height else 0
+
+            // Decode scaled frames only: full-resolution frames held in
+            // parallel were an OOM path, and dHash needs 9x8 anyway.
+            val targetSize = scaledFrameSize(width, height)
+            val frameTimestampsUs = listOf(0.10, 0.50, 0.90).map { (durationMs * it).toLong() * 1000 }
+            for (timeUs in frameTimestampsUs) {
+                val frame = retriever.getScaledFrameAtTime(
+                    timeUs,
+                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    targetSize.first,
+                    targetSize.second
+                ) ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?.let { fullFrame -> downscaleIfNeeded(fullFrame) }
+                if (frame == null) {
+                    frameList.forEach { if (!it.isRecycled) it.recycle() }
+                    return null
+                }
+                frameList.add(frame)
+            }
+            return VideoFrames(frameList, durationMs, aspectRatioMilli)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Frame extraction failed for ${mediaItem.id}", e)
-            frameList.forEach { it.recycle() }
-            return emptyList()
+            Log.e(TAG, "Frame extraction failed for [redacted] (${e.javaClass.simpleName})")
+            frameList.forEach { if (!it.isRecycled) it.recycle() }
+            return null
         } finally {
             try {
                 retriever.release()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Error releasing MediaMetadataRetriever", e)
+                Log.e(TAG, "Error releasing MediaMetadataRetriever (${e.javaClass.simpleName})")
             }
         }
-        return frameList
+    }
+
+    private fun scaledFrameSize(width: Int, height: Int): Pair<Int, Int> {
+        if (width <= 0 || height <= 0) return MAX_FRAME_DIMENSION to MAX_FRAME_DIMENSION
+        val largest = max(width, height)
+        if (largest <= MAX_FRAME_DIMENSION) return width to height
+        val scale = MAX_FRAME_DIMENSION.toDouble() / largest
+        return max(1, (width * scale).toInt()) to max(1, (height * scale).toInt())
+    }
+
+    private fun downscaleIfNeeded(bitmap: Bitmap): Bitmap {
+        val largest = max(bitmap.width, bitmap.height)
+        if (largest <= MAX_FRAME_DIMENSION) return bitmap
+        val target = scaledFrameSize(bitmap.width, bitmap.height)
+        val scaled = bitmap.scale(target.first, target.second)
+        if (scaled !== bitmap && !bitmap.isRecycled) bitmap.recycle()
+        return scaled
+    }
+
+    private companion object {
+        const val CACHE_VERSION = "v2"
+        const val IMAGE_CACHE_PREFIX = "v2:i:"
+        const val VIDEO_FRAME_COUNT = 3
+        const val MAX_FRAME_DIMENSION = 256
+        const val MIN_INFORMATIVE_STDDEV = 4.0
     }
 }

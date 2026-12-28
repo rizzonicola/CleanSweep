@@ -19,20 +19,30 @@ package com.cleansweep.util
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.provider.MediaStore
 import android.util.Log
 import androidx.core.net.toUri
+import com.cleansweep.data.disposizione.ConfermaDefinitiva
+import com.cleansweep.data.disposizione.DisposizioneFile
+import com.cleansweep.data.disposizione.DisposizioneFileImpl
+import com.cleansweep.data.disposizione.Esito
+import com.cleansweep.data.disposizione.Modo
+import com.cleansweep.data.disposizione.OperazioniSicure
+import com.cleansweep.data.disposizione.Origine
+import com.cleansweep.data.disposizione.toFileRef
 import com.cleansweep.data.model.MediaItem
 import com.cleansweep.ui.screens.swiper.PendingChange
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.file.Files
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -41,98 +51,146 @@ class FileOperationsHelper @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
 
-    private val logTag ="FileOperationsHelper"
+    private val logTag = "FileOperationsHelper"
+
+    /** Gateway distruttivo unico condiviso: ogni eliminazione passa da qui. */
+    val disposizione: DisposizioneFile by lazy { DisposizioneFileImpl.condivisa(context) }
+
+    /** Elimina nel cestino (default sicuro), esiti per item. */
+    suspend fun eliminaNelCestino(items: List<MediaItem>, origine: Origine): List<Esito> =
+        disposizione.disponi(items.map { it.toFileRef() }, Modo.Cestino(origine))
+
+    /** Definitiva solo con token di conferma esplicita. */
+    suspend fun eliminaDefinitiva(items: List<MediaItem>, conferma: ConfermaDefinitiva): List<Esito> =
+        disposizione.disponi(items.map { it.toFileRef() }, Modo.Definitiva(conferma))
+
+    suspend fun filterExistingFiles(changes: List<PendingChange>): List<PendingChange> =
+        withContext(Dispatchers.IO) {
+            changes.filter { change ->
+                try {
+                    File(change.item.id).exists()
+                } catch (e: SecurityException) {
+                    Log.w(logTag, "Security exception checking file existence")
+                    false
+                }
+            }
+        }
 
     /**
-     * Checks a list of pending changes and returns a new list containing only the changes
-     * where the source file still exists on the filesystem.
-     * @param changes The list of PendingChange objects to validate.
-     * @return A list of PendingChange objects for files that still exist.
+     * Rinomina una cartella. Nome singolo segmento, contenimento/symlink
+     * verificati, destinazione esistente = fallimento (mai sovrascrittura).
      */
-    suspend fun filterExistingFiles(changes: List<PendingChange>): List<PendingChange> = withContext(Dispatchers.IO) {
-        changes.filter { change ->
+    suspend fun renameFolder(oldPath: String, newName: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            if (!OperazioniSicure.nomeSegmentoValido(newName) ||
+                OperazioniSicure.contieneSegmentoTrash(oldPath)
+            ) {
+                // Rinominare la trash dir (o una cartella dentro di essa)
+                // orfanerebbe tutti gli item cestinati.
+                return@withContext Result.failure(IllegalArgumentException("Invalid folder name."))
+            }
             try {
-                File(change.item.id).exists()
-            } catch (e: SecurityException) {
-                Log.w(logTag, "Security exception checking for file existence: ${change.item.id}", e)
-                false
+                val radici = DisposizioneFileImpl.radiciStorage(context)
+                val sorgente = when (val v = OperazioniSicure.validaTarget(oldPath, radici)) {
+                    is OperazioniSicure.Validazione.Ok -> v.file
+                    else -> return@withContext Result.failure(
+                        IOException("Source folder outside allowed roots or symlink.")
+                    )
+                }
+                if (!sorgente.isDirectory) {
+                    return@withContext Result.failure(
+                        IOException("Source folder does not exist or is not a directory.")
+                    )
+                }
+                val parentDir = sorgente.parentFile
+                    ?: return@withContext Result.failure(IOException("Cannot rename root directory."))
+                val nuovaCartella = File(parentDir, newName)
+                if (nuovaCartella.exists() || Files.isSymbolicLink(nuovaCartella.toPath())) {
+                    return@withContext Result.failure(
+                        IOException("A folder with that name already exists.")
+                    )
+                }
+                // Files.move senza REPLACE_EXISTING: create-new anche in race.
+                Files.move(sorgente.toPath(), nuovaCartella.toPath())
+                scanPaths(listOf(sorgente.path, nuovaCartella.path))
+                Result.success(nuovaCartella.absolutePath)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(logTag, "Error renaming folder")
+                Result.failure(e)
             }
         }
-    }
-
 
     /**
-     * Renames a folder on the file system.
-     * @param oldPath The current, absolute path of the folder to rename.
-     * @param newName The desired new name for the folder (not the full path).
-     * @return A Result containing the new absolute path of the folder, or an exception on failure.
+     * Sposta i contenuti di una cartella senza mai sovrascrivere omonimi
+     * (collisione = fallimento contato, sorgente intatta) e rimuove la
+     * cartella sorgente solo se risulta davvero vuota a fine operazione.
      */
-    suspend fun renameFolder(oldPath: String, newName: String): Result<String> = withContext(Dispatchers.IO) {
-        if (newName.isBlank() || newName.contains(File.separatorChar)) {
-            return@withContext Result.failure(IllegalArgumentException("Invalid folder name."))
-        }
-
+    suspend fun moveFolderContents(
+        sourcePath: String,
+        destinationPath: String
+    ): Result<Pair<Int, Int>> = withContext(Dispatchers.IO) {
         try {
-            val sourceFolder = File(oldPath)
-            if (!sourceFolder.exists() || !sourceFolder.isDirectory) {
-                return@withContext Result.failure(IOException("Source folder does not exist or is not a directory."))
+            if (OperazioniSicure.contieneSegmentoTrash(sourcePath) ||
+                OperazioniSicure.contieneSegmentoTrash(destinationPath)
+            ) {
+                return@withContext Result.failure(
+                    IOException("Trash folder cannot be moved or used as destination.")
+                )
             }
-
-            val parentDir = sourceFolder.parentFile
-            if (parentDir == null) {
-                return@withContext Result.failure(IOException("Cannot rename root directory."))
+            val radici = DisposizioneFileImpl.radiciStorage(context)
+            val sorgente = when (val v = OperazioniSicure.validaTarget(sourcePath, radici)) {
+                is OperazioniSicure.Validazione.Ok -> v.file
+                else -> return@withContext Result.failure(
+                    IOException("Source folder outside allowed roots or symlink.")
+                )
             }
-
-            val newFolder = File(parentDir, newName)
-
-            if (newFolder.exists()) {
-                return@withContext Result.failure(IOException("A folder with the name '$newName' already exists."))
-            }
-
-            if (sourceFolder.renameTo(newFolder)) {
-                Log.d(logTag, "Successfully renamed folder from $oldPath to ${newFolder.absolutePath}")
-                Result.success(newFolder.absolutePath)
-            } else {
-                Result.failure(IOException("Failed to rename folder."))
-            }
-        } catch (e: Exception) {
-            Log.e(logTag, "Error renaming folder $oldPath to $newName", e)
-            Result.failure(e)
-        }
-    }
-
-    /**
-     * Moves all contents from a source folder to a destination folder, then deletes the source folder.
-     * @param sourcePath The absolute path of the folder whose contents will be moved.
-     * @param destinationPath The absolute path of the target folder.
-     * @return A Result containing a Pair of (movedCount, failedCount), or an exception on failure.
-     */
-    suspend fun moveFolderContents(sourcePath: String, destinationPath: String): Result<Pair<Int, Int>> = withContext(Dispatchers.IO) {
-        try {
-            val sourceFolder = File(sourcePath)
-            val destinationFolder = File(destinationPath)
-
-            if (!sourceFolder.exists() || !sourceFolder.isDirectory) {
+            if (!sorgente.isDirectory) {
                 return@withContext Result.failure(IOException("Source folder does not exist."))
             }
-            if (destinationFolder.isFile) {
-                return@withContext Result.failure(IOException("Destination path points to a file."))
+            val destinazione = when (val v =
+                OperazioniSicure.validaDestinazione(destinationPath, radici)) {
+                is OperazioniSicure.Validazione.Ok -> v.file
+                else -> return@withContext Result.failure(
+                    IOException("Destination outside allowed roots or symlink.")
+                )
             }
-
-            destinationFolder.mkdirs() // Ensure destination exists
-
-            val filesToMove = sourceFolder.listFiles() ?: emptyArray()
-            if (filesToMove.isEmpty()) {
-                sourceFolder.delete() // Delete empty source folder
-                return@withContext Result.success(Pair(0, 0))
+            // Destinazione uguale alla sorgente o sua discendente: rifiuto
+            // PRIMA di mkdirs/listFiles. Uguale = falso successo senza
+            // muovere nulla; discendente = annidamento nella sorgente.
+            val sorgenteNorm = sorgente.toPath().normalize().toString()
+            val destinazioneNorm = destinazione.toPath().normalize().toString()
+            if (destinazioneNorm == sorgenteNorm ||
+                destinazioneNorm.startsWith(sorgenteNorm + File.separator)
+            ) {
+                return@withContext Result.failure(
+                    IOException("Destination is the source folder or inside it.")
+                )
             }
+            if (destinazione.exists() && !destinazione.isDirectory) {
+                return@withContext Result.failure(
+                    IOException("Destination path points to a file.")
+                )
+            }
+            if (!destinazione.exists() && !destinazione.mkdirs()) {
+                return@withContext Result.failure(IOException("Cannot create destination folder."))
+            }
+            // listFiles null = errore/permesso negato, NON cartella vuota.
+            val filesToMove = sorgente.listFiles()
+                ?: return@withContext Result.failure(IOException("Cannot list source folder."))
 
             var movedCount = 0
             var failedCount = 0
             val pathsToScan = mutableListOf(sourcePath, destinationPath)
-
-            filesToMove.forEach { file ->
-                val movedFile = FileManager.moveFile(file.absolutePath, destinationPath)
+            for (file in filesToMove) {
+                if (file.isDirectory) {
+                    // Le sottocartelle non vengono spostate in blocco da qui:
+                    // conteggiate come fallite, mai cancellate ricorsivamente.
+                    failedCount++
+                    continue
+                }
+                val movedFile = FileManager.moveFile(file.absolutePath, destinazione.path)
                 if (movedFile != null) {
                     movedCount++
                     pathsToScan.add(movedFile.absolutePath)
@@ -140,28 +198,29 @@ class FileOperationsHelper @Inject constructor(
                     failedCount++
                 }
             }
-
-            // After moving all contents, delete the now-empty source folder
             if (failedCount == 0) {
-                sourceFolder.delete()
+                // Rimozione solo se vuota al ricontrollo; Files.delete su
+                // directory non vuota fallisce comunque.
+                val rimasti = sorgente.listFiles()
+                if (rimasti != null && rimasti.isEmpty()) {
+                    runCatching { Files.delete(sorgente.toPath()) }
+                }
             }
-
+            scanPaths(pathsToScan)
             Result.success(Pair(movedCount, failedCount))
-
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Log.e(logTag, "Error moving contents from $sourcePath to $destinationPath", e)
+            Log.e(logTag, "Error moving folder contents")
             Result.failure(e)
         }
     }
 
     /**
-     * Converts a video file to a single high-quality JPEG image.
-     * It extracts a frame, saves it, and returns a new MediaItem for the image.
-     * The original video is NOT deleted here; that is the responsibility of the calling logic.
-     * @param videoItem The MediaItem representing the video to convert.
-     * @param timestampMicros The specific timestamp in microseconds to capture the frame from.
-     * @param quality The compression quality of the output JPEG (0-100).
-     * @return A Result containing the new MediaItem for the created image, or an exception on failure.
+     * Converte un video in JPEG. NON sovrascrive mai un .jpg omonimo
+     * preesistente (nome libero "nome (1).jpg"), verifica che l'output sia
+     * un'immagine valida e rimuove il parziale in caso di fallimento.
+     * L'originale NON viene toccato qui.
      */
     suspend fun convertVideoToImage(
         videoItem: MediaItem,
@@ -169,89 +228,167 @@ class FileOperationsHelper @Inject constructor(
         quality: Int = 90
     ): Result<MediaItem> = withContext(Dispatchers.IO) {
         val sourceFile = File(videoItem.id)
-        if (!sourceFile.exists()) {
-            return@withContext Result.failure(Exception("Source video file not found at ${videoItem.id}"))
+        if (!sourceFile.isFile) {
+            return@withContext Result.failure(IOException("Source video file not found"))
+        }
+        if (sourceFile.parentFile == null) {
+            return@withContext Result.failure(IOException("Source video has no parent folder"))
         }
 
+        var bitmap: Bitmap? = null
+        var outputFile: File? = null
         try {
-            // 1. Extract frame from video
             val retriever = MediaMetadataRetriever()
-            retriever.setDataSource(context, videoItem.uri)
-
-            // Use getFrameAtTime for a specific timestamp, or getFrameAtIndex(0) for the first frame as a fallback.
-            val bitmap = if (timestampMicros >= 0) {
-                retriever.getFrameAtTime(timestampMicros, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-            } else {
-                retriever.getFrameAtIndex(0)
+            try {
+                // Frame dal file identificato da id, non dall'uri: uri e id
+                // divergenti non devono produrre lo screenshot di un video
+                // e il cestino di un altro.
+                retriever.setDataSource(sourceFile.absolutePath)
+                bitmap = if (timestampMicros >= 0) {
+                    retriever.getFrameAtTime(
+                        timestampMicros,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                    )
+                } else {
+                    retriever.getFrameAtIndex(0)
+                }
+            } finally {
+                runCatching { retriever.release() }
             }
-            retriever.release()
+            val frame = bitmap
+                ?: return@withContext Result.failure(
+                    IOException("Could not extract a frame from video")
+                )
 
-            if (bitmap == null) {
-                return@withContext Result.failure(Exception("Could not extract a frame from video: ${videoItem.id}"))
+            // Destinazione create-new: mai troncare un JPEG esistente.
+            // Nome libero dalla policy P0; race sul nome = retry con nome
+            // successivo, mai fallimento ne' sovrascrittura.
+            var destinazione: File? = null
+            var canale: java.nio.channels.FileChannel? = null
+            var tentativi = 0
+            while (canale == null) {
+                val candidata = ScreenshotDeletePolicy.uniqueOutputFile(sourceFile)
+                try {
+                    canale = java.nio.channels.FileChannel.open(
+                        candidata.toPath(),
+                        java.nio.file.StandardOpenOption.CREATE_NEW,
+                        java.nio.file.StandardOpenOption.WRITE
+                    )
+                    destinazione = candidata
+                } catch (e: java.nio.file.FileAlreadyExistsException) {
+                    if (++tentativi >= 10) throw e
+                }
+            }
+            val destinazioneFinale = destinazione
+                ?: return@withContext Result.failure(IOException("No free output name"))
+            val canaleFinale = canale
+                ?: return@withContext Result.failure(IOException("No output channel"))
+            outputFile = destinazioneFinale
+            val compresso = java.nio.channels.Channels.newOutputStream(canaleFinale).use { out ->
+                val ok = frame.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(0, 100), out)
+                out.flush()
+                if (ok) canaleFinale.force(true)
+                ok
+            }
+            if (!compresso || destinazioneFinale.length() == 0L) {
+                rimuoviParziale(destinazioneFinale)
+                return@withContext Result.failure(IOException("JPEG encoding failed"))
+            }
+            // Verifica completa, non solo bounds: decodifica intera con
+            // dimensioni uguali al frame. Un JPEG troncato oltre l'header
+            // non passa, quindi l'originale non viene mai cestinato.
+            val decodificata = BitmapFactory.decodeFile(destinazioneFinale.absolutePath)
+            val valida = decodificata != null &&
+                decodificata.width == frame.width &&
+                decodificata.height == frame.height
+            decodificata?.let { if (!it.isRecycled) it.recycle() }
+            if (!valida) {
+                rimuoviParziale(destinazioneFinale)
+                return@withContext Result.failure(IOException("Produced JPEG is not a valid image"))
             }
 
-            // 2. Save the frame as a new JPEG image
-            val newFileName = sourceFile.nameWithoutExtension + ".jpg"
-            val newImageFile = File(sourceFile.parent, newFileName)
-            FileOutputStream(newImageFile).use { out ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(0, 100), out)
-            }
-            Log.d(logTag, "Successfully saved new image to: ${newImageFile.absolutePath} with quality $quality")
-
-            // 3. Scan the new image so MediaStore finds it immediately
-            scanPaths(listOf(newImageFile.absolutePath))
-
-            // 4. Create a new MediaItem for the image
-            val newMediaItem = createMediaItemFromFile(newImageFile)
-            Result.success(newMediaItem)
-
+            scanPaths(listOf(destinazioneFinale.absolutePath))
+            Result.success(createMediaItemFromFile(destinazioneFinale))
+        } catch (e: CancellationException) {
+            outputFile?.let { rimuoviParziale(it) }
+            throw e
         } catch (e: Exception) {
-            Log.e(logTag, "Failed to convert video to image for ${videoItem.id}", e)
+            outputFile?.let { rimuoviParziale(it) }
+            Log.e(logTag, "Failed to convert video to image")
             Result.failure(e)
+        } finally {
+            bitmap?.let { if (!it.isRecycled) it.recycle() }
         }
     }
 
     /**
-     * Triggers a MediaStore scan for a list of file or directory paths.
-     * This is essential for ensuring that file operations (creations, deletions, moves)
-     * are reflected in the MediaStore, which improves performance for subsequent media queries.
-     *
-     * @param paths The list of absolute file or directory paths to scan.
+     * Screenshot + cestino dell'originale, nell'ordine sicuro: prima la
+     * conversione verificata, SOLO se riuscita l'originale va nel cestino
+     * (mai definitiva, mai se la conversione fallisce).
+     * Ritorna il nuovo item e l'esito del cestino (null se non tentato).
      */
+    suspend fun convertiECestinaOriginale(
+        videoItem: MediaItem,
+        timestampMicros: Long = -1,
+        quality: Int = 90
+    ): Result<Pair<MediaItem, Esito>> {
+        val convertito = convertVideoToImage(videoItem, timestampMicros, quality)
+        // Gate P0: chi chiama questa funzione ha gia' l'opt-in utente;
+        // resta il divieto assoluto di cestinare l'originale se la
+        // conversione non e' riuscita e verificata.
+        if (!ScreenshotDeletePolicy.shouldDeleteOriginal(
+                conversionSucceeded = convertito.isSuccess,
+                screenshotDeletesVideo = true
+            )
+        ) {
+            return Result.failure(
+                convertito.exceptionOrNull()
+                    ?: IOException("Screenshot conversion failed; original kept")
+            )
+        }
+        val nuovoItem = convertito.getOrThrow()
+        val esito = disposizione.disponi(
+            listOf(videoItem.toFileRef()),
+            Modo.Cestino(Origine.SWIPER)
+        ).first()
+        return Result.success(Pair(nuovoItem, esito))
+    }
+
+    /** Rimozione di un parziale creato da noi nella stessa cartella sorgente. */
+    private fun rimuoviParziale(file: File) {
+        runCatching {
+            val radici = DisposizioneFileImpl.radiciStorage(context)
+            val valido = OperazioniSicure.validaTarget(file.path, radici)
+            if (valido is OperazioniSicure.Validazione.Ok) {
+                OperazioniSicure.eliminaValidato(valido.file)
+            }
+        }
+    }
+
     suspend fun scanPaths(paths: List<String>) {
         if (paths.isEmpty()) return
-        Log.d(logTag, "Requesting MediaScanner for paths: $paths")
         withContext(Dispatchers.Main) {
-            MediaScannerConnection.scanFile(context, paths.toTypedArray(), null) { path, uri ->
-                Log.d(logTag, "MediaScanner finished for $path. New URI: $uri")
-            }
+            MediaScannerConnection.scanFile(context, paths.toTypedArray(), null) { _, _ -> }
         }
     }
 
     private fun createMediaItemFromFile(file: File): MediaItem {
         val uri = getUriForFile(file) ?: file.toUri()
-        val isVideo = false
-        val mimeType = "image/jpeg"
-
-        // Get image dimensions
-        val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        android.graphics.BitmapFactory.decodeFile(file.absolutePath, options)
-        val width = options.outWidth
-        val height = options.outHeight
-
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, options)
         return MediaItem(
             id = file.absolutePath,
             uri = uri,
             displayName = file.name,
-            mimeType = mimeType,
+            mimeType = "image/jpeg",
             dateAdded = file.lastModified(),
             dateModified = file.lastModified(),
             size = file.length(),
             bucketId = file.parent ?: "",
             bucketName = file.parentFile?.name ?: "",
-            isVideo = isVideo,
-            width = width,
-            height = height
+            isVideo = false,
+            width = options.outWidth.coerceAtLeast(0),
+            height = options.outHeight.coerceAtLeast(0)
         )
     }
 
@@ -260,14 +397,23 @@ class FileOperationsHelper @Inject constructor(
         val selection = "${MediaStore.Files.FileColumns.DATA} = ?"
         val selectionArgs = arrayOf(file.absolutePath)
         val queryUri = MediaStore.Files.getContentUri("external")
-
-        context.contentResolver.query(queryUri, projection, selection, selectionArgs, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
-                val id = cursor.getLong(idColumn)
-                return android.content.ContentUris.withAppendedId(queryUri, id)
+        return try {
+            context.contentResolver.query(
+                queryUri, projection, selection, selectionArgs, null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+                    android.content.ContentUris.withAppendedId(queryUri, cursor.getLong(idColumn))
+                } else {
+                    null
+                }
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            null
         }
-        return null
     }
+
 }

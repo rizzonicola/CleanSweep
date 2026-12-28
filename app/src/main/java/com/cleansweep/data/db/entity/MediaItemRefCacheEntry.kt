@@ -36,7 +36,12 @@ import com.cleansweep.domain.model.SimilarGroup
             onDelete = ForeignKey.CASCADE
         )
     ],
-    indices = [Index(value = ["groupId"])]
+    indices = [
+        // Unique: a group can never hold the same item twice; the
+        // groupId prefix also serves the per-group lookup.
+        Index(value = ["groupId", "mediaItemId"], unique = true, name = "index_media_item_refs_groupId_mediaItemId"),
+        Index(value = ["mediaItemId"], name = "index_media_item_refs_mediaItemId")
+    ]
 )
 data class MediaItemRefCacheEntry(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,

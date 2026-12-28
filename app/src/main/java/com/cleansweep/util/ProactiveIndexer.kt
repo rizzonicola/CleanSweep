@@ -52,8 +52,12 @@ class ProactiveIndexer @Inject constructor(
     fun scheduleGlobalIndex() {
         Log.d(logTag, "Attempting to schedule global proactive indexing work.")
 
+        // Battery-aware: proactive indexing is optional maintenance, so it
+        // must not run on a low battery. (An opt-in preference still needs
+        // wiring at the scheduleGlobalIndex() call site in MainActivity.)
         val constraints = Constraints.Builder()
             .setRequiresStorageNotLow(true)
+            .setRequiresBatteryNotLow(true)
             .build()
 
         val indexingRequest = OneTimeWorkRequestBuilder<ProactiveIndexingWorker>()

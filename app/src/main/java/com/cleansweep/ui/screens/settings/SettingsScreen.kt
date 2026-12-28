@@ -17,7 +17,11 @@
 
 package com.cleansweep.ui.screens.settings
 
+import com.cleansweep.util.Formatters
+import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,6 +37,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -67,6 +72,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -94,9 +103,9 @@ import com.cleansweep.ui.theme.predefinedAccentColors
 import com.cleansweep.util.rememberIsUsingGestureNavigation
 import kotlinx.coroutines.launch
 import java.io.File
-import java.text.NumberFormat
 import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalResources
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @Composable
 private fun SettingsItem(
@@ -140,6 +149,70 @@ private fun SettingsItem(
     )
 }
 
+@Composable
+private fun CreditsLinkRow(title: String, summary: String, url: String) {
+    val context = LocalContext.current
+    val openDescription = stringResource(R.string.credits_open_link_desc, title)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .semantics { contentDescription = openDescription }
+            .clickable(role = Role.Button) {
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                } catch (_: ActivityNotFoundException) {
+                    // No browser available: credits stay readable in place.
+                }
+            }
+            .padding(vertical = 8.dp),
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(text = title, style = MaterialTheme.typography.titleMedium)
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = summary,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = url.removePrefix("https://"),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary
+        )
+    }
+}
+
+@Composable
+private fun CreditsSection() {
+    Column {
+        Text(
+            text = stringResource(R.string.credits_title),
+            style = MaterialTheme.typography.titleMedium
+        )
+        CreditsLinkRow(
+            title = stringResource(R.string.credits_maintainer_title),
+            summary = stringResource(R.string.credits_maintainer_desc),
+            url = "https://github.com/rizzonicola"
+        )
+        CreditsLinkRow(
+            title = stringResource(R.string.credits_original_title),
+            summary = stringResource(R.string.credits_original_desc),
+            url = "https://github.com/loopotto/CleanSweep"
+        )
+        CreditsLinkRow(
+            title = stringResource(R.string.credits_cleanify_title),
+            summary = stringResource(R.string.credits_cleanify_desc),
+            url = "https://github.com/mini-page/Cleanify"
+        )
+        CreditsLinkRow(
+            title = stringResource(R.string.credits_license_title),
+            summary = stringResource(R.string.credits_license_desc),
+            url = "https://www.gnu.org/licenses/gpl-3.0.html"
+        )
+    }
+}
+
 private data class SettingContent(
     val titleRes: Int,
     val summaryAnnotated: AnnotatedString? = null,
@@ -159,46 +232,46 @@ fun SettingsScreen(
     onNavigateToLibraries: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
-    val uiState by viewModel.uiState.collectAsState()
-    val debouncedSearchQuery by viewModel.debouncedSearchQuery.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val debouncedSearchQuery by viewModel.debouncedSearchQuery.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    val folderSearchState by viewModel.folderSearchManager.state.collectAsState()
-    val displayedUnindexedFiles by viewModel.displayedUnindexedFiles.collectAsState()
-    val currentTheme by viewModel.currentTheme.collectAsState()
-    val currentLocale by viewModel.currentLocale.collectAsState()
-    val useDynamicColors by viewModel.useDynamicColors.collectAsState()
-    val accentColorKey by viewModel.accentColorKey.collectAsState()
-    val compactFolderView by viewModel.compactFolderView.collectAsState()
-    val hideFilename by viewModel.hideFilename.collectAsState()
-    val invertSwipe by viewModel.invertSwipe.collectAsState()
-    val fullScreenSwipe by viewModel.fullScreenSwipe.collectAsState()
-    val folderSelectionMode by viewModel.folderSelectionMode.collectAsState()
-    val rememberProcessedMedia by viewModel.rememberProcessedMedia.collectAsState()
-    val unfavoriteRemovesFromBar by viewModel.unfavoriteRemovesFromBar.collectAsState()
-    val hideSkipButton by viewModel.hideSkipButton.collectAsState()
-    val defaultPath by viewModel.defaultAlbumCreationPath.collectAsState()
-    val showFavoritesInSetup by viewModel.showFavoritesInSetup.collectAsState()
-    val searchAutofocusEnabled by viewModel.searchAutofocusEnabled.collectAsState()
-    val skipPartialExpansion by viewModel.skipPartialExpansion.collectAsState()
-    val useFullScreenSummarySheet by viewModel.useFullScreenSummarySheet.collectAsState()
-    val folderBarLayout by viewModel.folderBarLayout.collectAsState()
-    val folderNameLayout by viewModel.folderNameLayout.collectAsState()
-    val useLegacyFolderIcons by viewModel.useLegacyFolderIcons.collectAsState()
-    val addFolderFocusTarget by viewModel.addFolderFocusTarget.collectAsState()
-    val swipeSensitivity by viewModel.swipeSensitivity.collectAsState()
-    val swipeDownAction by viewModel.swipeDownAction.collectAsState()
-    val addFavoriteToTargetByDefault by viewModel.addFavoriteToTargetByDefault.collectAsState()
-    val hintOnExistingFolderName by viewModel.hintOnExistingFolderName.collectAsState()
+    val folderSearchState by viewModel.folderSearchManager.state.collectAsStateWithLifecycle()
+    val displayedUnindexedFiles by viewModel.displayedUnindexedFiles.collectAsStateWithLifecycle()
+    val currentTheme by viewModel.currentTheme.collectAsStateWithLifecycle()
+    val currentLocale by viewModel.currentLocale.collectAsStateWithLifecycle()
+    val useDynamicColors by viewModel.useDynamicColors.collectAsStateWithLifecycle()
+    val accentColorKey by viewModel.accentColorKey.collectAsStateWithLifecycle()
+    val compactFolderView by viewModel.compactFolderView.collectAsStateWithLifecycle()
+    val hideFilename by viewModel.hideFilename.collectAsStateWithLifecycle()
+    val invertSwipe by viewModel.invertSwipe.collectAsStateWithLifecycle()
+    val fullScreenSwipe by viewModel.fullScreenSwipe.collectAsStateWithLifecycle()
+    val folderSelectionMode by viewModel.folderSelectionMode.collectAsStateWithLifecycle()
+    val rememberProcessedMedia by viewModel.rememberProcessedMedia.collectAsStateWithLifecycle()
+    val unfavoriteRemovesFromBar by viewModel.unfavoriteRemovesFromBar.collectAsStateWithLifecycle()
+    val hideSkipButton by viewModel.hideSkipButton.collectAsStateWithLifecycle()
+    val defaultPath by viewModel.defaultAlbumCreationPath.collectAsStateWithLifecycle()
+    val showFavoritesInSetup by viewModel.showFavoritesInSetup.collectAsStateWithLifecycle()
+    val searchAutofocusEnabled by viewModel.searchAutofocusEnabled.collectAsStateWithLifecycle()
+    val skipPartialExpansion by viewModel.skipPartialExpansion.collectAsStateWithLifecycle()
+    val useFullScreenSummarySheet by viewModel.useFullScreenSummarySheet.collectAsStateWithLifecycle()
+    val folderBarLayout by viewModel.folderBarLayout.collectAsStateWithLifecycle()
+    val folderNameLayout by viewModel.folderNameLayout.collectAsStateWithLifecycle()
+    val useLegacyFolderIcons by viewModel.useLegacyFolderIcons.collectAsStateWithLifecycle()
+    val addFolderFocusTarget by viewModel.addFolderFocusTarget.collectAsStateWithLifecycle()
+    val swipeSensitivity by viewModel.swipeSensitivity.collectAsStateWithLifecycle()
+    val swipeDownAction by viewModel.swipeDownAction.collectAsStateWithLifecycle()
+    val addFavoriteToTargetByDefault by viewModel.addFavoriteToTargetByDefault.collectAsStateWithLifecycle()
+    val hintOnExistingFolderName by viewModel.hintOnExistingFolderName.collectAsStateWithLifecycle()
     val pathOptions = viewModel.standardAlbumDirectories
-    val defaultVideoSpeed by viewModel.defaultVideoSpeed.collectAsState()
-    val screenshotDeletesVideo by viewModel.screenshotDeletesVideo.collectAsState()
-    val screenshotJpegQuality by viewModel.screenshotJpegQuality.collectAsState()
-    val similarityThresholdLevel by viewModel.similarityThresholdLevel.collectAsState()
-    val unselectAllInSearchScope by viewModel.unselectAllInSearchScope.collectAsState()
+    val defaultVideoSpeed by viewModel.defaultVideoSpeed.collectAsStateWithLifecycle()
+    val screenshotDeletesVideo by viewModel.screenshotDeletesVideo.collectAsStateWithLifecycle()
+    val screenshotJpegQuality by viewModel.screenshotJpegQuality.collectAsStateWithLifecycle()
+    val similarityThresholdLevel by viewModel.similarityThresholdLevel.collectAsStateWithLifecycle()
+    val unselectAllInSearchScope by viewModel.unselectAllInSearchScope.collectAsStateWithLifecycle()
 
-    val duplicateScanScope by viewModel.duplicateScanScope.collectAsState()
-    val duplicateScanIncludeList by viewModel.duplicateScanIncludeList.collectAsState()
-    val duplicateScanExcludeList by viewModel.duplicateScanExcludeList.collectAsState()
+    val duplicateScanScope by viewModel.duplicateScanScope.collectAsStateWithLifecycle()
+    val duplicateScanIncludeList by viewModel.duplicateScanIncludeList.collectAsStateWithLifecycle()
+    val duplicateScanExcludeList by viewModel.duplicateScanExcludeList.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
@@ -630,7 +703,8 @@ fun SettingsScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { viewModel.resetDialogWarnings() },
+                                    .heightIn(min = 48.dp)
+                                    .clickable(role = Role.Button) { viewModel.resetDialogWarnings() },
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
@@ -730,6 +804,9 @@ fun SettingsScreen(
                                 summary = stringResource(R.string.gitlab_summary),
                                 onClick = { uriHandler.openUri("https://$url") }
                             )
+                        },
+                        SettingContent(titleRes = R.string.credits_title, keywords = listOf("credits", "maintainer", "author", "license", "gpl")) {
+                            CreditsSection()
                         },
                         SettingContent(titleRes = R.string.open_source_licenses_title, keywords = listOf("libraries")) {
                             SettingsItem(
@@ -936,9 +1013,6 @@ fun SettingsScreen(
     if (uiState.showConfirmForgetFolderDialog) {
         AppDialog(
             onDismissRequest = { viewModel.dismissDialog("forgetFolder") },
-            showDontAskAgain = true,
-            dontAskAgainChecked = uiState.dontAskAgainForgetFolder,
-            onDontAskAgainChanged = { isChecked -> viewModel.onDontAskAgainChanged("forgetFolder", isChecked) },
             title = { Text(stringResource(R.string.forget_confirm_title)) },
             text = { Text(stringResource(R.string.forget_confirm_body, File(uiState.folderToForget ?: "").name)) },
             buttons = {
@@ -968,9 +1042,6 @@ fun SettingsScreen(
     if (uiState.showResetHistoryConfirmation) {
         AppDialog(
             onDismissRequest = { viewModel.dismissDialog("resetHistory") },
-            showDontAskAgain = true,
-            dontAskAgainChecked = uiState.dontAskAgainResetHistory,
-            onDontAskAgainChanged = { viewModel.onDontAskAgainChanged("resetHistory", it) },
             title = { Text(stringResource(R.string.reset_history_title), style = MaterialTheme.typography.headlineSmall) },
             text = {
                 Text(
@@ -988,9 +1059,6 @@ fun SettingsScreen(
     if (uiState.showResetSourceFavoritesConfirmation) {
         AppDialog(
             onDismissRequest = { viewModel.dismissDialog("resetSource") },
-            showDontAskAgain = true,
-            dontAskAgainChecked = uiState.dontAskAgainResetSourceFavorites,
-            onDontAskAgainChanged = { viewModel.onDontAskAgainChanged("resetSource", it) },
             title = { Text(stringResource(R.string.reset_source_favs_title), style = MaterialTheme.typography.headlineSmall) },
             text = {
                 Text(
@@ -1008,9 +1076,6 @@ fun SettingsScreen(
     if (uiState.showResetTargetFavoritesConfirmation) {
         AppDialog(
             onDismissRequest = { viewModel.dismissDialog("resetTarget") },
-            showDontAskAgain = true,
-            dontAskAgainChecked = uiState.dontAskAgainResetTargetFavorites,
-            onDontAskAgainChanged = { viewModel.onDontAskAgainChanged("resetTarget", it) },
             title = { Text(stringResource(R.string.reset_target_favs_title), style = MaterialTheme.typography.headlineSmall) },
             text = {
                 Text(
@@ -1065,7 +1130,7 @@ private fun DuplicateScanScopeManagementDialog(
                                 modifier = Modifier.weight(1f)
                             )
                             IconButton(onClick = { onRemoveFolder(path) }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Remove folder")
+                                Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.delete))
                             }
                         }
                     }
@@ -1161,11 +1226,11 @@ private fun UnindexedFilesDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(onClick = onToggleShowHidden)
+                        .toggleable(value = showHidden, role = androidx.compose.ui.semantics.Role.Checkbox) { onToggleShowHidden() }
                         .padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Checkbox(checked = showHidden, onCheckedChange = { onToggleShowHidden() })
+                    Checkbox(checked = showHidden, onCheckedChange = null)
                     Text(stringResource(R.string.show_hidden_temp_files))
                 }
             }
@@ -1193,9 +1258,9 @@ private fun MediaIndexingStatusItem(
         status == null -> stringResource(R.string.indexing_status_initial)
         else -> {
             val percentage = if (status.total > 0) (status.indexed.toDouble() / status.total * 100) else 100.0
-            val formattedPercentage = String.format(java.util.Locale.US, "%.1f%%", percentage)
-            val totalFormatted = NumberFormat.getInstance().format(status.total)
-            val indexedFormatted = NumberFormat.getInstance().format(status.indexed)
+            val formattedPercentage = Formatters.percent(percentage)
+            val totalFormatted = Formatters.count(status.total.toLong())
+            val indexedFormatted = Formatters.count(status.indexed.toLong())
             stringResource(R.string.indexing_status_format, indexedFormatted, totalFormatted, formattedPercentage)
         }
     }
@@ -1218,7 +1283,7 @@ private fun MediaIndexingStatusItem(
                 if (supportingText != null) {
                     val hasUnindexedFiles = status != null && status.total > status.indexed
                     val clickableModifier = if (hasUnindexedFiles) {
-                        Modifier.clickable { onViewFiles() }
+                        Modifier.clickable(role = Role.Button) { onViewFiles() }.padding(vertical = 6.dp)
                     } else {
                         Modifier
                     }
@@ -1270,7 +1335,8 @@ private fun AccentColorSetting(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .heightIn(min = 48.dp)
+            .clickable(role = Role.Button, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -1310,6 +1376,7 @@ private fun AccentColorDialog(
 
     val selectedColorForHex = if (isDark) selectedAccent.darkColor else selectedAccent.lightColor
 
+    val accentPickerDesc = stringResource(R.string.a11y_accent_color_picker)
     AppDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.customize_colors_title), style = MaterialTheme.typography.headlineSmall) },
@@ -1322,8 +1389,12 @@ private fun AccentColorDialog(
                 androidx.compose.foundation.Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(40.dp)
-                        .clip(RoundedCornerShape(20.dp))
+                        .height(48.dp)
+                        .semantics {
+                            contentDescription = accentPickerDesc
+                            stateDescription = selectedAccent.displayName
+                        }
+                        .clip(RoundedCornerShape(24.dp))
                         .pointerInput(Unit) {
                             detectTapGestures { offset ->
                                 val fraction = (offset.x / size.width).coerceIn(0f, 1f)
@@ -1493,7 +1564,10 @@ private fun SettingSwitch(
     enabled: Boolean = true
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch) { onCheckedChange(it) },
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -1505,7 +1579,7 @@ private fun SettingSwitch(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 
@@ -1518,7 +1592,10 @@ private fun SettingSwitch(
     enabled: Boolean = true
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch) { onCheckedChange(it) },
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -1530,7 +1607,7 @@ private fun SettingSwitch(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 
@@ -1817,7 +1894,7 @@ private fun FundingDialog(onDismiss: () -> Unit) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
+                                .clickable(role = Role.Button) {
                                     scope.launch {
                                         val clipData = ClipData.newPlainText("label", option.address)
                                         val clipEntry = ClipEntry(clipData)
@@ -1825,13 +1902,13 @@ private fun FundingDialog(onDismiss: () -> Unit) {
                                         android.widget.Toast.makeText(context, copyMsg, android.widget.Toast.LENGTH_SHORT).show()
                                     }
                                 }
-                                .padding(vertical = 8.dp),
+                                .padding(vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(text = option.name, style = MaterialTheme.typography.titleSmall)
                                 Text(text = option.network, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(text = option.address, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(text = option.address, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                             Icon(Icons.Default.ContentCopy, contentDescription = stringResource(R.string.copy_address_icon_desc), tint = MaterialTheme.colorScheme.primary)
                         }

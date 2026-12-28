@@ -30,6 +30,28 @@ interface UnreadableFileCacheDao {
     @Query("SELECT * FROM unreadable_file_cache")
     suspend fun getAll(): List<UnreadableFileCache>
 
+    @Query("SELECT * FROM unreadable_file_cache WHERE filePath IN (:paths)")
+    suspend fun getByPathsChunk(paths: List<String>): List<UnreadableFileCache>
+
+    /** Scoped lookup, chunked under SQLite's bound-variable limit. */
+    suspend fun getByPaths(paths: Collection<String>): List<UnreadableFileCache> =
+        paths.chunked(CHUNK_SIZE).flatMap { getByPathsChunk(it) }
+
+    @Query("DELETE FROM unreadable_file_cache WHERE filePath IN (:paths)")
+    suspend fun deleteByPathsChunk(paths: List<String>)
+
+    /** Removes only the named entries; never a whole-cache purge. */
+    suspend fun deleteByPaths(paths: Collection<String>) {
+        paths.chunked(CHUNK_SIZE).forEach { deleteByPathsChunk(it) }
+    }
+
+    /** Expiry purge for entries not re-confirmed since [cutoffMillis]. */
+    @Query("DELETE FROM unreadable_file_cache WHERE lastModified < :cutoffMillis")
+    suspend fun deleteOlderThan(cutoffMillis: Long)
+
     @Query("DELETE FROM unreadable_file_cache")
     suspend fun clear()
+
 }
+
+private const val CHUNK_SIZE = 500

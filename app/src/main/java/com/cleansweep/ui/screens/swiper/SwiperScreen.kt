@@ -30,6 +30,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateOffsetAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -78,6 +79,10 @@ import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -107,7 +112,9 @@ import com.cleansweep.ui.components.AppDropdownMenu
 import com.cleansweep.ui.components.AppMenuDivider
 import com.cleansweep.ui.components.FolderSearchDialog
 import com.cleansweep.ui.components.RenameFolderDialog
+import com.cleansweep.ui.components.rememberReduceMotion
 import com.cleansweep.ui.theme.AppTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -119,6 +126,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material3.ButtonDefaults
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.text.DecimalFormat
 import kotlin.math.abs
 import kotlin.math.log10
@@ -135,21 +143,21 @@ fun SwiperScreen(
     onNavigateToDuplicates: () -> Unit = {},
     viewModel: SwiperViewModel = hiltViewModel()
 ) {
-    val uiState by viewModel.uiState.collectAsState()
-    val invertSwipe by viewModel.invertSwipe.collectAsState()
-    val swipeSensitivity by viewModel.swipeSensitivity.collectAsState()
-    val swipeDownAction by viewModel.swipeDownAction.collectAsState()
-    val folderBarLayout by viewModel.folderBarLayout.collectAsState()
-    val folderNameLayout by viewModel.folderNameLayout.collectAsState()
-    val skipPartialExpansion by viewModel.skipPartialExpansion.collectAsState()
-    val screenshotDeletesVideo by viewModel.screenshotDeletesVideo.collectAsState()
-    val addFolderFocusTarget by viewModel.addFolderFocusTarget.collectAsState()
-    val addFavoriteToTargetByDefault by viewModel.addFavoriteToTargetByDefault.collectAsState()
-    val hintOnExistingFolderName by viewModel.hintOnExistingFolderName.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val invertSwipe by viewModel.invertSwipe.collectAsStateWithLifecycle()
+    val swipeSensitivity by viewModel.swipeSensitivity.collectAsStateWithLifecycle()
+    val swipeDownAction by viewModel.swipeDownAction.collectAsStateWithLifecycle()
+    val folderBarLayout by viewModel.folderBarLayout.collectAsStateWithLifecycle()
+    val folderNameLayout by viewModel.folderNameLayout.collectAsStateWithLifecycle()
+    val skipPartialExpansion by viewModel.skipPartialExpansion.collectAsStateWithLifecycle()
+    val screenshotDeletesVideo by viewModel.screenshotDeletesVideo.collectAsStateWithLifecycle()
+    val addFolderFocusTarget by viewModel.addFolderFocusTarget.collectAsStateWithLifecycle()
+    val addFavoriteToTargetByDefault by viewModel.addFavoriteToTargetByDefault.collectAsStateWithLifecycle()
+    val hintOnExistingFolderName by viewModel.hintOnExistingFolderName.collectAsStateWithLifecycle()
     val appContext = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val isExpandedScreen = windowSizeClass.widthSizeClass > WindowWidthSizeClass.Compact
-    val folderSearchState by viewModel.folderSearchManager.state.collectAsState()
+    val folderSearchState by viewModel.folderSearchManager.state.collectAsStateWithLifecycle()
     val focusRequester = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
 
@@ -449,7 +457,7 @@ fun SwiperScreen(
                     }
                 }
                 uiState.isSortingComplete && uiState.pendingChanges.isEmpty() -> {
-                    val rememberProcessedMedia by viewModel.rememberProcessedMedia.collectAsState()
+                    val rememberProcessedMedia by viewModel.rememberProcessedMedia.collectAsStateWithLifecycle()
                     AlreadyOrganizedDialog(
                         onSelectNewFolders = onNavigateUpAndReset,
                         showResetHistoryButton = rememberProcessedMedia,
@@ -1116,6 +1124,8 @@ private fun FolderChipWrapper(
         val currentItemPath = currentItem?.id ?: return@remember true
         val parentDirectory = try {
             File(currentItemPath).parent
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }
@@ -1279,15 +1289,20 @@ private fun MediaItemCard(
     val swipeDownThreshold = swipeThreshold * 0.8f
 
     val rotation = (swipeOffsetX / 30).coerceIn(-6f, 6f)
-    val animatedOffsetX by animateFloatAsState(targetValue = swipeOffsetX, label = "offsetX", animationSpec = tween(durationMillis = 150))
-    val animatedOffsetY by animateFloatAsState(targetValue = swipeOffsetY, label = "offsetY", animationSpec = tween(durationMillis = 150))
+    val reduceMotion = rememberReduceMotion()
+    val animatedOffsetX by animateFloatAsState(targetValue = swipeOffsetX, label = "offsetX", animationSpec = if (reduceMotion) snap() else tween(durationMillis = 150))
+    val animatedOffsetY by animateFloatAsState(targetValue = swipeOffsetY, label = "offsetY", animationSpec = if (reduceMotion) snap() else tween(durationMillis = 150))
     val animatedScale by animateFloatAsState(targetValue = scale, label = "scale")
     val animatedPanOffset by animateOffsetAsState(targetValue = panOffset, label = "panOffset")
 
     val leftBorderAlpha = if (swipeOffsetX < 0) (abs(swipeOffsetX) / swipeThreshold).coerceIn(0f, 1f) else 0f
     val rightBorderAlpha = if (swipeOffsetX > 0) (swipeOffsetX / swipeThreshold).coerceIn(0f, 1f) else 0f
-    val leftColor = if (invertSwipe) Color.Green else Color.Red
-    val rightColor = if (invertSwipe) Color.Red else Color.Green
+    // Colori derivati dalla stessa SwipeMapping che decide l'azione:
+    // affordance e comportamento non possono divergere.
+    val leftDecision = SwipeMapping.swipeAction(SwipeDirection.LEFT, invertSwipe)
+    val rightDecision = SwipeMapping.swipeAction(SwipeDirection.RIGHT, invertSwipe)
+    val leftColor = if (leftDecision == SwiperDecision.KEEP) Color.Green else Color.Red
+    val rightColor = if (rightDecision == SwiperDecision.KEEP) Color.Green else Color.Red
     var globalPosition by remember { mutableStateOf(Offset.Zero) }
 
     LaunchedEffect(item.id) {
@@ -1410,9 +1425,25 @@ private fun MediaItemCard(
             }
         }
 
+        // Non-gesture alternative for TalkBack / switch access: the same
+        // keep/delete decisions as custom accessibility actions, labelled
+        // by outcome (respecting invertSwipe) instead of direction.
+        val deleteLabel = stringResource(R.string.delete)
+        val keepLabel = stringResource(R.string.keep)
+        val swipeDownLabel = stringResource(R.string.swipe_down_action_title)
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .semantics {
+                    contentDescription = item.displayName
+                    customActions = buildList {
+                        add(CustomAccessibilityAction(if (leftDecision == SwiperDecision.KEEP) keepLabel else deleteLabel) { onSwipeLeft(); true })
+                        add(CustomAccessibilityAction(if (rightDecision == SwiperDecision.KEEP) keepLabel else deleteLabel) { onSwipeRight(); true })
+                        if (swipeDownAction != SwipeDownAction.NONE) {
+                            add(CustomAccessibilityAction(swipeDownLabel) { onSwipeDown(); true })
+                        }
+                    }
+                }
                 .then(if (fullScreenSwipe) gestureModifier else Modifier)
         ) {
             Box(

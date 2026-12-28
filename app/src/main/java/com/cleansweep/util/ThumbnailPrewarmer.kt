@@ -23,7 +23,13 @@ import android.util.Log
 import android.util.Size
 import com.cleansweep.domain.repository.MediaRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -48,13 +54,17 @@ class ThumbnailPrewarmer @Inject constructor(
         if (filePaths.isEmpty()) {
             return
         }
+        // Bounded per call: an unbounded list meant an unbounded scan +
+        // thumbnail generation burst. Leftovers stay unindexed and are
+        // picked up by the next scheduled run.
+        val batch = filePaths.distinct().take(MAX_ITEMS_PER_CALL)
 
         withContext(Dispatchers.IO) {
-            Log.d(logTag, "Starting pre-warm process for ${filePaths.size} files.")
+            Log.d(logTag, "Starting pre-warm process for ${batch.size} of ${filePaths.size} files.")
 
             // Step 1: Scan files and wait for MediaStore to acknowledge them.
             // This is critical to get a content:// URI.
-            val scanSuccess = mediaRepository.scanPathsAndWait(filePaths)
+            val scanSuccess = mediaRepository.scanPathsAndWait(batch)
             if (!scanSuccess) {
                 Log.e(logTag, "Pre-warm failed: scanPathsAndWait returned false.")
                 return@withContext
@@ -62,29 +72,46 @@ class ThumbnailPrewarmer @Inject constructor(
             Log.d(logTag, "Scan successful. Fetching refreshed media items.")
 
             // Step 2: Fetch the full MediaItem objects, which should now have content:// URIs.
-            val mediaItems = mediaRepository.getMediaItemsFromPaths(filePaths)
+            val mediaItems = mediaRepository.getMediaItemsFromPaths(batch)
             if (mediaItems.isEmpty()) {
-                Log.w(logTag, "Pre-warm warning: No media items found after successful scan for paths: $filePaths")
+                Log.w(logTag, "Pre-warm warning: No media items found after successful scan.")
                 return@withContext
             }
 
             // Step 3: For each item with a content URI, explicitly load its thumbnail.
             // This forces the system to generate and cache it if it doesn't exist.
-            var prewarmedCount = 0
-            mediaItems.forEach { item ->
-                if (item.uri.scheme == "content") {
-                    try {
-                        // The size is a standard thumbnail size. We discard the result;
-                        // the act of calling this method forces the generation.
-                        contentResolver.loadThumbnail(item.uri, Size(256, 256), null)
-                        prewarmedCount++
-                    } catch (e: Exception) {
-                        // This can happen if the file is corrupt, already deleted, etc.
-                        Log.w(logTag, "Failed to pre-warm thumbnail for ${item.id}", e)
+            // Limited parallelism: loadThumbnail is IPC + decode work;
+            // serial was slow, unbounded would thrash the media provider.
+            val semaphore = Semaphore(MAX_PARALLEL_THUMBNAILS)
+            val prewarmedCount = coroutineScope {
+                mediaItems
+                    .filter { it.uri.scheme == "content" }
+                    .map { item ->
+                        async {
+                            semaphore.withPermit {
+                                try {
+                                    // Discard the result; the call forces generation.
+                                    contentResolver.loadThumbnail(item.uri, Size(256, 256), null)
+                                    1
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    // Corrupt file, already deleted, etc.
+                                    Log.w(logTag, "Failed to pre-warm a thumbnail. (${e.javaClass.simpleName})")
+                                    0
+                                }
+                            }
+                        }
                     }
-                }
+                    .awaitAll()
+                    .sum()
             }
             Log.d(logTag, "Pre-warm process complete. Successfully pre-warmed $prewarmedCount of ${mediaItems.size} items.")
         }
+    }
+
+    companion object {
+        const val MAX_ITEMS_PER_CALL = 500
+        const val MAX_PARALLEL_THUMBNAILS = 4
     }
 }

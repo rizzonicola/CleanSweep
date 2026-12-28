@@ -18,7 +18,10 @@
 package com.cleansweep.ui.screens.swiper
 
 import android.content.Context
+import android.content.ContentUris
 import android.content.Intent
+import android.net.Uri
+import android.provider.MediaStore
 import android.os.Parcelable
 import android.util.Log
 import android.widget.Toast
@@ -30,6 +33,7 @@ import androidx.lifecycle.viewModelScope
 import coil.ImageLoader
 import coil.request.ImageRequest
 import com.cleansweep.R
+import com.cleansweep.data.disposizione.Esito
 import com.cleansweep.data.model.MediaItem
 import com.cleansweep.data.repository.AddFolderFocusTarget
 import com.cleansweep.data.repository.FolderBarLayout
@@ -51,13 +55,16 @@ import com.cleansweep.ui.theme.AppTheme
 import com.cleansweep.util.CoilPreloader
 import com.cleansweep.util.FileOperationsHelper
 import com.cleansweep.util.ThumbnailPrewarmer
+import com.cleansweep.widget.StorageInfoWidgetStateStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -78,6 +85,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.parcelize.Parcelize
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.Files
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 
@@ -172,7 +183,11 @@ class SwiperViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(SwiperUiState())
     val uiState: StateFlow<SwiperUiState> = _uiState.asStateFlow()
 
-    private val _navigationEvent = MutableSharedFlow<NavigationEvent>()
+    // Atomic anti double-tap guard for applyChanges (isApplyingChanges in UI
+    // state alone races with coroutine scheduling).
+    private val applyInProgress = AtomicBoolean(false)
+
+    private val _navigationEvent = MutableSharedFlow<NavigationEvent>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val navigationEvent: SharedFlow<NavigationEvent> = _navigationEvent.asSharedFlow()
 
     private val newlyAddedTargetFolders = MutableStateFlow<Map<String, String>>(emptyMap())
@@ -236,6 +251,9 @@ class SwiperViewModel @Inject constructor(
     companion object {
         private const val logTag ="SwiperViewModel_DEBUG"
         private const val jitlogTag ="SwiperViewModel_JIT"
+        // Cap copia share/open in cacheDir/shared e TTL pulizia.
+        private const val MAX_SHARED_COPY_BYTES = 1024L * 1024L * 1024L
+        private const val SHARED_COPY_TTL_MS = 24L * 60L * 60L * 1000L
     }
 
     init {
@@ -576,6 +594,8 @@ class SwiperViewModel @Inject constructor(
                         }
                     }
 
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 val errorMessage = context.getString(R.string.failed_load_media_prefix, e.message)
                 _uiState.update { it.copy(isLoading = false, error = errorMessage) }
@@ -599,13 +619,31 @@ class SwiperViewModel @Inject constructor(
         return SummaryLists(toDelete, toKeep, toConvert, groupedMoves)
     }
 
-    private fun processAndAdvance(change: PendingChange? = null, skipCurrent: Boolean = false) {
+    private fun processAndAdvance(change: PendingChange? = null, skipCurrent: Boolean = false, expectedItemId: String? = null) {
+        if (_uiState.value.isApplyingChanges) return
         change?.let { coilPreloader.preload(listOf(it.item)) }
         prewarmNextImages()
 
-        viewModelScope.launch {
-            _uiState.update { currentState ->
+        // Synchronous atomic update (was viewModelScope.launch): two rapid
+        // swipes captured the same currentItem and both appended a decision,
+        // advancing twice and skipping an unseen file. Now the first swipe
+        // advances currentItem immediately, so the second swipe's change no
+        // longer matches currentItem and is rejected below.
+        _uiState.update { currentState ->
                 val itemToProcess = currentState.currentItem ?: return@update currentState
+                if (expectedItemId != null && expectedItemId != itemToProcess.id) {
+                    return@update currentState
+                }
+                if (change != null && change.item.id != itemToProcess.id) {
+                    Log.w(logTag, "Ignoring stale swipe decision for [redacted]; current is [redacted]")
+                    return@update currentState
+                }
+                if (change != null && currentState.pendingChanges.any {
+                        it.item.id == change.item.id && it.action::class == change.action::class
+                    }) {
+                    Log.w(logTag, "Ignoring duplicate pending decision for [redacted]")
+                    return@update currentState
+                }
 
                 // Step 1: Determine new lists of changes and skips
                 val newPendingChanges = if (change != null) {
@@ -666,7 +704,6 @@ class SwiperViewModel @Inject constructor(
                     toConvert = summary.toConvert,
                     groupedMoves = summary.groupedMoves
                 )
-            }
         }
     }
 
@@ -697,8 +734,8 @@ class SwiperViewModel @Inject constructor(
     }
 
     fun handleSkip() {
-        if (_uiState.value.currentItem == null) return
-        processAndAdvance(skipCurrent = true)
+        val itemId = _uiState.value.currentItem?.id ?: return
+        processAndAdvance(skipCurrent = true, expectedItemId = itemId)
     }
 
     fun moveToFolder(folderPath: String) {
@@ -713,6 +750,12 @@ class SwiperViewModel @Inject constructor(
             if (!currentItem.isVideo || _uiState.value.isCurrentItemPendingConversion) return@launch
 
             val deleteAfter = screenshotDeletesVideo.first()
+            // The user may have swiped away while the preference was read.
+            if (_uiState.value.currentItem?.id != currentItem.id) return@launch
+            if (_uiState.value.pendingChanges.any {
+                    it.item.id == currentItem.id &&
+                        (it.action is SwiperAction.Screenshot || it.action is SwiperAction.ScreenshotAndDelete)
+                }) return@launch
             val change = if (deleteAfter) {
                 PendingChange(currentItem, SwiperAction.ScreenshotAndDelete(currentItem, timestampMicros))
             } else {
@@ -750,8 +793,10 @@ class SwiperViewModel @Inject constructor(
             val parentPath = withContext(Dispatchers.IO) {
                 try {
                     File(currentItem.id).parent
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    Log.e(logTag, "Could not determine parent path for ${currentItem.id}", e)
+                    Log.e(logTag, "Could not determine parent path for [redacted] (${e.javaClass.simpleName})")
                     null
                 }
             }
@@ -778,8 +823,13 @@ class SwiperViewModel @Inject constructor(
     }
 
     fun applyChanges() {
+        if (!applyInProgress.compareAndSet(false, true)) {
+            Log.w(logTag, "applyChanges ignored: already in progress")
+            return
+        }
+        _uiState.update { it.copy(isApplyingChanges = true) }
         viewModelScope.launch {
-            _uiState.update { it.copy(isApplyingChanges = true) }
+          try {
 
             val initialChanges = _uiState.value.pendingChanges
             if (initialChanges.isEmpty()) {
@@ -823,21 +873,56 @@ class SwiperViewModel @Inject constructor(
                 it.action is SwiperAction.Screenshot || it.action is SwiperAction.ScreenshotAndDelete
             }
             val conversionResults = mutableMapOf<String, MediaItem>()
+            var conversionSuccess = true
             if (conversionActions.isNotEmpty()) {
                 val quality = screenshotJpegQuality.first().toIntOrNull() ?: 90
+                data class ConversionOutcome(
+                    val itemId: String,
+                    val newItem: MediaItem?,
+                    val trashOutcome: Esito?
+                )
                 val conversionJobs = conversionActions.map { change ->
                     async {
-                        val timestamp = when (val action = change.action) {
-                            is SwiperAction.Screenshot -> action.timestampMicros
-                            is SwiperAction.ScreenshotAndDelete -> action.timestampMicros
-                            else -> -1L
-                        }
-                        fileOperationsHelper.convertVideoToImage(change.item, timestamp, quality).getOrNull()?.let { newItem ->
-                            change.item.id to newItem
+                        when (val action = change.action) {
+                            is SwiperAction.Screenshot -> ConversionOutcome(
+                                itemId = change.item.id,
+                                newItem = fileOperationsHelper
+                                    .convertVideoToImage(change.item, action.timestampMicros, quality)
+                                    .getOrNull(),
+                                trashOutcome = null
+                            )
+                            is SwiperAction.ScreenshotAndDelete -> {
+                                // Safe order is inside the helper: verified
+                                // conversion first, original to trash only
+                                // after success. Never fall back to a
+                                // permanent repository delete here.
+                                val converted = fileOperationsHelper
+                                    .convertiECestinaOriginale(change.item, action.timestampMicros, quality)
+                                    .getOrNull()
+                                ConversionOutcome(
+                                    itemId = change.item.id,
+                                    newItem = converted?.first,
+                                    trashOutcome = converted?.second
+                                )
+                            }
+                            else -> ConversionOutcome(change.item.id, null, null)
                         }
                     }
                 }
-                conversionResults.putAll(conversionJobs.awaitAll().filterNotNull().toMap())
+                conversionJobs.awaitAll().forEach { outcome ->
+                    if (outcome.newItem == null) {
+                        conversionSuccess = false
+                        Log.w(logTag, "Screenshot conversion failed; original kept")
+                    } else {
+                        conversionResults[outcome.itemId] = outcome.newItem
+                    }
+                    outcome.trashOutcome?.let { trashOutcome ->
+                        if (trashOutcome !is Esito.Fatto && trashOutcome !is Esito.GiaAssente) {
+                            conversionSuccess = false
+                            Log.w(logTag, "Screenshot original was not trashed (${trashOutcome.javaClass.simpleName})")
+                        }
+                    }
+                }
             }
 
             val finalMoveMap = mutableMapOf<String, String>()
@@ -851,9 +936,14 @@ class SwiperViewModel @Inject constructor(
                 val hasMove = changes.any { it.action is SwiperAction.Move }
                 val hasDelete = changes.any { it.action is SwiperAction.Delete }
                 val hasScreenshotAndDelete = changes.any { it.action is SwiperAction.ScreenshotAndDelete }
+                val hasConversionAction = changes.any {
+                    it.action is SwiperAction.Screenshot || it.action is SwiperAction.ScreenshotAndDelete
+                }
 
                 if (hasScreenshotAndDelete) {
-                    itemsToDelete.add(originalItem)
+                    // convertiECestinaOriginale has already trashed the
+                    // original after a verified conversion. If either step
+                    // failed, keep the original: no permanent-delete fallback.
                     if (newImageItem != null) {
                         changes.find { it.action is SwiperAction.Move }?.let { moveChange ->
                             val moveAction = moveChange.action as SwiperAction.Move
@@ -872,13 +962,13 @@ class SwiperViewModel @Inject constructor(
                     if (hasMove) {
                         val moveAction = changes.first { it.action is SwiperAction.Move }.action as SwiperAction.Move
                         finalMoveMap[originalItem.id] = moveAction.targetFolderPath
-                    } else if (hasDelete) {
+                    } else if (hasDelete && !hasConversionAction) {
                         itemsToDelete.add(originalItem)
                     }
                 }
             }
 
-            var success = true
+            var success = conversionSuccess
             var moveResults: Map<String, MediaItem> = emptyMap()
 
             if (finalMoveMap.isNotEmpty()) {
@@ -894,6 +984,16 @@ class SwiperViewModel @Inject constructor(
             }
 
             completeChanges(success, validatedChanges, moveResults)
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            Log.e(logTag, "applyChanges failed (${e.javaClass.simpleName})")
+            _uiState.update { it.copy(error = context.getString(R.string.failed_apply_changes), showSummarySheet = true) }
+          } finally {
+            // Never leave the spinner/guard stuck, whatever happened above.
+            _uiState.update { it.copy(isApplyingChanges = false) }
+            applyInProgress.set(false)
+          }
         }
     }
 
@@ -925,13 +1025,15 @@ class SwiperViewModel @Inject constructor(
     }
 
 
-    private fun completeChanges(
+    private suspend fun completeChanges(
         success: Boolean,
         originalChanges: List<PendingChange>,
         moveResults: Map<String, MediaItem> = emptyMap()
     ) {
         if (success) {
-            viewModelScope.launch {
+            // Inline (was a nested launch): applyChanges' finally must not
+            // release the guard before pending changes are actually cleared.
+            run {
                 val folderDeltas = mutableMapOf<String, FolderDelta>()
 
                 // Calculate net changes for each folder
@@ -986,6 +1088,33 @@ class SwiperViewModel @Inject constructor(
                 if (_rememberProcessedMediaEnabled && permanentPathsToStore.isNotEmpty()) {
                     withContext(NonCancellable) { preferencesRepository.addProcessedMediaPaths(permanentPathsToStore) }
                 }
+
+                // Informational widget only: aggregate counters, recorded
+                // solely after the whole apply succeeded.
+                val reviewedItems = originalChanges.distinctBy { it.item.id }
+                val removedItems = originalChanges
+                    .filter {
+                        it.action is SwiperAction.Delete ||
+                            it.action is SwiperAction.ScreenshotAndDelete
+                    }
+                    .distinctBy { it.item.id }
+                val removedIds = removedItems.map { it.item.id }.toSet()
+                val keptCount = originalChanges
+                    .filter {
+                        it.action is SwiperAction.Keep ||
+                            it.action is SwiperAction.Screenshot ||
+                            it.action is SwiperAction.Move
+                    }
+                    .map { it.item.id }
+                    .distinct()
+                    .count { it !in removedIds }
+                StorageInfoWidgetStateStore.recordLastSession(
+                    context = context,
+                    reviewedCount = reviewedItems.size,
+                    keptCount = keptCount,
+                    removedCount = removedItems.size,
+                    freedBytes = removedItems.sumOf { it.item.size.coerceAtLeast(0L) }
+                )
 
                 val emptyChanges = emptyList<PendingChange>()
                 val summary = processSummaryLists(emptyChanges, _uiState.value.folderIdToNameMap)
@@ -1064,12 +1193,14 @@ class SwiperViewModel @Inject constructor(
             val removedFromSession = sessionProcessedMediaIds.removeAll { path ->
                 try {
                     File(path).parent == folderPath
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     false
                 }
             }
             if (removedFromSession) {
-                Log.d(logTag, "Removed session-sorted media from '$folderPath'.")
+                Log.d(logTag, "Removed session-sorted media from [redacted].")
             }
 
             _uiState.update { it.copy(toastMessage = context.getString(R.string.forget_success_toast, File(folderPath).name)) }
@@ -1211,58 +1342,157 @@ class SwiperViewModel @Inject constructor(
     fun shareCurrentItem() {
         val currentItem = _uiState.value.currentItem ?: return
         dismissMediaItemMenu()
-
-        val shareUri = if (currentItem.uri.scheme == "file") {
-            try {
-                val file = File(currentItem.id)
-                FileProvider.getUriForFile(context, "${context.packageName}.provider", file)
-            } catch (e: Exception) {
-                Log.e(logTag, "Error creating content URI for sharing", e)
+        viewModelScope.launch {
+            val shareUri = withContext(Dispatchers.IO) { preparaUriCondivisibile(currentItem) }
+            if (shareUri == null) {
                 Toast.makeText(context, context.getString(R.string.error_creating_uri), Toast.LENGTH_LONG).show()
-                return
+                return@launch
             }
-        } else {
-            currentItem.uri
-        }
-
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = context.contentResolver.getType(shareUri) ?: "*/*"
-            putExtra(Intent.EXTRA_STREAM, shareUri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        try {
-            val chooser = Intent.createChooser(shareIntent, context.getString(R.string.share)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = context.contentResolver.getType(shareUri) ?: currentItem.mimeType.ifBlank { "*/*" }
+                putExtra(Intent.EXTRA_STREAM, shareUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            context.startActivity(chooser)
-        } catch (e: Exception) {
-            Toast.makeText(context, context.getString(R.string.no_app_to_share), Toast.LENGTH_LONG).show()
+            try {
+                val chooser = Intent.createChooser(shareIntent, context.getString(R.string.share)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(chooser)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(context, context.getString(R.string.no_app_to_share), Toast.LENGTH_LONG).show()
+            }
         }
     }
 
     fun openCurrentItem() {
         val currentItem = _uiState.value.currentItem ?: return
         dismissMediaItemMenu()
-        val viewUri = if (currentItem.uri.scheme == "file") {
-            try {
-                val file = File(currentItem.id)
-                FileProvider.getUriForFile(context, "${context.packageName}.provider", file)
-            } catch (e: Exception) {
-                currentItem.uri // fallback
+        viewModelScope.launch {
+            val viewUri = withContext(Dispatchers.IO) { preparaUriCondivisibile(currentItem) }
+            if (viewUri == null) {
+                // Mai fallback file://: FileUriExposedException e grant
+                // sull'intero storage. Fail-closed con messaggio.
+                Toast.makeText(context, context.getString(R.string.error_creating_uri), Toast.LENGTH_LONG).show()
+                return@launch
             }
-        } else {
-            currentItem.uri
+            val openIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(
+                    viewUri,
+                    context.contentResolver.getType(viewUri) ?: currentItem.mimeType.ifBlank { null }
+                )
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                context.startActivity(openIntent)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(context, context.getString(R.string.no_app_to_open), Toast.LENGTH_LONG).show()
+            }
         }
+    }
 
-        val openIntent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(viewUri, context.contentResolver.getType(viewUri))
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        try {
-            context.startActivity(openIntent)
+    /**
+     * URI sicuro da concedere ad altre app, in ordine:
+     * 1. URI MediaStore `content://` dell'item indicizzato (o ritrovato
+     *    per path esatto se l'item era `file://` ma e' indicizzato);
+     * 2. copia in `cacheDir/shared/` (unico path del FileProvider
+     *    cache-only), con cap dimensione, pulizia copie vecchie e nome
+     *    casuale sanificato. Nessun fallback `file://`.
+     * Da chiamare su Dispatchers.IO.
+     */
+    private fun preparaUriCondivisibile(item: MediaItem): Uri? {
+        if (item.uri.scheme == "content") return item.uri
+        uriMediaStorePerPath(item.id)?.let { return it }
+
+        val sorgente = File(item.id)
+        if (!sorgente.isFile || Files.isSymbolicLink(sorgente.toPath())) return null
+        val dimensione = sorgente.length()
+        if (dimensione <= 0L || dimensione > MAX_SHARED_COPY_BYTES) return null
+
+        val sharedDir = File(context.cacheDir, "shared")
+        if (!sharedDir.exists() && !sharedDir.mkdirs()) return null
+        pulisciSharedCache(sharedDir, dimensione)
+
+        val nomeSicuro = item.displayName
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .take(80)
+            .ifBlank { "media" }
+        val copia = File(sharedDir, "${UUID.randomUUID()}-$nomeSicuro")
+        return try {
+            var scritti = 0L
+            sorgente.inputStream().use { input ->
+                FileOutputStream(copia).use { output ->
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    while (true) {
+                        val letti = input.read(buffer)
+                        if (letti < 0) break
+                        scritti += letti
+                        if (scritti > MAX_SHARED_COPY_BYTES) {
+                            throw java.io.IOException("Shared copy exceeds cap")
+                        }
+                        output.write(buffer, 0, letti)
+                    }
+                    output.flush()
+                    output.channel.force(true)
+                }
+            }
+            if (scritti != dimensione) throw java.io.IOException("Shared copy size mismatch")
+            FileProvider.getUriForFile(context, "${context.packageName}.provider", copia)
+        } catch (e: CancellationException) {
+            copia.delete()
+            throw e
         } catch (e: Exception) {
-            Toast.makeText(context, context.getString(R.string.no_app_to_open), Toast.LENGTH_LONG).show()
+            Log.e(logTag, "Error preparing shared copy (${e.javaClass.simpleName})")
+            copia.delete()
+            null
+        }
+    }
+
+    private fun uriMediaStorePerPath(path: String): Uri? = try {
+        val queryUri = MediaStore.Files.getContentUri("external")
+        context.contentResolver.query(
+            queryUri,
+            arrayOf(MediaStore.Files.FileColumns._ID),
+            "${MediaStore.Files.FileColumns.DATA} = ?",
+            arrayOf(path),
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                ContentUris.withAppendedId(queryUri, cursor.getLong(0))
+            } else {
+                null
+            }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(logTag, "MediaStore lookup for share failed (${e.javaClass.simpleName})")
+        null
+    }
+
+    /** Cancella copie >24h e, se serve spazio per la nuova, le piu' vecchie. */
+    private fun pulisciSharedCache(sharedDir: File, byteInArrivo: Long) {
+        val ora = System.currentTimeMillis()
+        val copie = sharedDir.listFiles()?.filter { it.isFile }?.sortedBy { it.lastModified() }
+            ?: return
+        var totale = 0L
+        copie.forEach { copia ->
+            if (ora - copia.lastModified() > SHARED_COPY_TTL_MS) {
+                copia.delete()
+            } else {
+                totale += copia.length()
+            }
+        }
+        val restanti = sharedDir.listFiles()?.filter { it.isFile }?.sortedBy { it.lastModified() }
+            ?: return
+        for (copia in restanti) {
+            if (totale + byteInArrivo <= MAX_SHARED_COPY_BYTES) break
+            totale -= copia.length()
+            copia.delete()
         }
     }
 
@@ -1305,7 +1535,7 @@ class SwiperViewModel @Inject constructor(
         } else {
             sessionHiddenTargetFolders.value = emptySet()
             viewModelScope.launch {
-                _navigationEvent.emit(NavigationEvent.NavigateUp)
+                _navigationEvent.tryEmit(NavigationEvent.NavigateUp)
             }
         }
     }
@@ -1315,7 +1545,7 @@ class SwiperViewModel @Inject constructor(
             logJitSummary()
             sessionHiddenTargetFolders.value = emptySet()
             _uiState.update { it.copy(showConfirmExitDialog = false) }
-            _navigationEvent.emit(NavigationEvent.NavigateUp)
+            _navigationEvent.tryEmit(NavigationEvent.NavigateUp)
         }
     }
 
@@ -1354,6 +1584,7 @@ class SwiperViewModel @Inject constructor(
     }
 
     fun revertChange(changeToRevert: PendingChange) {
+        if (_uiState.value.isApplyingChanges) return
         _uiState.update { currentState ->
             val updatedPendingChanges = currentState.pendingChanges.filterNot { it.timestamp == changeToRevert.timestamp }
             savedStateHandle["pendingChanges"] = ArrayList(updatedPendingChanges)
@@ -1399,6 +1630,7 @@ class SwiperViewModel @Inject constructor(
 
 
     fun resetPendingChanges() {
+        if (_uiState.value.isApplyingChanges) return
         _uiState.update { currentState ->
             val emptyChanges = emptyList<PendingChange>()
             val summary = processSummaryLists(emptyChanges, currentState.folderIdToNameMap)

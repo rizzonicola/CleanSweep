@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="oss_licenses_title">Open-Source Licenses</string>
+    <string name="oss_license_content_missing">License content not found. Please check the library\'s website for more information.</string>
+    <string name="cd_folder">Folder</string>
+    <string name="add_target_folder_title">Add Target Folder</string>
+    <string name="search_or_enter_path">Search or Enter Path</string>
+    <string name="new_folder_name_optional">New Folder Name (optional)</string>
+    <string name="leave_blank_to_import_folder">Leave blank to import folder</string>
+    <string name="folder_already_exists">A folder with this name already exists: %1$s</string>
+    <string name="folder_similar_name_exists">A folder with a similar name exists: %1$s</string>
+    <string name="add_to_target_favorites">Add to Target Favorites</string>
+    <string name="import_action">Import</string>
+    <string name="create_and_move">Create &amp; Move</string>
+    <string name="import_and_move">Import &amp; Move</string>
+    <string name="rename_folder_title">Rename Folder</string>
+    <string name="renaming_folder">Renaming: %1$s</string>
+    <string name="new_folder_name">New folder name</string>
+    <string name="import_entries_truncated">Only the first %1$d entries were imported.</string>
+    <string name="too_many_folders_selected">Select at most %1$d folders per session.</string>
+</resources>

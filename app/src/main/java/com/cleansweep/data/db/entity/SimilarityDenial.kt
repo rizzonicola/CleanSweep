@@ -18,13 +18,20 @@
 package com.cleansweep.data.db.entity
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
  * Represents a pair of files that the user has explicitly flagged as NOT being similar.
  * This acts as a "logical denial" to prevent the algorithm from grouping them in the future.
  */
-@Entity(tableName = "similarity_denials")
+@Entity(
+    tableName = "similarity_denials",
+    indices = [
+        Index(value = ["pathA"], name = "index_similarity_denials_pathA"),
+        Index(value = ["pathB"], name = "index_similarity_denials_pathB")
+    ]
+)
 data class SimilarityDenial(
     @PrimaryKey val pairKey: String, // Format: "pathA|pathB" where pathA < pathB
     val pathA: String,

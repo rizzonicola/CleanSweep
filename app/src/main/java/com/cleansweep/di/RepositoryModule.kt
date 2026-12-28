@@ -23,14 +23,15 @@ import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
-import javax.inject.Singleton
 
 @Module
 @InstallIn(SingletonComponent::class)
 abstract class RepositoryModule {
 
+    // Unscoped on purpose: DirectMediaRepositoryImpl is already
+    // @Singleton with an @Inject constructor, which is what guarantees a
+    // single instance; repeating the scope here is redundant.
     @Binds
-    @Singleton
     abstract fun bindMediaRepository(
         directMediaRepositoryImpl: DirectMediaRepositoryImpl
     ): MediaRepository
