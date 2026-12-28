@@ -6,7 +6,9 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 ## [Unreleased] — bonifica in corso
 
 > Stato: copia locale di lavoro derivata da CleanSweep v1.0.0 upstream.
-> Nessuna release pubblicata, nessuna build ancora verificata.
+> Nessuna release pubblicata. Build debug/release, lint release e 52 test
+> unitari JVM verificati in locale (28 dicembre 2026); test strumentati e
+> verifica su device non ancora eseguiti.
 > Le voci sotto descrivono il lavoro di bonifica in corso e i suoi
 > criteri di accettazione: una voce va considerata "fatta" solo quando
 > codice, test e verifica su device la confermano.
@@ -59,10 +61,47 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 - Suite di test unitari JVM sui flussi safety-critical (exact falsi,
   overwrite, cestino, containment, similarità), scritta come specifica
-  della bonifica.
-- CI con test e lint bloccanti; build release per arm64-v8a,
-  armeabi-v7a e universal con checksum e firma da secret, senza
-  fallback silenzioso a firma debug.
+  della bonifica: 52/52 verdi.
+- Schema Room `4.json` generato dalla build e committato.
+- Build locale verificata con JDK 17: `testDebugUnitTest assembleDebug
+  assembleRelease` verdi (lintVitalRelease e R8 inclusi) e
+  `assembleDebugAndroidTest` verde. Release senza secret firmata con
+  chiave debug; con `CLEANSWEEP_RELEASE_*` o `ANDROID_KEYSTORE_PATH`/
+  `ANDROID_KEYSTORE_PASSWORD`/`ANDROID_KEY_ALIAS`/`ANDROID_KEY_PASSWORD`
+  usa la chiave release.
+- Workflow release per arm64-v8a, armeabi-v7a e universal con checksum
+  e firma da secret (fallback debug dichiarato), aggiornato per la nuova
+  toolchain in `cleansweep-fork/workflow/build-release-apks.yml`; non
+  ancora installato in `.github/workflows` e mai eseguito su GitHub
+  Actions. Test e lint bloccanti in CI restano da configurare.
+
+### Toolchain e dipendenze (aggiornamento 28 dicembre 2026)
+
+- Toolchain: Gradle 9.8.1 con `distributionSha256Sum`, AGP 9.4.1 (Kotlin
+  integrato), plugin Compose 2.4.21 (la 2.5.0 non è compatibile con Hilt
+  2.61: metadata massima 2.4.0), KSP 2.3.16, Hilt plugin/lib 2.61
+  allineati, compileSdk 37.1, targetSdk 36, minSdk 29.
+- Compose BOM 2026.12.00 (Compose UI 1.13.1, Material3 1.5.0 senza pin);
+  core-ktx 1.20.0, lifecycle 2.11.1, activity-compose 1.13.1, WorkManager
+  2.12.0, hilt-work e hilt-navigation-compose 1.4.0, navigation 2.10.2,
+  Room 2.8.5, Media3 1.11.2, DataStore 1.3.0, AboutLibraries 15.3.0.
+- Coil 2.7.0 → Coil 3.6.3 (`io.coil-kt.coil3`, senza modulo di rete; la
+  3.7.0 richiede Kotlin 2.5.0). GIF/WebP e frame video usano i decoder
+  ServiceLoader di `coil-gif`/`coil-video`.
+- Rimossi `appcompat` (BaseActivity ora `ComponentActivity`, tema
+  `android:Theme.DeviceDefault.DayNight`, cambio lingua via
+  `AppLocaleManager`), `accompanist-permissions` (import inutilizzato) e
+  `material-icons-extended`: le 68 icone usate sono path vettoriali locali
+  in `ui/icons/AppIcons.kt`, derivati da material-icons 1.7.8 (Apache-2.0).
+- Jetifier disattivato; flag compilatore Kotlin non supportati rimossi.
+- Versioni centralizzate in `gradle/libs.versions.toml` e dipendenze
+  bloccate in `app/gradle.lockfile`.
+- Dimensione APK dopo la rimozione delle icone: debug 52,7 MB (era
+  86,3 MB), release minificata 5,9 MB.
+- Non inclusi in questo aggiornamento: Kotlin 2.5.0 (bloccato da Hilt
+  2.61), Navigation 3, Room 3, metadata di verifica Gradle, test
+  strumentati, Baseline Profile, MediaStore/SAF, fusione BFS, taratura
+  hashing e split di PreferencesRepository.
 
 ### Documentazione
 
