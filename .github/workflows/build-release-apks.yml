@@ -1,0 +1,259 @@
+name: Build APK release (fork bonifica)
+
+# Compila i 3 APK release del fork bonificato (arm64-v8a, armeabi-v7a,
+# universal) e li allega alla release GitHub del tag indicato.
+# - Alla pubblicazione di una release (release: published) compila il tag
+#   della release e carica APK + SHA256SUMS.txt.
+# - Da Actions > Run workflow si indica un tag del fork (es. v1.0.1): se la
+#   release non esiste viene creata, altrimenti aggiornata con gli APK.
+#
+# Firma: se nei secret del repo ci sono ANDROID_KEYSTORE_BASE64,
+# ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS e ANDROID_KEY_PASSWORD gli APK
+# sono firmati con quella chiave release. Senza secret viene usata la firma
+# debug generata in CI: installabile, ma la firma cambia a ogni run e Android
+# rifiutera' l'aggiornamento sopra la versione precedente.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag del fork da compilare (es. v1.0.1)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-release-apks
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Compila APK e pubblica la release del fork
+    runs-on: ubuntu-latest
+    steps:
+      - name: Determina tag da compilare
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "release" ]; then
+            tag="$RELEASE_TAG"
+          else
+            tag="${INPUT_TAG:-}"
+          fi
+          case "$tag" in
+            ""|*[!A-Za-z0-9._-]*)
+              echo "::error::Tag non valido: '$tag'"
+              exit 1
+              ;;
+          esac
+          notes="$RUNNER_TEMP/cleansweep-release-notes.md"
+          release_exists=false
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            release_exists=true
+          fi
+          {
+            echo "APK release del fork bonificato di CleanSweep, tag \`$tag\`."
+            echo
+            echo "- \`cleansweep-$tag-arm64-v8a.apk\` — telefoni moderni a 64 bit (consigliato)"
+            echo "- \`cleansweep-$tag-armeabi-v7a.apk\` — dispositivi ARM a 32 bit"
+            echo "- \`cleansweep-$tag-universal.apk\` — tutte le architetture"
+            echo "- \`SHA256SUMS.txt\` — checksum SHA-256 degli APK"
+          } > "$notes"
+          {
+            echo "tag=$tag"
+            echo "release_exists=$release_exists"
+            echo "notes_file=$notes"
+          } >> "$GITHUB_OUTPUT"
+          echo "Tag: $tag | release gia' esistente: $release_exists"
+
+      - name: Checkout del codice da compilare
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.resolve.outputs.tag }}
+          fetch-depth: 1
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v6
+        with:
+          # JDK 17 basta a Gradle 9.8.1 e AGP 9.4.1 (entrambi Java 17) ed e'
+          # la toolchain 17 del progetto: nessun download di toolchain.
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Setup Android SDK (API 37.1)
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platforms;android-37.1 build-tools;37.0.0"
+
+      - name: Prepara keystore di firma (se configurata)
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            if [ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ] || [ -z "${ANDROID_KEY_ALIAS:-}" ] || [ -z "${ANDROID_KEY_PASSWORD:-}" ]; then
+              echo "::error::ANDROID_KEYSTORE_BASE64 e' impostato ma manca uno tra ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD."
+              exit 1
+            fi
+            keystore="$RUNNER_TEMP/cleansweep-release.keystore"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+            echo "ANDROID_KEYSTORE_PATH=$keystore" >> "$GITHUB_ENV"
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+            echo "Firma: chiave release dai secret."
+          else
+            echo "mode=debug" >> "$GITHUB_OUTPUT"
+            echo "::warning::Nessun keystore nei secret: APK firmati con chiave debug generata in CI. La firma cambiera' a ogni run, quindi gli aggiornamenti sopra una versione precedente verranno rifiutati da Android."
+          fi
+
+      - name: Configura split ABI per la CI
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import sys
+
+          path = Path("app/build.gradle.kts")
+          text = path.read_text()
+
+          # Rimuovi la rinomina custom dell'APK: darebbe lo stesso nome a
+          # tutti gli split, facendoli sovrascrivere a vicenda.
+          start = text.find("androidComponents {")
+          if start != -1:
+              brace = text.find("{", start)
+              depth = 0
+              end = None
+              for i in range(brace, len(text)):
+                  if text[i] == "{":
+                      depth += 1
+                  elif text[i] == "}":
+                      depth -= 1
+                      if depth == 0:
+                          end = i + 1
+                          break
+              if end is None:
+                  sys.exit("Blocco androidComponents non chiuso in app/build.gradle.kts")
+              text = text[:start] + text[end:]
+
+          # Split per ABI: arm64-v8a, armeabi-v7a e universal.
+          if "splits {" not in text:
+              splits = (
+                  "    splits {\n"
+                  "        abi {\n"
+                  "            isEnable = true\n"
+                  "            reset()\n"
+                  '            include("arm64-v8a", "armeabi-v7a")\n'
+                  "            isUniversalApk = true\n"
+                  "        }\n"
+                  "    }\n"
+                  "\n"
+              )
+              if "    buildTypes {" not in text:
+                  sys.exit("buildTypes non trovato in app/build.gradle.kts")
+              text = text.replace("    buildTypes {", splits + "    buildTypes {", 1)
+
+          path.write_text(text)
+          print("app/build.gradle.kts adattato per la CI (split ABI).")
+          PY
+          git --no-pager diff -- app/build.gradle.kts || true
+
+      - name: Compila APK release (v8, v7, universal)
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --stacktrace --console=plain
+
+      - name: Raccogli e verifica i 3 APK
+        env:
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import shutil
+          import sys
+          from pathlib import Path
+
+          tag = os.environ["TAG"]
+          out_dir = Path("app/build/outputs/apk/release")
+          metadata = json.loads((out_dir / "output-metadata.json").read_text())
+          dist = Path("dist")
+          dist.mkdir(exist_ok=True)
+
+          found = {}
+          for element in metadata["elements"]:
+              abi = "universal"
+              for f in element.get("filters", []):
+                  if f.get("filterType") == "ABI":
+                      abi = f["value"]
+              src = out_dir / element["outputFile"]
+              dst = dist / f"cleansweep-{tag}-{abi}.apk"
+              shutil.copyfile(src, dst)
+              found[abi] = dst
+              print(f"{abi}: {src} -> {dst} ({dst.stat().st_size} byte)")
+
+          expected = {"arm64-v8a", "armeabi-v7a", "universal"}
+          if set(found) != expected:
+              sys.exit(f"APK attesi {sorted(expected)}, trovati {sorted(found)}")
+          PY
+          apksigner="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          for apk in dist/*.apk; do
+            echo "Verifica firma: $apk"
+            "$apksigner" verify --print-certs "$apk"
+          done
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          ls -lh dist/
+
+      - name: Carica APK come artifact del run
+        uses: actions/upload-artifact@v7
+        with:
+          name: cleansweep-${{ steps.resolve.outputs.tag }}-apks
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Crea/aggiorna la release con gli APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+          NOTES_FILE: ${{ steps.resolve.outputs.notes_file }}
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+            echo "APK allegati alla release esistente $TAG."
+          else
+            if [ "$SIGNING_MODE" = "debug" ]; then
+              {
+                echo
+                echo "> Nota: APK firmati con chiave debug generata in CI (nessun keystore configurato nei secret). Per aggiornare sopra una versione precedente potrebbe servire disinstallare prima l'app."
+              } >> "$NOTES_FILE"
+            fi
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
+              --title "CleanSweep fork $TAG" --notes-file "$NOTES_FILE" --verify-tag
+            echo "Release $TAG creata nel fork con i 3 APK."
+          fi
+          {
+            echo "### CleanSweep fork $TAG"
+            echo
+            echo "- APK: arm64-v8a, armeabi-v7a, universal (+ SHA256SUMS.txt)"
+            echo "- Firma: $SIGNING_MODE"
+            echo "- Release: https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
+          } >> "$GITHUB_STEP_SUMMARY"

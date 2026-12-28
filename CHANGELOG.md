@@ -3,15 +3,15 @@
 Tutte le modifiche rilevanti di questo fork sono registrate qui.
 Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
-## [Unreleased] — bonifica in corso
+## [1.0.1] — 28 dicembre 2026
 
-> Stato: copia locale di lavoro derivata da CleanSweep v1.0.0 upstream.
-> Nessuna release pubblicata. Build debug/release, lint release e 52 test
-> unitari JVM verificati in locale (28 dicembre 2026); test strumentati e
-> verifica su device non ancora eseguiti.
-> Le voci sotto descrivono il lavoro di bonifica in corso e i suoi
-> criteri di accettazione: una voce va considerata "fatta" solo quando
-> codice, test e verifica su device la confermano.
+Prima release pubblicata del fork bonificato:
+[v1.0.1](https://github.com/rizzonicola/CleanSweep/releases/tag/v1.0.1)
+(versionCode 3, versionName 1.0.1), derivata da CleanSweep v1.0.0 upstream
+(main `2af68f2`). Build debug/release, lint release e 52 test unitari JVM
+verificati in locale (28 dicembre 2026); test strumentati e verifica su
+device non ancora eseguiti. Le voci sotto descrivono la bonifica inclusa
+in questa release; test su device e verifica sul campo restano da fare.
 
 ### Sicurezza e perdita dati (priorità massima)
 
@@ -70,10 +70,10 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
   `ANDROID_KEYSTORE_PASSWORD`/`ANDROID_KEY_ALIAS`/`ANDROID_KEY_PASSWORD`
   usa la chiave release.
 - Workflow release per arm64-v8a, armeabi-v7a e universal con checksum
-  e firma da secret (fallback debug dichiarato), aggiornato per la nuova
-  toolchain in `cleansweep-fork/workflow/build-release-apks.yml`; non
-  ancora installato in `.github/workflows` e mai eseguito su GitHub
-  Actions. Test e lint bloccanti in CI restano da configurare.
+  e firma da secret (fallback debug dichiarato) installato in
+  `.github/workflows/build-release-apks.yml`: compila i tag del fork (non
+  più i tag upstream), su evento release o `workflow_dispatch` con tag.
+  Test e lint bloccanti in CI restano da configurare.
 
 ### Toolchain e dipendenze (aggiornamento 28 dicembre 2026)
 
@@ -115,8 +115,12 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
   storage in sola lettura) sono reimplementate in forma sicura e
   registrate qui e in `NOTICE.md`; nessun trapianto di codice senza
   attribuzione.
-- Prima di una release: decidere nome, icona, applicationId e strategia
-  di firma propri del fork (vedi `NOTICE.md`).
+- Firma: APK release firmati con la chiave release del maintainer
+  configurata nei secret GitHub Actions. L'`applicationId` resta
+  `com.cleansweep` come upstream, ma la firma è diversa: l'app originale
+  va disinstallata prima di installare questa versione. Prima di una
+  pubblicazione su store/F-Droid restano da decidere nome, icona e
+  applicationId propri del fork (vedi `NOTICE.md`).
 
 ## [1.0.0] — upstream
 

@@ -8,12 +8,11 @@ mantenuto da [Nicola Rizzo](https://github.com/rizzonicola)
 sicurezza, stabilità, prestazioni e onestà dei testi, dopo un audit statico
 approfondito del codice originale e del progetto derivato Cleanify.
 
-> **Stato: lavoro in corso, nessuna release.** Build debug e release e
-> 52 test unitari JVM verificati in locale; mancano ancora test strumentati
-> e prova su device. Non usarla su una libreria foto reale senza un backup
-> completo e indipendente finché la bonifica non è chiusa e verificata.
-> Vedi [CHANGELOG.md](CHANGELOG.md) (sezione *Unreleased*) per cosa sta
-> cambiando.
+> **Prima release: [v1.0.1](https://github.com/rizzonicola/CleanSweep/releases/tag/v1.0.1)
+> (28 dicembre 2026).** Build debug e release, lint release e 52 test unitari
+> JVM verificati in locale; mancano ancora test strumentati e prova su device.
+> Non usarla su una libreria foto reale senza un backup completo e
+> indipendente. Vedi [CHANGELOG.md](CHANGELOG.md) per il dettaglio.
 
 ## Cosa fa
 
@@ -87,7 +86,7 @@ Limiti onesti allo stato attuale:
   obbligatoria nel design del fork.
 - Build, test unitari JVM e lint release sono verdi in locale; test
   strumentati e prova su device con dataset di test non sono ancora stati
-  eseguiti, quindi nessuna garanzia di rilascio.
+  eseguiti: usala con backup e cautela.
 
 ## Galleria (upstream)
 
@@ -113,6 +112,9 @@ Screenshot del progetto originale; l'interfaccia del fork può differire.
 - Build richiesta: JDK 17, Android SDK Platform 37.1 (compileSdk 37.1,
   targetSdk 36, minSdk 29). Comando di verifica:
   `./gradlew testDebugUnitTest assembleDebug assembleRelease`.
+- Release: il workflow `.github/workflows/build-release-apks.yml` compila e
+  firma i 3 APK (arm64-v8a, armeabi-v7a, universal) più `SHA256SUMS.txt` per
+  il tag pubblicato come GitHub Release.
 - Le modifiche della bonifica sono tracciate in
   [CHANGELOG.md](CHANGELOG.md); provenienza e attribuzioni in
   [NOTICE.md](NOTICE.md).
