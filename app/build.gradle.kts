@@ -15,7 +15,8 @@ ksp {
 
 android {
     namespace = "com.cleansweep"
-    compileSdk = 36
+    compileSdk = 37
+    compileSdkMinor = 1
 
     kotlin {
         jvmToolchain(17)
@@ -120,44 +121,44 @@ aboutLibraries {
 }
 
 dependencies {
-    val composeBomVersion = "2026.01.01"
+    val composeBomVersion = "2026.12.00"
     implementation(platform("androidx.compose:compose-bom:$composeBomVersion"))
     androidTestImplementation(platform("androidx.compose:compose-bom:$composeBomVersion"))
 
     // Core Android dependencies
-    implementation("androidx.core:core-ktx:1.17.0")
+    implementation("androidx.core:core-ktx:1.20.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.10.0")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
-    implementation("androidx.activity:activity-compose:1.12.3")
-    implementation("androidx.lifecycle:lifecycle-service:2.10.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
+    implementation("androidx.activity:activity-compose:1.13.1")
+    implementation("androidx.lifecycle:lifecycle-service:2.11.1")
     implementation("androidx.core:core-splashscreen:1.2.0")
 
     // WorkManager
-    val work_version = "2.11.1"
+    val work_version = "2.12.0"
     implementation("androidx.work:work-runtime-ktx:$work_version")
 
     // Hilt integration for WorkManager
-    implementation("androidx.hilt:hilt-work:1.3.0")
+    implementation("androidx.hilt:hilt-work:1.4.0")
 
     // Compose
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
-    implementation("androidx.compose.ui:ui-tooling-preview")
-    implementation("androidx.compose.material3:material3:1.4.0")
+    debugImplementation("androidx.compose.ui:ui-tooling-preview")
+    implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0")
-    implementation("androidx.navigation:navigation-compose:2.9.7")
-    implementation("androidx.compose.material3:material3-window-size-class:1.4.0")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
+    implementation("androidx.navigation:navigation-compose:2.10.2")
+    implementation("androidx.compose.material3:material3-window-size-class")
 
     implementation("com.google.dagger:hilt-android:2.61")
     ksp("com.google.dagger:hilt-compiler:2.61")
-    implementation("androidx.hilt:hilt-navigation-compose:1.3.0")
+    implementation("androidx.hilt:hilt-navigation-compose:1.4.0")
 
     // Room
-    implementation("androidx.room:room-runtime:2.8.4")
-    ksp("androidx.room:room-compiler:2.8.4")
-    implementation("androidx.room:room-ktx:2.8.4")
+    implementation("androidx.room:room-runtime:2.8.5")
+    ksp("androidx.room:room-compiler:2.8.5")
+    implementation("androidx.room:room-ktx:2.8.5")
 
     // Coil
     implementation("io.coil-kt:coil-compose:2.7.0")
@@ -165,21 +166,21 @@ dependencies {
     implementation("io.coil-kt:coil-gif:2.7.0")
 
     // ExoPlayer (Media3)
-    implementation("androidx.media3:media3-exoplayer:1.9.2")
-    implementation("androidx.media3:media3-ui:1.9.2")
-    implementation("androidx.media3:media3-common:1.9.2")
+    implementation("androidx.media3:media3-exoplayer:1.11.2")
+    implementation("androidx.media3:media3-ui:1.11.2")
+    implementation("androidx.media3:media3-common:1.11.2")
 
     // Permissions handling
     implementation("com.google.accompanist:accompanist-permissions:0.37.3")
 
     // DataStore for preferences
-    implementation("androidx.datastore:datastore-preferences:1.2.0")
+    implementation("androidx.datastore:datastore-preferences:1.3.0")
 
     // DocumentFile for folder/file operations
     implementation("androidx.documentfile:documentfile:1.1.0")
 
     // Licenses
-    implementation("com.mikepenz:aboutlibraries-compose:12.2.4")
+    implementation("com.mikepenz:aboutlibraries-compose-m3:15.3.0")
 
     // Testing
     testImplementation("junit:junit:4.13.2")
@@ -187,5 +188,5 @@ dependencies {
     androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-tooling")
-    debugImplementation("androidx.compose.ui:ui-test-manifest:1.10.2")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

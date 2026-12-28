@@ -49,15 +49,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.cleansweep.ui.components.FastScrollbar
 import com.mikepenz.aboutlibraries.entity.Library
-import com.mikepenz.aboutlibraries.ui.compose.LibrariesContainer
 import com.mikepenz.aboutlibraries.ui.compose.LibraryDefaults
-import com.mikepenz.aboutlibraries.ui.compose.libraryColors
-import com.mikepenz.aboutlibraries.ui.compose.android.rememberLibraries
+import com.mikepenz.aboutlibraries.ui.compose.android.produceLibraries
+import com.mikepenz.aboutlibraries.ui.compose.m3.LibrariesContainer
+import com.mikepenz.aboutlibraries.ui.compose.m3.chipColors
+import com.mikepenz.aboutlibraries.ui.compose.m3.libraryColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OpenSourceLicensesScreen(onNavigateUp: () -> Unit) {
-    val libraries by rememberLibraries()
+    val libraries by produceLibraries()
     var selectedLibrary by remember { mutableStateOf<Library?>(null) }
 
     // This dialog will be displayed when a library is selected.
@@ -130,14 +131,17 @@ fun OpenSourceLicensesScreen(onNavigateUp: () -> Unit) {
                     lazyListState = listState,
                     modifier = Modifier.fillMaxSize(),
                     colors = LibraryDefaults.libraryColors(
-                        backgroundColor = MaterialTheme.colorScheme.background,
-                        contentColor = MaterialTheme.colorScheme.onBackground,
-                        badgeBackgroundColor = MaterialTheme.colorScheme.primaryContainer,
-                        badgeContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        libraryBackgroundColor = MaterialTheme.colorScheme.background,
+                        libraryContentColor = MaterialTheme.colorScheme.onBackground,
+                        licenseChipColors = LibraryDefaults.chipColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
                     ),
                     // Intercept the click to show our themed dialog instead of the default one.
                     onLibraryClick = { library ->
                         selectedLibrary = library
+                        true
                     }
                 )
                 FastScrollbar(
