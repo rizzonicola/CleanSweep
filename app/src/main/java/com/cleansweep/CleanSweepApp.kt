@@ -18,13 +18,14 @@
 package com.cleansweep
 
 import android.app.Application
-import coil.ImageLoader
-import coil.ImageLoaderFactory
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
 import com.cleansweep.util.AppImageLoader
 import dagger.hilt.android.HiltAndroidApp
 
 @HiltAndroidApp
-class CleanSweepApp : Application(), ImageLoaderFactory {
+class CleanSweepApp : Application(), SingletonImageLoader.Factory {
 
     // Deliberately no onCreate() work: nothing heavy (database, indexing,
     // image caches) is initialised eagerly at process start. Hilt graph
@@ -33,5 +34,5 @@ class CleanSweepApp : Application(), ImageLoaderFactory {
     //
     // Coil's singleton must be the same instance Hilt injects, otherwise the
     // app runs several loaders with separate caches on one disk directory.
-    override fun newImageLoader(): ImageLoader = AppImageLoader.get(this)
+    override fun newImageLoader(context: PlatformContext): ImageLoader = AppImageLoader.get(this)
 }

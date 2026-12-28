@@ -158,10 +158,11 @@ dependencies {
     ksp("androidx.room:room-compiler:2.8.5")
     implementation("androidx.room:room-ktx:2.8.5")
 
-    // Coil
-    implementation("io.coil-kt:coil-compose:2.7.0")
-    implementation("io.coil-kt:coil-video:2.7.0")
-    implementation("io.coil-kt:coil-gif:2.7.0")
+    // Coil 3 (no network module: the app is offline-only)
+    val coilVersion = "3.6.3"
+    implementation("io.coil-kt.coil3:coil-compose:$coilVersion")
+    implementation("io.coil-kt.coil3:coil-video:$coilVersion")
+    implementation("io.coil-kt.coil3:coil-gif:$coilVersion")
 
     // ExoPlayer (Media3)
     implementation("androidx.media3:media3-exoplayer:1.11.2")

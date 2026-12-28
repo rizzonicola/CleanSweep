@@ -30,8 +30,8 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import coil.ImageLoader
-import coil.request.ImageRequest
+import coil3.ImageLoader
+import coil3.request.ImageRequest
 import com.cleansweep.R
 import com.cleansweep.data.disposizione.Esito
 import com.cleansweep.data.model.MediaItem

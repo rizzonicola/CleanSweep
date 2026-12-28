@@ -18,8 +18,8 @@
 package com.cleansweep.util
 
 import android.content.Context
-import coil.ImageLoader
-import coil.request.ImageRequest
+import coil3.ImageLoader
+import coil3.request.ImageRequest
 import com.cleansweep.data.model.MediaItem
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject

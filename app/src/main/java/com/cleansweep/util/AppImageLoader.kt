@@ -18,11 +18,12 @@
 package com.cleansweep.util
 
 import android.content.Context
-import coil.ImageLoader
-import coil.decode.ImageDecoderDecoder
-import coil.decode.VideoFrameDecoder
-import coil.disk.DiskCache
-import coil.memory.MemoryCache
+import coil3.ImageLoader
+import coil3.disk.DiskCache
+import coil3.disk.directory
+import coil3.memory.MemoryCache
+import coil3.request.allowRgb565
+import coil3.request.crossfade
 
 /**
  * The single process-wide [ImageLoader].
@@ -34,8 +35,8 @@ import coil.memory.MemoryCache
  * Every consumer — Coil's singleton, Hilt injection and the GIF qualifier —
  * now shares this instance and therefore one bounded memory + disk cache.
  *
- * Animated GIF/WebP support comes from [ImageDecoderDecoder] (API 28+;
- * minSdk is 29), video thumbnails from [VideoFrameDecoder].
+ * Animated GIF/WebP and video thumbnails come from Coil 3's ServiceLoader
+ * decoders registered by coil-gif and coil-video.
  */
 object AppImageLoader {
 
@@ -55,13 +56,9 @@ object AppImageLoader {
 
     private fun build(context: Context): ImageLoader =
         ImageLoader.Builder(context)
-            .components {
-                add(ImageDecoderDecoder.Factory())
-                add(VideoFrameDecoder.Factory())
-            }
             .memoryCache {
-                MemoryCache.Builder(context)
-                    .maxSizePercent(MEMORY_CACHE_PERCENT)
+                MemoryCache.Builder()
+                    .maxSizePercent(context, MEMORY_CACHE_PERCENT)
                     .build()
             }
             .diskCache {
@@ -71,7 +68,6 @@ object AppImageLoader {
                     .build()
             }
             .crossfade(true)
-            .respectCacheHeaders(false)
             .allowRgb565(true)
             .build()
 }

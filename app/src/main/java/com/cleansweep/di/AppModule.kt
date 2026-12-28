@@ -19,7 +19,7 @@ package com.cleansweep.di
 
 import android.content.Context
 import android.util.Log
-import coil.ImageLoader
+import coil3.ImageLoader
 import com.cleansweep.util.AppImageLoader
 import dagger.Module
 import dagger.Provides
@@ -72,7 +72,7 @@ object AppModule {
     @Singleton
     @GifImageLoader
     // Animated GIF/WebP decoding is part of the shared loader
-    // (ImageDecoderDecoder), so the GIF qualifier resolves to the same
+    // (coil-gif ServiceLoader decoder), so the GIF qualifier resolves to the same
     // instance and cache instead of a second loader.
     fun provideGifImageLoader(@ApplicationContext context: Context): ImageLoader =
         AppImageLoader.get(context)
