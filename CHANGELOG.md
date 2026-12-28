@@ -9,8 +9,8 @@ Prima release pubblicata del fork bonificato:
 [v1.0.1](https://github.com/rizzonicola/CleanSweep/releases/tag/v1.0.1)
 (versionCode 3, versionName 1.0.1), derivata da CleanSweep v1.0.0 upstream
 (main `2af68f2`). Build debug/release, lint release e 52 test unitari JVM
-verificati in locale (28 dicembre 2026); test strumentati e verifica su
-device non ancora eseguiti. Le voci sotto descrivono la bonifica inclusa
+verificati in locale e nel workflow GitHub Actions (28 dicembre 2026); test
+strumentati e verifica su device non ancora eseguiti. Le voci sotto descrivono la bonifica inclusa
 in questa release; test su device e verifica sul campo restano da fare.
 
 ### Sicurezza e perdita dati (priorità massima)
@@ -73,7 +73,9 @@ in questa release; test su device e verifica sul campo restano da fare.
   e firma da secret (fallback debug dichiarato) installato in
   `.github/workflows/build-release-apks.yml`: compila i tag del fork (non
   più i tag upstream), su evento release o `workflow_dispatch` con tag.
-  Test e lint bloccanti in CI restano da configurare.
+  Prima esecuzione riuscita su GitHub Actions per la v1.0.1 (run
+  52197857246): 3 APK e `SHA256SUMS.txt` allegati, firma verificata con la
+  chiave release. Test e lint bloccanti in CI restano da configurare.
 
 ### Toolchain e dipendenze (aggiornamento 28 dicembre 2026)
 

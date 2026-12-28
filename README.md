@@ -10,7 +10,7 @@ approfondito del codice originale e del progetto derivato Cleanify.
 
 > **Prima release: [v1.0.1](https://github.com/rizzonicola/CleanSweep/releases/tag/v1.0.1)
 > (28 dicembre 2026).** Build debug e release, lint release e 52 test unitari
-> JVM verificati in locale; mancano ancora test strumentati e prova su device.
+> JVM verificati in locale e in GitHub Actions (run 52197857246); mancano ancora test strumentati e prova su device.
 > Non usarla su una libreria foto reale senza un backup completo e
 > indipendente. Vedi [CHANGELOG.md](CHANGELOG.md) per il dettaglio.
 
@@ -84,7 +84,7 @@ Limiti onesti allo stato attuale:
 - Cache e risultati di scansione possono diventare obsoleti se i file
   cambiano fuori dall'app: per questo la riverifica pre-cancellazione è
   obbligatoria nel design del fork.
-- Build, test unitari JVM e lint release sono verdi in locale; test
+- Build, test unitari JVM e lint release sono verdi in locale e in CI; test
   strumentati e prova su device con dataset di test non sono ancora stati
   eseguiti: usala con backup e cautela.
 
