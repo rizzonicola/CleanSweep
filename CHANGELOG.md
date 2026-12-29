@@ -3,6 +3,16 @@
 Tutte le modifiche rilevanti di questo fork sono registrate qui.
 Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
+## [1.0.4] — 29 dicembre 2026
+
+Home month-first con temi selezionabili (Classico predefinito), flusso di
+completamento/redo per mese, decisioni in sospeso ripristinabili, caricamento
+lazy, francese completo, Impostazioni compatte, controlli filtri/ordinamento
+centrati, swipe lento fluido e raggruppamento per data di scatto/creazione
+con sezione finale per gli elementi senza data affidabile (versionCode 5).
+La release v1.0.3 ha distribuito il redesign senza aggiornare la versione
+interna, rimasta 1.0.2 (versionCode 4).
+
 ## [1.0.2] — 28 dicembre 2026
 
 Redesign stile Sponge/Cleanify (versionCode 4): scelta iniziale sessione
