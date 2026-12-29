@@ -10,7 +10,9 @@ Navigazione swiper strettamente sequenziale dalla posizione corrente
 facendo uno swipe, la sessione continua da 81, 82 e così via anche se già
 decise, senza saltare al punto più avanzato raggiunto prima. Solo a fine
 elenco si torna al primo elemento ancora da decidere; elementi già decisi o
-saltati restano tali finché non vengono esplicitamente ridecisi.
+saltati restano tali finché non vengono esplicitamente ridecisi. Pulsante
+volume/mute e velocità video ora sempre leggibili sopra il video in ogni
+tema.
 
 Questa release include anche le modifiche preparate per la 1.0.5 ma mai
 pubblicate come release separata: esclusione dei file non-media

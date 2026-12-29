@@ -3047,22 +3047,29 @@ private fun MediaItemCard(
                                         spacingBetweenTooltipAndAnchor = 4.dp
                                     ),
                                     tooltip = { PlainTooltip { Text(muteDesc) } },
-                                    state = rememberTooltipState()
+                                    state = rememberTooltipState(),
+                                    // Align the tooltip anchor itself:
+                                    // aligning only the IconButton inside
+                                    // it left the control at top-start.
+                                    modifier = Modifier.align(Alignment.TopEnd)
                                 ) {
                                     IconButton(
                                         onClick = onToggleMute,
                                         modifier = Modifier
-                                            .align(Alignment.TopEnd)
                                             .padding(8.dp)
+                                            .size(48.dp)
                                             .clip(CircleShape)
-                                            .background(
-                                                MaterialTheme.colorScheme.scrim.copy(alpha = 0.5f)
-                                            )
+                                            .background(Color.Black.copy(alpha = 0.55f))
                                     ) {
                                         Icon(
                                             imageVector = if (isVideoMuted) AppIcons.AutoMirrored.Filled.VolumeOff else AppIcons.AutoMirrored.Filled.VolumeUp,
                                             contentDescription = muteDesc,
-                                            tint = MaterialTheme.colorScheme.inverseOnSurface
+                                            // White on the black scrim in
+                                            // every theme: inverseOnSurface
+                                            // is dark in dark themes and
+                                            // made the icon invisible.
+                                            tint = Color.White,
+                                            modifier = Modifier.size(26.dp)
                                         )
                                     }
                                 }
@@ -3127,8 +3134,8 @@ private fun MediaItemCard(
                                             onSetVideoPlaybackSpeed(nextSpeed)
                                         },
                                         colors = ButtonDefaults.textButtonColors(
-                                            containerColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.5f),
-                                            contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                                            containerColor = Color.Black.copy(alpha = 0.55f),
+                                            contentColor = Color.White
                                         ),
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                         modifier = Modifier
