@@ -151,11 +151,16 @@ interface ScanResultCacheDao {
         val results = mutableListOf<ScanResultGroup>()
         for (groupEntry in groupEntries) {
             val mediaItemRefs = refsByGroup[groupEntry.uniqueId].orEmpty()
-            // Re-add group only if it's still valid (at least 2 items)
+            // Re-add group only if it's still valid (at least 2 items
+            // after the classification gate drops misclassified refs)
             if (mediaItemRefs.size > 1) {
-                when (groupEntry.groupType) {
-                    "EXACT" -> results.add(mediaItemRefs.toDuplicateGroup(groupEntry))
-                    "SIMILAR" -> results.add(mediaItemRefs.toSimilarGroup(groupEntry))
+                val group = when (groupEntry.groupType) {
+                    "EXACT" -> mediaItemRefs.toDuplicateGroup(groupEntry)
+                    "SIMILAR" -> mediaItemRefs.toSimilarGroup(groupEntry)
+                    else -> null
+                }
+                if (group != null && group.items.size > 1) {
+                    results.add(group)
                 }
             }
         }

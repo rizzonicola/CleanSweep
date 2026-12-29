@@ -40,6 +40,7 @@ import com.cleansweep.di.AppModule
 import com.cleansweep.domain.bus.AppLifecycleEventBus
 import com.cleansweep.domain.bus.FolderUpdateEvent
 import com.cleansweep.domain.bus.FolderUpdateEventBus
+import com.cleansweep.domain.media.MediaClassification
 import com.cleansweep.domain.model.FolderDetails
 import com.cleansweep.domain.model.IndexingStatus
 import com.cleansweep.domain.repository.MediaRepository
@@ -304,9 +305,6 @@ class DirectMediaRepositoryImpl @Inject constructor(
         return@withContext folderDetailsDao.getAll().first().map { it.path to it.name }
     }
 
-    private val supportedImageExtensions = setOf("jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "heif")
-    private val supportedVideoExtensions = setOf("mp4", "webm", "mkv", "3gp", "mov", "avi", "mpg", "mpeg", "wmv", "flv")
-
     override suspend fun cleanupGhostFolders() { /* No-op */ }
 
     override fun getMediaFromBuckets(bucketIds: List<String>): Flow<List<MediaItem>> = flow {
@@ -558,7 +556,24 @@ class DirectMediaRepositoryImpl @Inject constructor(
                         row.width = cursor.getInt(widthColumn)
                         row.height = cursor.getInt(heightColumn)
                         row.orientation = cursor.getInt(orientationColumn)
-                        onRow(path, row)
+                        // MEDIA_TYPE alone is not proof of media:
+                        // MediaStore maps .ts to video/mp2t, so
+                        // TypeScript sources arrive as "videos".
+                        // Gate every query (month, bucket, by-path)
+                        // here so a rejected row cannot re-enter
+                        // through another entry point.
+                        val kind = MediaClassification.classify(
+                            path = path,
+                            displayName = row.displayName,
+                            mimeType = row.mimeType,
+                            mediaStoreIsVideo = row.isVideo,
+                            width = row.width,
+                            height = row.height
+                        )
+                        if (kind != null) {
+                            row.isVideo = kind == MediaClassification.Kind.VIDEO
+                            onRow(path, row)
+                        }
                     }
                 }
             }
@@ -665,13 +680,30 @@ class DirectMediaRepositoryImpl @Inject constructor(
 
     private suspend fun createMediaItemFromFile(file: File): MediaItem? = withContext(Dispatchers.IO) {
         try {
+            // Filesystem fallback must apply the same gate as the
+            // MediaStore queries: previously every non-video extension
+            // became an "image", so a filtered-out constants.ts
+            // re-entered here. Ambiguous .ts/.mts gets one retriever
+            // probe (fallback paths only, never library loads): a
+            // genuine transport stream reports dimensions/duration,
+            // TypeScript source does not.
+            val ambiguous = MediaClassification.isAmbiguousFileName(file.name)
+            if (!ambiguous && !MediaClassification.isSupportedFileName(file.name)) {
+                return@withContext null
+            }
             val extension = file.extension.let { if (it.any(Char::isUpperCase)) it.lowercase(Locale.ROOT) else it }
-            val isVideo = supportedVideoExtensions.contains(extension)
-            val mimeType = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
+            val isVideo = ambiguous || MediaClassification.isVideoFileName(file.name)
+            val mimeType = if (ambiguous) {
+                "video/mp2t"
+            } else {
+                MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+                    ?: "application/octet-stream"
+            }
             val uri = file.toUri()
 
             var width = 0
             var height = 0
+            var durationMs = 0L
 
             if (isVideo) {
                 try {
@@ -680,6 +712,7 @@ class DirectMediaRepositoryImpl @Inject constructor(
                         val videoWidth = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
                         val videoHeight = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
                         val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                        durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
 
                         if (rotation == 90 || rotation == 270) {
                             width = videoHeight
@@ -693,6 +726,9 @@ class DirectMediaRepositoryImpl @Inject constructor(
                     throw e
                 } catch (e: Exception) {
                     Log.e(dimensionlogTag, "Failed to get dimensions for video: [redacted] (${e.javaClass.simpleName})")
+                }
+                if (ambiguous && !(width > 0 && height > 0) && durationMs <= 0L) {
+                    return@withContext null
                 }
             } else { // Is image
                 try {
@@ -807,10 +843,8 @@ class DirectMediaRepositoryImpl @Inject constructor(
         }
     }
 
-    private fun isMediaFile(file: File): Boolean {
-        val extension = file.extension.let { if (it.any(Char::isUpperCase)) it.lowercase(Locale.ROOT) else it }
-        return supportedImageExtensions.contains(extension) || supportedVideoExtensions.contains(extension)
-    }
+    private fun isMediaFile(file: File): Boolean =
+        MediaClassification.isSupportedFileName(file.name)
 
     override suspend fun moveMediaToFolder(mediaId: String, targetFolderId: String): MediaItem? {
         return withContext(Dispatchers.IO) {
@@ -1450,7 +1484,13 @@ class DirectMediaRepositoryImpl @Inject constructor(
                 val dataColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATA)
                 while (cursor.moveToNext()) {
                     cursor.getString(dataColumn)?.let { path ->
-                        mediaStorePaths.add(path)
+                        // Path-only projection: still drop known
+                        // non-media and ambiguous .ts/.mts names so
+                        // indexing counts never treat source files
+                        // as known media.
+                        if (MediaClassification.isPotentiallyMediaPath(path)) {
+                            mediaStorePaths.add(path)
+                        }
                     }
                 }
             }

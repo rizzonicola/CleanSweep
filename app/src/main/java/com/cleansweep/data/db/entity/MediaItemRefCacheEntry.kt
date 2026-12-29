@@ -23,6 +23,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.cleansweep.data.model.MediaItem
+import com.cleansweep.domain.media.MediaClassification
 import com.cleansweep.domain.model.DuplicateGroup
 import com.cleansweep.domain.model.SimilarGroup
 
@@ -95,8 +96,29 @@ fun MediaItemRefCacheEntry.toMediaItem(): MediaItem {
     )
 }
 
+/**
+ * Cached refs re-enter through here on duplicate-cache loads, so the
+ * same classification gate applies: a row cached before the gate
+ * existed (e.g. TypeScript indexed as video/mp2t) must not resurface
+ * as a deletable duplicate. Kind is corrected from the gate.
+ */
+private fun List<MediaItemRefCacheEntry>.toClassifiedMediaItems(): List<MediaItem> =
+    mapNotNull { entry ->
+        val kind = MediaClassification.classify(
+            path = entry.mediaItemId,
+            displayName = entry.displayName,
+            mimeType = entry.mimeType,
+            mediaStoreIsVideo = entry.isVideo,
+            width = entry.width,
+            height = entry.height
+        ) ?: return@mapNotNull null
+        entry.toMediaItem().copy(
+            isVideo = kind == MediaClassification.Kind.VIDEO
+        )
+    }
+
 fun List<MediaItemRefCacheEntry>.toDuplicateGroup(groupCacheEntry: ScanResultGroupCacheEntry): DuplicateGroup {
-    val items = this.map { it.toMediaItem() }
+    val items = toClassifiedMediaItems()
     return DuplicateGroup(
         signature = groupCacheEntry.signature!!,
         items = items,
@@ -107,6 +129,6 @@ fun List<MediaItemRefCacheEntry>.toDuplicateGroup(groupCacheEntry: ScanResultGro
 fun List<MediaItemRefCacheEntry>.toSimilarGroup(groupCacheEntry: ScanResultGroupCacheEntry): SimilarGroup {
     return SimilarGroup(
         pHash = groupCacheEntry.pHash!!,
-        items = this.map { it.toMediaItem() }
+        items = toClassifiedMediaItems()
     )
 }
