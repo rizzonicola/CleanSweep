@@ -1,7 +1,7 @@
 name: Build APK release (fork bonifica)
 
-# Compila i 3 APK release del fork bonificato (arm64-v8a, armeabi-v7a,
-# universal) e li allega alla release GitHub del tag indicato.
+# Compila il solo APK release universal del fork bonificato e lo
+# allega alla release GitHub del tag indicato.
 # - Alla pubblicazione di una release (release: published) compila il tag
 #   della release e carica APK + SHA256SUMS.txt.
 # - Da Actions > Run workflow si indica un tag del fork (es. v1.0.1): se la
@@ -63,10 +63,8 @@ jobs:
           {
             echo "APK release del fork bonificato di CleanSweep, tag \`$tag\`."
             echo
-            echo "- \`cleansweep-$tag-arm64-v8a.apk\` — telefoni moderni a 64 bit (consigliato)"
-            echo "- \`cleansweep-$tag-armeabi-v7a.apk\` — dispositivi ARM a 32 bit"
             echo "- \`cleansweep-$tag-universal.apk\` — tutte le architetture"
-            echo "- \`SHA256SUMS.txt\` — checksum SHA-256 degli APK"
+            echo "- \`SHA256SUMS.txt\` — checksum SHA-256 dell'APK"
           } > "$notes"
           {
             echo "tag=$tag"
@@ -119,57 +117,7 @@ jobs:
             echo "::warning::Nessun keystore nei secret: APK firmati con chiave debug generata in CI. La firma cambiera' a ogni run, quindi gli aggiornamenti sopra una versione precedente verranno rifiutati da Android."
           fi
 
-      - name: Configura split ABI per la CI
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import sys
-
-          path = Path("app/build.gradle.kts")
-          text = path.read_text()
-
-          # Rimuovi la rinomina custom dell'APK: darebbe lo stesso nome a
-          # tutti gli split, facendoli sovrascrivere a vicenda.
-          start = text.find("androidComponents {")
-          if start != -1:
-              brace = text.find("{", start)
-              depth = 0
-              end = None
-              for i in range(brace, len(text)):
-                  if text[i] == "{":
-                      depth += 1
-                  elif text[i] == "}":
-                      depth -= 1
-                      if depth == 0:
-                          end = i + 1
-                          break
-              if end is None:
-                  sys.exit("Blocco androidComponents non chiuso in app/build.gradle.kts")
-              text = text[:start] + text[end:]
-
-          # Split per ABI: arm64-v8a, armeabi-v7a e universal.
-          if "splits {" not in text:
-              splits = (
-                  "    splits {\n"
-                  "        abi {\n"
-                  "            isEnable = true\n"
-                  "            reset()\n"
-                  '            include("arm64-v8a", "armeabi-v7a")\n'
-                  "            isUniversalApk = true\n"
-                  "        }\n"
-                  "    }\n"
-                  "\n"
-              )
-              if "    buildTypes {" not in text:
-                  sys.exit("buildTypes non trovato in app/build.gradle.kts")
-              text = text.replace("    buildTypes {", splits + "    buildTypes {", 1)
-
-          path.write_text(text)
-          print("app/build.gradle.kts adattato per la CI (split ABI).")
-          PY
-          git --no-pager diff -- app/build.gradle.kts || true
-
-      - name: Compila APK release (v8, v7, universal)
+      - name: Compila APK release universal
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -179,7 +127,7 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:assembleRelease --stacktrace --console=plain
 
-      - name: Raccogli e verifica i 3 APK
+      - name: Raccogli e verifica l'APK universal
         env:
           TAG: ${{ steps.resolve.outputs.tag }}
         run: |
@@ -209,7 +157,7 @@ jobs:
               found[abi] = dst
               print(f"{abi}: {src} -> {dst} ({dst.stat().st_size} byte)")
 
-          expected = {"arm64-v8a", "armeabi-v7a", "universal"}
+          expected = {"universal"}
           if set(found) != expected:
               sys.exit(f"APK attesi {sorted(expected)}, trovati {sorted(found)}")
           PY
@@ -224,7 +172,7 @@ jobs:
       - name: Carica APK come artifact del run
         uses: actions/upload-artifact@v7
         with:
-          name: cleansweep-${{ steps.resolve.outputs.tag }}-apks
+          name: cleansweep-${{ steps.resolve.outputs.tag }}-apk
           path: dist/*
           if-no-files-found: error
 
@@ -248,12 +196,12 @@ jobs:
             fi
             gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
               --title "CleanSweep fork $TAG" --notes-file "$NOTES_FILE" --verify-tag
-            echo "Release $TAG creata nel fork con i 3 APK."
+            echo "Release $TAG creata nel fork con l'APK universal."
           fi
           {
             echo "### CleanSweep fork $TAG"
             echo
-            echo "- APK: arm64-v8a, armeabi-v7a, universal (+ SHA256SUMS.txt)"
+            echo "- APK: universal (+ SHA256SUMS.txt)"
             echo "- Firma: $SIGNING_MODE"
             echo "- Release: https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
           } >> "$GITHUB_STEP_SUMMARY"
