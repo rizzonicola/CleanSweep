@@ -322,6 +322,10 @@ class SwiperViewModel @Inject constructor(
     // must wait for the physical end instead of faking either.
     private var folderLoadComplete = true
     private var waitingFolderAdvanceFromIndex: Int? = null
+    // Ids deleted externally (e.g. Duplicates) while this session is
+    // alive: folder batches still loading must never resurrect them
+    // into the published list or land navigation on them.
+    private val sessionDeletedItemIds = mutableSetOf<String>()
     // Ids this month session owns (its media-type-filtered items),
     // captured once at init: the merge scope for every pending write
     // (R1) and the membership set for decided counting, instead of
@@ -695,6 +699,7 @@ class SwiperViewModel @Inject constructor(
             eventBus.events.collect { event ->
                 if (event is FileModificationEvent.FilesDeleted) {
                     val deletedIds = event.paths.toSet()
+                    sessionDeletedItemIds += deletedIds
                     if (monthSourceItems.isNotEmpty()) {
                         monthSourceItems = monthSourceItems.filterNot { it.id in deletedIds }
                         monthSourceItemIds = monthSourceItemIds - deletedIds
@@ -825,7 +830,8 @@ class SwiperViewModel @Inject constructor(
                             },
                             currentItem = newCurrentItem,
                             currentIndex = newCurrentIndex,
-                            isLoading = waitingFolderAdvanceFromIndex != null,
+                            isLoading = currentState.isLoading ||
+                                waitingFolderAdvanceFromIndex != null,
                             isSortingComplete = newIsSortingComplete,
                             toDelete = summary.toDelete,
                             toKeep = summary.toKeep,
@@ -1351,7 +1357,8 @@ class SwiperViewModel @Inject constructor(
             id in sessionProcessedMediaIds || id in pendingIds ||
                 (_rememberProcessedMediaEnabled && id in processedMediaIds)
         fun isTraversable(index: Int): Boolean =
-            items[index].id !in sessionRemovedItemIds
+            items[index].id !in sessionRemovedItemIds &&
+                items[index].id !in sessionDeletedItemIds
 
         var reviewingSkipped = state.isReviewingSkipped
         var visitedIds = state.skippedReviewVisitedIds
@@ -1365,6 +1372,7 @@ class SwiperViewModel @Inject constructor(
                 id in state.sessionSkippedMediaIds &&
                     id !in visitedIds &&
                     id !in sessionRemovedItemIds &&
+                    id !in sessionDeletedItemIds &&
                     !isDecided(id)
             }
             if (nextIndex > fromIndex) {
@@ -1889,7 +1897,19 @@ class SwiperViewModel @Inject constructor(
                             queueThumbnailPrewarm(unindexedInBatch)
                         }
 
-                        allItems.addAll(rawBatch)
+                        // External deletions during streaming must
+                        // not be resurrected by later publishes, and
+                        // indices must stay in filtered-list space.
+                        if (sessionDeletedItemIds.isNotEmpty()) {
+                            allItems.removeAll {
+                                it.id in sessionDeletedItemIds
+                            }
+                        }
+                        allItems.addAll(
+                            rawBatch.filterNot {
+                                it.id in sessionDeletedItemIds
+                            }
+                        )
 
                         if (waitingFolderAdvanceFromIndex != null) {
                             if (resolveWaitingFolderAdvance(
@@ -1953,6 +1973,8 @@ class SwiperViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                waitingFolderAdvanceFromIndex = null
+                folderLoadComplete = true
                 val errorMessage = context.getString(R.string.failed_load_media_prefix, e.message)
                 _uiState.update { it.copy(isLoading = false, error = errorMessage) }
             }
@@ -3250,6 +3272,32 @@ class SwiperViewModel @Inject constructor(
                     freedBytes = removedItems.sumOf { it.item.size.coerceAtLeast(0L) }
                 )
 
+                // Folder apply: if the current item was just applied
+                // away, move sequentially to the next existing item
+                // instead of leaving a stale card on screen.
+                val stateAfterApply = _uiState.value
+                val folderResumeIndex = if (
+                    !stateAfterApply.isMonthSession &&
+                    stateAfterApply.currentItem?.id in sessionRemovedItemIds
+                ) {
+                    SwiperNavigation.nextSequentialIndex(
+                        itemCount = stateAfterApply.allMediaItems.size,
+                        currentIndex = stateAfterApply.currentIndex,
+                        isTraversable = { index ->
+                            val id = stateAfterApply.allMediaItems[index].id
+                            id !in sessionRemovedItemIds &&
+                                id !in sessionDeletedItemIds
+                        }
+                    ) { index ->
+                        val id = stateAfterApply.allMediaItems[index].id
+                        id !in stateAfterApply.sessionSkippedMediaIds &&
+                            id !in sessionProcessedMediaIds &&
+                            !(_rememberProcessedMediaEnabled &&
+                                id in processedMediaIds)
+                    }
+                } else {
+                    -2 // keep current folder position
+                }
                 val emptyChanges = emptyList<PendingChange>()
                 refreshMonthDecidedIds(emptyChanges)
                 val summary = processSummaryLists(emptyChanges, _uiState.value.folderIdToNameMap)
@@ -3263,22 +3311,24 @@ class SwiperViewModel @Inject constructor(
                     showSummarySheet = false,
                     isApplyingChanges = false,
                     sessionReviewExcludedIds = emptySet(),
-                    currentItem = if (it.isMonthSession) {
-                        monthResumeCurrent
-                    } else {
-                        it.currentItem
+                    currentItem = when {
+                        it.isMonthSession -> monthResumeCurrent
+                        folderResumeIndex >= 0 ->
+                            it.allMediaItems.getOrNull(folderResumeIndex)
+                        folderResumeIndex == -1 -> null
+                        else -> it.currentItem
                     },
-                    currentIndex = if (it.isMonthSession &&
-                        monthResumeCurrent != null
-                    ) {
-                        monthResumeIndex.coerceAtLeast(0)
-                    } else {
-                        it.currentIndex
+                    currentIndex = when {
+                        it.isMonthSession && monthResumeCurrent != null ->
+                            monthResumeIndex.coerceAtLeast(0)
+                        folderResumeIndex >= 0 -> folderResumeIndex
+                        else -> it.currentIndex
                     },
-                    isSortingComplete = if (it.isMonthSession) {
-                        monthResumeCurrent == null
-                    } else {
-                        it.isSortingComplete
+                    isSortingComplete = when {
+                        it.isMonthSession -> monthResumeCurrent == null
+                        folderResumeIndex == -1 -> true
+                        folderResumeIndex >= 0 -> false
+                        else -> it.isSortingComplete
                     },
                     allMediaItems = if (it.isMonthSession) {
                         if (monthResumeCurrent == null) {
