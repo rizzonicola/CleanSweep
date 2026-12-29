@@ -47,8 +47,9 @@ data class MonthSession(
         }
     }
 
-    val pendingKey: String
-        get() = MonthPendingCodec.pendingKey(month, isUnknownDate)!!
+    /** Cached: read as the month-list key on every recomposition. */
+    val pendingKey: String =
+        MonthPendingCodec.pendingKey(month, isUnknownDate)!!
     val totalCount: Int get() = items.size
     val decidedCount: Int get() = minOf(totalCount, reviewedCount + pendingCount).coerceAtLeast(0)
     val remainingCount: Int get() = (totalCount - decidedCount).coerceAtLeast(0)
@@ -314,19 +315,35 @@ object MonthRedo {
 }
 
 object MonthSessions {
-    // DATE_TAKEN sentinels cluster at the epoch (0, negative, or
-    // 1970-01-01 in some timezone); anything in the first two days is
-    // "unknown", not a real capture date.
+    // File-date sentinels cluster at the epoch (0 or 1970-01-01 in
+    // some timezone); anything in the first two days is "unknown".
     private const val MIN_VALID_MILLIS = 2L * 24 * 60 * 60 * 1000
+    // DATE_TAKEN needs a wider guard: some providers/apps write it in
+    // seconds, so a 2023 capture arrives as 1_700_000_000 and would
+    // read as January 1970 in milliseconds. Positive capture values
+    // before 1980 are therefore treated as unit confusion/sentinels
+    // and fall back to modified/added. Genuine pre-1970 captures
+    // (scanned film, negative epoch millis back to 1900) stay valid;
+    // only the ambiguous 1970-1979 window is sacrificed.
+    private const val MIN_CAPTURE_MILLIS = 315_532_800_000L // 1980-01-01Z
+    private const val MIN_PRE_EPOCH_CAPTURE_MILLIS = -2_208_988_800_000L // 1900-01-01Z
     // Clock skew / timezone edits can put a real capture slightly in
     // the future; a year of grace separates that from corrupt EXIF
     // years (9999, overflowed values) that would create absurd months.
     private const val MAX_FUTURE_MILLIS = 366L * 24 * 60 * 60 * 1000
 
-    private fun validMillis(candidate: Long, nowMillis: Long): Long? =
-        candidate.takeIf {
-            it > MIN_VALID_MILLIS && it <= nowMillis + MAX_FUTURE_MILLIS
-        }
+    /** Valid file date, or 0 sentinel. Primitive: no boxing in sorts. */
+    private fun validMillis(candidate: Long, nowMillis: Long): Long =
+        if (candidate > MIN_VALID_MILLIS &&
+            candidate <= nowMillis + MAX_FUTURE_MILLIS
+        ) candidate else 0L
+
+    /** Valid capture date, or 0 sentinel (see MIN_CAPTURE_MILLIS). */
+    private fun validCaptureMillis(candidate: Long, nowMillis: Long): Long =
+        if (candidate <= nowMillis + MAX_FUTURE_MILLIS &&
+            (candidate >= MIN_CAPTURE_MILLIS ||
+                candidate in MIN_PRE_EPOCH_CAPTURE_MILLIS..-MIN_VALID_MILLIS)
+        ) candidate else 0L
 
     /**
      * Creation/capture key of an item: DATE_TAKEN first (EXIF/video
@@ -339,11 +356,13 @@ object MonthSessions {
     fun effectiveMillis(
         item: MediaItem,
         nowMillis: Long = System.currentTimeMillis()
-    ): Long =
-        validMillis(item.dateTaken, nowMillis)
-            ?: validMillis(item.dateModified, nowMillis)
-            ?: validMillis(item.dateAdded, nowMillis)
-            ?: 0L
+    ): Long {
+        val capture = validCaptureMillis(item.dateTaken, nowMillis)
+        if (capture != 0L) return capture
+        val modified = validMillis(item.dateModified, nowMillis)
+        if (modified != 0L) return modified
+        return validMillis(item.dateAdded, nowMillis)
+    }
 
     /**
      * Month order: creation date, then modification/addition time so an
@@ -352,27 +371,35 @@ object MonthSessions {
      */
     fun itemComparator(
         nowMillis: Long = System.currentTimeMillis()
-    ): Comparator<MediaItem> = compareBy(
-        { effectiveMillis(it, nowMillis) },
-        {
-            // Original before edited copy on a capture tie. For the
-            // unknown bucket every valid field is absent, so fall back
-            // to the best raw value before the id tie-break: still a
-            // stable deterministic order, never a fake date.
-            validMillis(it.dateModified, nowMillis)
-                ?: validMillis(it.dateAdded, nowMillis)
-                ?: it.dateModified.takeIf { raw -> raw > 0L }
-                ?: it.dateAdded.takeIf { raw -> raw > 0L }
-                ?: Long.MAX_VALUE
-        },
-        { validMillis(it.dateAdded, nowMillis) ?: Long.MAX_VALUE },
-        { it.id }
-    )
+    ): Comparator<MediaItem> = Comparator { a, b ->
+        var result = effectiveMillis(a, nowMillis)
+            .compareTo(effectiveMillis(b, nowMillis))
+        if (result == 0) {
+            result = tieMillis(a, nowMillis).compareTo(tieMillis(b, nowMillis))
+        }
+        if (result == 0) {
+            val addedA = validMillis(a.dateAdded, nowMillis)
+            val addedB = validMillis(b.dateAdded, nowMillis)
+            result = (if (addedA == 0L) Long.MAX_VALUE else addedA)
+                .compareTo(if (addedB == 0L) Long.MAX_VALUE else addedB)
+        }
+        if (result == 0) result = a.id.compareTo(b.id)
+        result
+    }
 
-    fun hasReliableDate(
-        item: MediaItem,
-        nowMillis: Long = System.currentTimeMillis()
-    ): Boolean = effectiveMillis(item, nowMillis) != 0L
+    // Original before edited copy on a capture tie. For the unknown
+    // bucket every valid field is absent, so fall back to the best raw
+    // value before the id tie-break: still a stable deterministic
+    // order, never a fake date.
+    private fun tieMillis(item: MediaItem, nowMillis: Long): Long {
+        val modified = validMillis(item.dateModified, nowMillis)
+        if (modified != 0L) return modified
+        val added = validMillis(item.dateAdded, nowMillis)
+        if (added != 0L) return added
+        if (item.dateModified > 0L) return item.dateModified
+        if (item.dateAdded > 0L) return item.dateAdded
+        return Long.MAX_VALUE
+    }
 
     /** Capture/fallback month, or null for the unknown-date bucket. */
     fun monthOf(
@@ -401,10 +428,19 @@ object MonthSessions {
                 MediaTypeFilter.VIDEOS -> it.isVideo
             }
         }
-        val (datedItems, unknownItems) = filtered.partition {
-            hasReliableDate(it, nowMillis)
+        val unknownItems = mutableListOf<MediaItem>()
+        val byMonth = mutableMapOf<YearMonth, MutableList<MediaItem>>()
+        for (item in filtered) {
+            val effective = effectiveMillis(item, nowMillis)
+            if (effective == 0L) {
+                unknownItems += item
+            } else {
+                val month = YearMonth.from(
+                    Instant.ofEpochMilli(effective).atZone(zone)
+                )
+                byMonth.getOrPut(month) { mutableListOf() } += item
+            }
         }
-        val byMonth = datedItems.groupBy { item -> monthOf(item, zone, nowMillis)!! }
         val comparator = itemComparator(nowMillis)
         val datedSessions = byMonth.map { (month, monthItems) ->
             // Strict creation order inside the month: the swiper queue

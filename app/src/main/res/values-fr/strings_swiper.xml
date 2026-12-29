@@ -36,6 +36,8 @@
     <string name="month_exit_title">Quitter ce mois ?</string>
     <string name="month_exit_message">Tes décisions en attente pour ce mois sont enregistrées et seront restaurées à ton retour. Rien n’est appliqué avant que tu les passes en revue.</string>
     <string name="month_exit_save_action">Enregistrer et quitter</string>
+    <string name="unknown_date_exit_title">Quitter cette section ?</string>
+    <string name="unknown_date_exit_message">Tes décisions en attente pour les éléments sans date fiable sont enregistrées et seront restaurées à ton retour. Rien n’est appliqué avant que tu les passes en revue.</string>
     <string name="month_complete_title_images">Images de %1$s terminées</string>
     <string name="month_complete_title_videos">Vidéos de %1$s terminées</string>
     <plurals name="month_complete_missing_items">

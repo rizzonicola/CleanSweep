@@ -640,18 +640,63 @@ class SessionSetupViewModel @Inject constructor(
     private suspend fun reconcilePendingMonths(
         items: List<com.cleansweep.data.model.MediaItem>
     ) {
-        if (preferencesRepository.monthPendingFlow.first().isEmpty()) return
-        val itemMonthKeys = withContext(Dispatchers.Default) {
-            val zone = java.time.ZoneId.systemDefault()
-            val now = System.currentTimeMillis()
-            items.associate { item ->
-                val month = MonthSessions.monthOf(item, zone, now)
-                item.id to MonthPendingCodec.pendingKey(
-                    month, isUnknownDate = month == null
-                )!!
+        // Best-effort migration: a DataStore failure must not block the
+        // month home after a successful scan. The failure is surfaced
+        // through the shared persist-failed flag and retried next load.
+        try {
+            val pendingByMonth = preferencesRepository.monthPendingFlow.first()
+            if (pendingByMonth.isEmpty()) return
+            val pendingIds = pendingByMonth.values.asSequence()
+                .flatten()
+                .mapNotNull { MonthPendingCodec.decode(it)?.itemId }
+                .toSet()
+            if (pendingIds.isEmpty()) return
+            // Only pending items need a month key: cost scales with the
+            // pending count, not the whole library, on every load.
+            val itemMonthKeys = withContext(Dispatchers.Default) {
+                val zone = java.time.ZoneId.systemDefault()
+                val now = System.currentTimeMillis()
+                val keyByMonth = mutableMapOf<java.time.YearMonth?, String>()
+                items.asSequence()
+                    .filter { it.id in pendingIds }
+                    .associate { item ->
+                        val month = MonthSessions.monthOf(item, zone, now)
+                        item.id to keyByMonth.getOrPut(month) {
+                            MonthPendingCodec.pendingKey(
+                                month, isUnknownDate = month == null
+                            )!!
+                        }
+                    }
             }
+            if (itemMonthKeys.isEmpty()) return
+            // Coordinate with swiper flushes/clears: wait for in-flight
+            // persists, then reconcile under the shared write lock. A
+            // persist launched while the lock was held is joined and
+            // reconciled in a second pass (bounded; the next load is
+            // the backstop), so records cannot duplicate under old and
+            // new keys or resurrect after a scoped clear.
+            var settled = false
+            repeat(3) {
+                if (!settled) {
+                    MonthPendingPersist.joinAll()
+                    MonthPendingPersist.withWriteLock {
+                        preferencesRepository.reconcileMonthPending(itemMonthKeys)
+                    }
+                    settled = !MonthPendingPersist.hasInFlight()
+                }
+            }
+            MonthPendingPersist.markPersistSucceeded(
+                MonthPendingPersist.GLOBAL_FAILURE_KEY
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            MonthPendingPersist.markPersistFailed()
+            Log.e(
+                logTag,
+                "Pending month reconcile failed (${e.javaClass.simpleName})"
+            )
         }
-        preferencesRepository.reconcileMonthPending(itemMonthKeys)
     }
 
     private var regroupJob: kotlinx.coroutines.Job? = null

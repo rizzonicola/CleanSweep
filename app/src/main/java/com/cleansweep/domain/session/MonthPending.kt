@@ -32,7 +32,9 @@ data class MonthPendingRecord(
  */
 object MonthPendingCodec {
 
-    fun monthKey(month: YearMonth): String = "%04d-%02d".format(month.year, month.monthValue)
+    fun monthKey(month: YearMonth): String =
+        month.year.toString().padStart(4, '0') + "-" +
+            month.monthValue.toString().padStart(2, '0')
 
     /** Stable pending key for the no-reliable-date bucket. Never a
      *  fake YearMonth, so it cannot collide with a real month. */
@@ -167,6 +169,21 @@ object MonthPendingCodec {
     ): String {
         val decoded = decodeMapPartial(existingEncoded)
         val current = decoded.months.toMutableMap()
+        if (scopeItemIds != null && records.isEmpty()) {
+            // A scoped clear owns its items wherever an older grouping
+            // keyed them. Removing stale copies under other month keys
+            // prevents a reconcile/flush race from leaving a duplicate
+            // that resurrects after apply/discard. Undecodable records
+            // are preserved: they cannot be attributed to the scope.
+            for (key in current.keys.toList()) {
+                if (key == monthKey) continue
+                val kept = current.getValue(key).filter { encoded ->
+                    val itemId = decode(encoded)?.itemId
+                    itemId == null || itemId !in scopeItemIds
+                }.toSet()
+                if (kept.isEmpty()) current.remove(key) else current[key] = kept
+            }
+        }
         val merged = if (scopeItemIds == null) {
             records
         } else {

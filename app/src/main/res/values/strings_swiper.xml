@@ -36,6 +36,8 @@
     <string name="month_exit_title">Leave this month?</string>
     <string name="month_exit_message">Your pending decisions for this month are saved and will be restored when you come back. Nothing is applied until you review them.</string>
     <string name="month_exit_save_action">Save and leave</string>
+    <string name="unknown_date_exit_title">Leave this section?</string>
+    <string name="unknown_date_exit_message">Your pending decisions for items with no reliable date are saved and will be restored when you come back. Nothing is applied until you review them.</string>
     <string name="month_complete_title_images">Images of %1$s completed</string>
     <string name="month_complete_title_videos">Videos of %1$s completed</string>
     <plurals name="month_complete_missing_items">

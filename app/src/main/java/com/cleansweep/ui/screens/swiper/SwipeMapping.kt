@@ -89,6 +89,40 @@ object SwipeDragMath {
         anchorDistance: Float
     ): Float = cumulative - lockedSign * anchorDistance
 
+    /** Physical release outcome of one card gesture. */
+    enum class ReleaseOutcome { NONE, LEFT, RIGHT, DOWN }
+
+    /**
+     * Decision on release, from movement relative to touch-down on the
+     * locked axis only. Relative (not absolute card offset) so catching
+     * a springing-back card past threshold cannot decide with a tiny
+     * movement, and a preserved cross-axis offset cannot fire the
+     * other axis. Pinch-transformed and system-cancelled gestures
+     * never decide.
+     */
+    fun releaseOutcome(
+        axis: SwipeDragAxis?,
+        deltaX: Float,
+        deltaY: Float,
+        thresholdPx: Float,
+        downThresholdPx: Float,
+        wasTransforming: Boolean,
+        wasCancelled: Boolean
+    ): ReleaseOutcome {
+        if (wasTransforming || wasCancelled) return ReleaseOutcome.NONE
+        return when (axis) {
+            SwipeDragAxis.HORIZONTAL -> when {
+                deltaX < -thresholdPx -> ReleaseOutcome.LEFT
+                deltaX > thresholdPx -> ReleaseOutcome.RIGHT
+                else -> ReleaseOutcome.NONE
+            }
+            SwipeDragAxis.VERTICAL ->
+                if (deltaY > downThresholdPx) ReleaseOutcome.DOWN
+                else ReleaseOutcome.NONE
+            null -> ReleaseOutcome.NONE
+        }
+    }
+
     /** Smoothstep feedback progress: gentle start/end, monotonic. */
     fun smoothProgress(progress: Float): Float {
         val p = progress.coerceIn(0f, 1f)

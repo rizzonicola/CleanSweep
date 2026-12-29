@@ -36,6 +36,8 @@
     <string name="month_exit_title">Uscire da questo mese?</string>
     <string name="month_exit_message">Le decisioni in attesa per questo mese vengono salvate e ripristinate al rientro. Niente viene applicato finché non le revisioni.</string>
     <string name="month_exit_save_action">Salva ed esci</string>
+    <string name="unknown_date_exit_title">Uscire da questa sezione?</string>
+    <string name="unknown_date_exit_message">Le decisioni in attesa per gli elementi senza data affidabile vengono salvate e ripristinate al rientro. Niente viene applicato finché non le revisioni.</string>
     <string name="month_complete_title_images">Immagini di %1$s completate</string>
     <string name="month_complete_title_videos">Video di %1$s completati</string>
     <plurals name="month_complete_missing_items">

@@ -133,6 +133,13 @@ internal fun rememberMonthYearLabel(month: YearMonth?): String {
     return remember(month, locale) { month?.let { monthYearLabel(it, locale) } ?: "" }
 }
 
+/** Pre-normalised EN/IT/FR synonyms for the unknown-date bucket. */
+private val UNKNOWN_DATE_SEARCH_SYNONYMS = listOf(
+    "unknown date", "unknown-date", "no date", "no reliable date",
+    "senza data", "data sconosciuta", "data affidabile",
+    "sans date", "date inconnue", "date fiable"
+).map { normalizeForMonthSearch(it) }
+
 /**
  * Month search matching, including the unknown-date bucket by its
  * localised title and common EN/IT/FR synonyms. [normalizedQuery] must
@@ -146,12 +153,9 @@ internal fun monthSessionMatchesSearch(
 ): Boolean {
     if (normalizedQuery.isEmpty()) return true
     if (session.isUnknownDate) {
-        return normalizeForMonthSearch(unknownDateLabel).contains(normalizedQuery) ||
-            listOf(
-                "unknown date", "no reliable date",
-                "senza data", "data affidabile",
-                "sans date", "date fiable"
-            ).any { normalizeForMonthSearch(it).contains(normalizedQuery) }
+        return normalizeForMonthSearch(unknownDateLabel)
+            .contains(normalizedQuery) ||
+            UNKNOWN_DATE_SEARCH_SYNONYMS.any { it.contains(normalizedQuery) }
     }
     val month = session.month ?: return false
     return month.toString().contains(normalizedQuery) ||

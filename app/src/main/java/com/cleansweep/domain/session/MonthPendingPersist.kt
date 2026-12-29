@@ -207,6 +207,22 @@ object MonthPendingPersist {
         }
     }
 
+    /** True while any month persist job is still in flight. */
+    fun hasInFlight(): Boolean = synchronized(lock) { jobs.isNotEmpty() }
+
+    /**
+     * Waits for every in-flight month persist, including replacements
+     * scheduled while waiting. Used before pending reconciliation so a
+     * flush cannot land under the old month key after records moved.
+     */
+    suspend fun joinAll() {
+        while (true) {
+            val current = synchronized(lock) { jobs.values.toList() }
+            if (current.isEmpty()) return
+            current.forEach { it.join() }
+        }
+    }
+
     /**
      * Serializes one DataStore write against every other pending
      * write/clear/reset. NonCancellable once the lock is held: a

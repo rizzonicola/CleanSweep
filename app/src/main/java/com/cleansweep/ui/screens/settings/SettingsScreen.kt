@@ -105,6 +105,17 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalResources
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
+// Only four grouped-surface shapes exist; hoisted so LazyColumn rows
+// do not allocate a new shape (and clip layer) per recomposition.
+private val SettingsGroupShapeSingle = RoundedCornerShape(20.dp)
+private val SettingsGroupShapeFirst = RoundedCornerShape(
+    topStart = 20.dp, topEnd = 20.dp
+)
+private val SettingsGroupShapeLast = RoundedCornerShape(
+    bottomStart = 20.dp, bottomEnd = 20.dp
+)
+private val SettingsGroupShapeMiddle = RoundedCornerShape(0.dp)
+
 /**
  * Compact settings row from the approved proposal: title and a short
  * summary on the left, chevron on the right for actionable rows. Rows
@@ -959,12 +970,12 @@ fun SettingsScreen(
                 ) { item ->
                     val isFirst = item === section.items.firstOrNull()
                     val isLast = item === section.items.lastOrNull()
-                    val groupShape = RoundedCornerShape(
-                        topStart = if (isFirst) 20.dp else 0.dp,
-                        topEnd = if (isFirst) 20.dp else 0.dp,
-                        bottomStart = if (isLast) 20.dp else 0.dp,
-                        bottomEnd = if (isLast) 20.dp else 0.dp
-                    )
+                    val groupShape = when {
+                        isFirst && isLast -> SettingsGroupShapeSingle
+                        isFirst -> SettingsGroupShapeFirst
+                        isLast -> SettingsGroupShapeLast
+                        else -> SettingsGroupShapeMiddle
+                    }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1815,10 +1826,12 @@ private fun <T> SettingSelector(
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.primary,
-                maxLines = 1,
+                // Two lines: long IT/FR values must stay readable
+                // without opening the menu.
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.End,
-                modifier = Modifier.widthIn(max = 150.dp)
+                modifier = Modifier.widthIn(max = 180.dp)
             )
             Spacer(modifier = Modifier.width(4.dp))
             Icon(

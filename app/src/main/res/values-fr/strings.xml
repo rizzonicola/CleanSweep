@@ -506,7 +506,6 @@
     <string name="reset_organized_media_history">Réinitialiser tout l’historique des médias triés</string>
     <string name="forget_sorted_media_folder_title">Oublier les médias triés d’un dossier</string>
     <string name="forget_sorted_media_folder_desc">Choisis un dossier pour que ses médias réapparaissent pour le tri.</string>
-    <string name="select_folder_to_forget">Sélectionner le dossier à oublier</string>
     <string name="search_autofocus_title">Focus automatique de la recherche</string>
     <string name="search_autofocus_desc">Focus automatique sur la barre de recherche à l’ouverture de l’application</string>
     <string name="unselect_all_behavior_title">Comportement de « Tout désélectionner » dans la recherche</string>
@@ -554,7 +553,6 @@
     <!-- Paramètres aide et assistance -->
     <string name="onboarding_tutorial_title">Tutoriel d’introduction</string>
     <string name="onboarding_tutorial_desc">Rejouer l’introduction pour découvrir les fonctionnalités de l’application.</string>
-    <string name="replay_tutorial_button">Rejouer le tutoriel</string>
 
     <!-- Paramètres à propos -->
     <string name="support_development_title">Soutenir le développement</string>
@@ -622,7 +620,7 @@
     <string name="reset_all_warnings_title">Réinitialiser tous les avertissements des boîtes de dialogue ?</string>
     <string name="reset_all_warnings_body">Cela restaurera les préférences par défaut des boîtes de dialogue de confirmation.</string>
     <string name="reset_history_title">Réinitialiser l’historique des médias triés ?</string>
-    <string name="reset_history_body">Cela effacera l’enregistrement de tous les médias que tu as triés. Les éléments triés précédemment réapparaîtront dans les nouvelles sessions. Cette action est irréversible.</string>
+    <string name="reset_history_body">Cela effacera l’enregistrement de tous les médias que tu as triés et abandonnera toutes les décisions en attente enregistrées. Les éléments triés précédemment réapparaîtront dans les nouvelles sessions. Cette action est irréversible.</string>
     <string name="reset_source_favs_title">Réinitialiser les favoris sources ?</string>
     <string name="reset_source_favs_body">Effacer tous les favoris des dossiers sources ? Cette action est irréversible.</string>
     <string name="reset_target_favs_title">Réinitialiser les favoris de destination ?</string>

@@ -162,6 +162,32 @@ class MonthSessionsRedesignTest {
     }
 
     @Test
+    fun `date taken in secondi non raggruppa in gennaio 1970`() {
+        val now = Instant.parse("2026-12-29T12:00:00Z").toEpochMilli()
+        // Provider unit confusion: 2023-11-14 in seconds, read as
+        // milliseconds it would be 1970-01-20 and win over fallback.
+        val secondsLike = item(
+            "/dcim/seconds.jpg", "2026-10-10T12:00:00Z",
+            dateTakenMillis = 1_700_000_000L
+        )
+        assertEquals(
+            YearMonth.of(2026, 10),
+            MonthSessions.group(listOf(secondsLike), zone = UTC, nowMillis = now)
+                .single().month
+        )
+        // Genuine pre-1970 capture (scanned film) stays valid.
+        val scanned = item(
+            "/dcim/scanned.jpg", "2026-10-10T12:00:00Z",
+            dateTakenMillis = Instant.parse("1965-06-15T12:00:00Z").toEpochMilli()
+        )
+        assertEquals(
+            YearMonth.of(1965, 6),
+            MonthSessions.group(listOf(scanned), zone = UTC, nowMillis = now)
+                .single().month
+        )
+    }
+
+    @Test
     fun `originale prima della copia modificata a parita di scatto`() {
         val taken = Instant.parse("2026-09-15T12:00:00Z").toEpochMilli()
         // Id alfabetico inverso: deve vincere dateModified, non l'id.

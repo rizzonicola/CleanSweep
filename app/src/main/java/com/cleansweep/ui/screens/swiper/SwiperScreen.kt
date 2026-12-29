@@ -408,17 +408,24 @@ fun SwiperScreen(
         // Month sessions save pending decisions on exit (restored on
         // return, applied only from review); folder sessions discard.
         val isMonth = uiState.isMonthSession
+        val isUnknownDate = uiState.sessionUnknownDate
         AlertDialog(
             onDismissRequest = { viewModel.cancelExit() },
             title = {
                 Text(stringResource(
-                    if (isMonth) R.string.month_exit_title
-                    else R.string.unsaved_changes_title))
+                    when {
+                        isUnknownDate -> R.string.unknown_date_exit_title
+                        isMonth -> R.string.month_exit_title
+                        else -> R.string.unsaved_changes_title
+                    }))
             },
             text = {
                 Text(stringResource(
-                    if (isMonth) R.string.month_exit_message
-                    else R.string.unsaved_changes_message))
+                    when {
+                        isUnknownDate -> R.string.unknown_date_exit_message
+                        isMonth -> R.string.month_exit_message
+                        else -> R.string.unsaved_changes_message
+                    }))
             },
             confirmButton = {
                 Button(
@@ -2560,6 +2567,8 @@ private fun MediaItemCard(
                     awaitPointerEventScope {
                         var wasDragging = false
                         var wasTransforming = false
+                        var wasPanning = false
+                        var lastPanPosition: Offset? = null
                         var longPressFired = false
                         val velocityTracker = VelocityTracker()
                         val down = awaitFirstDown(requireUnconsumed = true)
@@ -2592,7 +2601,10 @@ private fun MediaItemCard(
                         do {
                             val event = awaitPointerEvent()
                             val anyPressed = event.changes.any { it.pressed }
-
+                            // System ACTION_CANCEL never reaches here as
+                            // a release: Compose cancels this pointer
+                            // scope, so the decision code below cannot
+                            // run and the finally resets the offset.
                             if (event.changes.size > 1) {
                                 longPressJob.cancel()
                                 wasTransforming = true
@@ -2622,7 +2634,46 @@ private fun MediaItemCard(
                                     change.position
                                 )
 
-                                if (scale <= 1f && !longPressFired) {
+                                val cumulativeFromDown =
+                                    change.position - down.position
+                                if (maxOf(
+                                        kotlin.math.abs(cumulativeFromDown.x),
+                                        kotlin.math.abs(cumulativeFromDown.y)
+                                    ) > viewConfiguration.touchSlop
+                                ) {
+                                    // Movement past slop is a drag/pan,
+                                    // never a long press — including a
+                                    // mostly-vertical drag that cannot
+                                    // lock when swipe-down is disabled.
+                                    longPressJob.cancel()
+                                }
+                                if (scale > 1f && !longPressFired) {
+                                    // Zoomed one-finger pan: move the
+                                    // image, clamped like pinch pan.
+                                    // Release must not read as tap/unzoom.
+                                    val previous = lastPanPosition
+                                    if (previous != null &&
+                                        maxOf(
+                                            kotlin.math.abs(cumulativeFromDown.x),
+                                            kotlin.math.abs(cumulativeFromDown.y)
+                                        ) > viewConfiguration.touchSlop
+                                    ) {
+                                        wasPanning = true
+                                        val delta = change.position - previous
+                                        val xMax = (currentCardWidth.toPx() *
+                                            (scale - 1f)) / 2f
+                                        val yMax = (currentCardHeight.toPx() *
+                                            (scale - 1f)) / 2f
+                                        panOffset = Offset(
+                                            x = (panOffset.x + delta.x)
+                                                .coerceIn(-xMax, xMax),
+                                            y = (panOffset.y + delta.y)
+                                                .coerceIn(-yMax, yMax)
+                                        )
+                                        change.consume()
+                                    }
+                                    lastPanPosition = change.position
+                                } else if (scale <= 1f && !longPressFired) {
                                     // Cumulative movement from touch-down,
                                     // not this event's delta. The old
                                     // per-event touch-slop test discarded
@@ -2696,8 +2747,20 @@ private fun MediaItemCard(
                             .let { Offset(it.x, it.y) }
 
                         if (wasDragging) {
-                            when {
-                                dragAccum.x < -swipeThreshold -> {
+                            // Relative to touch-down on the locked axis:
+                            // catching a springing-back card, pinching
+                            // after a drag, or a system cancel can
+                            // never record a decision.
+                            when (SwipeDragMath.releaseOutcome(
+                                axis = dragAxis,
+                                deltaX = dragAccum.x - dragStartOffset.x,
+                                deltaY = dragAccum.y - dragStartOffset.y,
+                                thresholdPx = swipeThreshold,
+                                downThresholdPx = swipeDownThreshold,
+                                wasTransforming = wasTransforming,
+                                wasCancelled = false
+                            )) {
+                                SwipeDragMath.ReleaseOutcome.LEFT -> {
                                     onSwipeLeft(dragAccum, releaseVelocity)
                                     // If the ViewModel advanced, this card
                                     // instance is disposed (key change) and
@@ -2707,17 +2770,20 @@ private fun MediaItemCard(
                                     // leaving the card stuck offset.
                                     springBack(releaseVelocity)
                                 }
-                                dragAccum.x > swipeThreshold -> {
+                                SwipeDragMath.ReleaseOutcome.RIGHT -> {
                                     onSwipeRight(dragAccum, releaseVelocity)
                                     springBack(releaseVelocity)
                                 }
-                                dragAccum.y > swipeDownThreshold -> {
+                                SwipeDragMath.ReleaseOutcome.DOWN -> {
                                     onSwipeDown(dragAccum, releaseVelocity)
                                     springBack(releaseVelocity)
                                 }
-                                else -> springBack(releaseVelocity)
+                                SwipeDragMath.ReleaseOutcome.NONE ->
+                                    springBack(releaseVelocity)
                             }
-                        } else if (!wasTransforming && !longPressFired) {
+                        } else if (!wasTransforming &&
+                            !wasPanning && !longPressFired
+                        ) {
                             if (dragAccum != Offset.Zero) {
                                 springBack(releaseVelocity)
                             }

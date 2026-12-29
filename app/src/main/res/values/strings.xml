@@ -481,7 +481,6 @@
     <string name="reset_organized_media_history">Reset All Sorted Media History</string>
     <string name="forget_sorted_media_folder_title">Forget Sorted Media in Folder</string>
     <string name="forget_sorted_media_folder_desc">Choose a folder to make its media appear for sorting again.</string>
-    <string name="select_folder_to_forget">Select Folder to Forget</string>
     <string name="search_autofocus_title">Search Autofocus Enabled</string>
     <string name="search_autofocus_desc">Autofocus on search bar when opening the app</string>
     <string name="unselect_all_behavior_title">\'Unselect All\' Behavior in Search</string>
@@ -527,7 +526,6 @@
     <!-- Help & Support Settings -->
     <string name="onboarding_tutorial_title">Onboarding Tutorial</string>
     <string name="onboarding_tutorial_desc">Replay the onboarding experience to learn app features.</string>
-    <string name="replay_tutorial_button">Replay Tutorial</string>
 
     <!-- About Settings -->
     <string name="support_development_title">Support Development</string>
@@ -590,7 +588,7 @@
     <string name="reset_all_warnings_title">Reset All Dialog Warnings?</string>
     <string name="reset_all_warnings_body">This will restore the default confirmation-dialog preferences.</string>
     <string name="reset_history_title">Reset Sorted Media History?</string>
-    <string name="reset_history_body">This will clear the record of all media you have sorted. Previously sorted items will reappear in new sessions. This cannot be undone.</string>
+    <string name="reset_history_body">This will clear the record of all media you have sorted and discard every saved pending decision. Previously sorted items will reappear in new sessions. This cannot be undone.</string>
     <string name="reset_source_favs_title">Reset Source Favorites?</string>
     <string name="reset_source_favs_body">Are you sure you want to clear all source folder favorites? This action cannot be undone.</string>
     <string name="reset_target_favs_title">Reset Target Favorites?</string>

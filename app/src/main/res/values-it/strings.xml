@@ -506,7 +506,6 @@
     <string name="reset_organized_media_history">Reimposta Cronologia Media Ordinati</string>
     <string name="forget_sorted_media_folder_title">Dimentica Media Ordinati in Cartella</string>
     <string name="forget_sorted_media_folder_desc">Scegli una cartella per far apparire nuovamente i suoi media per l\'ordinamento.</string>
-    <string name="select_folder_to_forget">Seleziona cartella da dimenticare</string>
     <string name="search_autofocus_title">Focus Automatico Ricerca Abilitato</string>
     <string name="search_autofocus_desc">Metti a fuoco automaticamente la barra di ricerca nella schermata iniziale</string>
     <string name="unselect_all_behavior_title">Comportamento \'Deseleziona tutto\' nella Ricerca</string>
@@ -554,7 +553,6 @@
     <!-- Help & Support Settings -->
     <string name="onboarding_tutorial_title">Tutorial di Benvenuto</string>
     <string name="onboarding_tutorial_desc">Ripercorri l\'esperienza iniziale per imparare le funzioni dell\'app.</string>
-    <string name="replay_tutorial_button">Riproduci Tutorial</string>
 
     <!-- About Settings -->
     <string name="support_development_title">Supporta lo Sviluppo</string>
@@ -622,7 +620,7 @@
     <string name="reset_all_warnings_title">Reimpostare Tutti gli Avvisi?</string>
     <string name="reset_all_warnings_body">Questo ripristinerà le preferenze predefinite delle finestre di conferma.</string>
     <string name="reset_history_title">Reimpostare Cronologia Media Ordinati?</string>
-    <string name="reset_history_body">Questo cancellerà lo storico di tutti i media che hai ordinato. Gli elementi ordinati in precedenza riappariranno nelle nuove sessioni. L\'azione non può essere annullata.</string>
+    <string name="reset_history_body">Questo cancellerà lo storico di tutti i media che hai ordinato e scarterà tutte le decisioni in attesa salvate. Gli elementi ordinati in precedenza riappariranno nelle nuove sessioni. L\'azione non può essere annullata.</string>
     <string name="reset_source_favs_title">Reimpostare i Preferiti Sorgente?</string>
     <string name="reset_source_favs_body">Sei sicuro di voler cancellare tutti i preferiti delle cartelle sorgente? L\'azione non può essere annullata.</string>
     <string name="reset_target_favs_title">Reimpostare i Preferiti di Destinazione?</string>

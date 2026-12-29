@@ -523,6 +523,31 @@ class MonthCoreTest {
     }
 
     @Test
+    fun `clear scoped rimuove copie stale sotto altre chiavi mese`() {
+        val stale = MonthPendingCodec.encode(
+            MonthPendingRecord("/dcim/a.jpg", MonthPendingAction.DELETE, decidedAtMillis = 1L)
+        )
+        val other = MonthPendingCodec.encode(
+            MonthPendingRecord("/dcim/b.jpg", MonthPendingAction.KEEP, decidedAtMillis = 2L)
+        )
+        val stored = MonthPendingCodec.encodeMap(
+            mapOf(
+                "2026-09" to setOf(stale),
+                "2026-12" to setOf(stale, other)
+            )
+        )
+        // Apply/discard from the capture month owns a.jpg wherever an
+        // older grouping keyed it; b.jpg pending must survive.
+        val cleared = MonthPendingCodec.mergeIntoEncodedMap(
+            stored, "2026-09", emptySet(), scopeItemIds = setOf("/dcim/a.jpg")
+        )
+        assertEquals(
+            mapOf("2026-12" to setOf(other)),
+            MonthPendingCodec.decodeMap(cleared)
+        )
+    }
+
+    @Test
     fun `chiavi mese duplicate nella mappa si uniscono senza perdere record`() {
         val first = MonthPendingCodec.encode(
             MonthPendingRecord("/dcim/a.jpg", MonthPendingAction.KEEP, decidedAtMillis = 1L)

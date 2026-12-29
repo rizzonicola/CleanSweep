@@ -146,4 +146,40 @@ class SwipeDragMathTest {
         assertEquals(-5f, math.rotationDegrees(-240f, thresholdPx = 240f), 0.001f)
         assertEquals(7f, math.rotationDegrees(600f, thresholdPx = 240f), 0.001f)
     }
+
+    @Test
+    fun `release outcome relative axis only and never pinch or cancel`() {
+        val math = com.cleansweep.ui.screens.swiper.SwipeDragMath
+        val axis = com.cleansweep.ui.screens.swiper.SwipeDragAxis.HORIZONTAL
+        // Catching a springing-back card: small relative movement.
+        assertEquals(
+            com.cleansweep.ui.screens.swiper.SwipeDragMath.ReleaseOutcome.NONE,
+            math.releaseOutcome(axis, 19f, 0f, 80f, 64f, false, false)
+        )
+        // Preserved cross-axis offset cannot fire swipe-down.
+        assertEquals(
+            com.cleansweep.ui.screens.swiper.SwipeDragMath.ReleaseOutcome.NONE,
+            math.releaseOutcome(axis, 0f, 200f, 80f, 64f, false, false)
+        )
+        assertEquals(
+            com.cleansweep.ui.screens.swiper.SwipeDragMath.ReleaseOutcome.RIGHT,
+            math.releaseOutcome(axis, 81f, 0f, 80f, 64f, false, false)
+        )
+        // Pinch after drag and system cancel never decide.
+        assertEquals(
+            com.cleansweep.ui.screens.swiper.SwipeDragMath.ReleaseOutcome.NONE,
+            math.releaseOutcome(axis, 200f, 0f, 80f, 64f, true, false)
+        )
+        assertEquals(
+            com.cleansweep.ui.screens.swiper.SwipeDragMath.ReleaseOutcome.NONE,
+            math.releaseOutcome(axis, 200f, 0f, 80f, 64f, false, true)
+        )
+        assertEquals(
+            com.cleansweep.ui.screens.swiper.SwipeDragMath.ReleaseOutcome.DOWN,
+            math.releaseOutcome(
+                com.cleansweep.ui.screens.swiper.SwipeDragAxis.VERTICAL,
+                200f, 65f, 80f, 64f, false, false
+            )
+        )
+    }
 }
