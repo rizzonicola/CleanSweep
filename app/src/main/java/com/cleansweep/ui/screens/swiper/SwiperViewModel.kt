@@ -709,6 +709,8 @@ class SwiperViewModel @Inject constructor(
                     }
                     var pendingToPersist: List<PendingChange>? = null
                     var cursorChanged = false
+                    val preExistingWaitingFromIndex =
+                        waitingFolderAdvanceFromIndex
                     _uiState.update { currentState ->
                         pendingToPersist = null
                         cursorChanged = currentState.currentItem?.id in deletedIds ||
@@ -813,7 +815,7 @@ class SwiperViewModel @Inject constructor(
                         // do not adjust indices. Shift the waiting
                         // position by deletions at/before it, or the
                         // resolve would skip the true successor.
-                        waitingFolderAdvanceFromIndex?.let { waitingFrom ->
+                        preExistingWaitingFromIndex?.let { waitingFrom ->
                             val deletedAtOrBeforeWaiting =
                                 currentState.allMediaItems
                                     .take(waitingFrom + 1)
@@ -3357,7 +3359,8 @@ class SwiperViewModel @Inject constructor(
                         folderResumeIndex >= 0 -> folderResumeIndex
                         else -> it.currentIndex
                     },
-                    isLoading = folderApplyWaiting,
+                    isLoading = folderApplyWaiting ||
+                        waitingFolderAdvanceFromIndex != null,
                     isSortingComplete = when {
                         it.isMonthSession -> monthResumeCurrent == null
                         folderApplyWaiting -> false
