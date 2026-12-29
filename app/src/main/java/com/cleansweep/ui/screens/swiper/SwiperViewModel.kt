@@ -60,6 +60,8 @@ import com.cleansweep.domain.session.MonthPendingRecord
 import com.cleansweep.domain.session.MonthRedo
 import com.cleansweep.domain.session.MonthSessionStore
 import com.cleansweep.domain.session.MonthSessions
+import com.cleansweep.domain.session.SwiperDecisionKind
+import com.cleansweep.domain.session.SwiperDecisionMerge
 import com.cleansweep.ui.components.FolderSearchManager
 import com.cleansweep.ui.theme.AppTheme
 import com.cleansweep.util.CoilPreloader
@@ -161,6 +163,13 @@ data class SwiperUiState(
     val isCurrentItemPendingConversion: Boolean = false,
     val isSkipButtonHidden: Boolean = true,
     val sessionSkippedMediaIds: Set<String> = emptySet(),
+    // Explicit pass through skipped items. The skipped set itself is
+    // preserved while reviewing: deciding an item removes only that
+    // item, skipping again keeps it skipped, and visited ids stop the
+    // pass from wrapping forever. Thumbnail navigation exits the pass
+    // without changing any decision or skip.
+    val isReviewingSkipped: Boolean = false,
+    val skippedReviewVisitedIds: Set<String> = emptySet(),
     val useFullScreenSummarySheet: Boolean = false,
     // Matches the preference default until the stored value loads.
     val fullScreenSwipe: Boolean = true,
@@ -785,6 +794,8 @@ class SwiperViewModel @Inject constructor(
                 toConvert = summary.toConvert,
                 groupedMoves = summary.groupedMoves,
                 sessionSkippedMediaIds = emptySet(),
+                isReviewingSkipped = false,
+                skippedReviewVisitedIds = emptySet(),
                 showSummarySheet = false,
                 showRedoMonthConfirm = false,
                 showConfirmExitDialog = false,
@@ -1064,6 +1075,7 @@ class SwiperViewModel @Inject constructor(
                 showRenameDialogForPath = null, showConfirmExitDialog = false,
                 videoPlaybackPosition = 0L, isCurrentItemPendingConversion = false,
                 sessionSkippedMediaIds = emptySet(), toDelete = emptyList(),
+                isReviewingSkipped = false, skippedReviewVisitedIds = emptySet(),
                 toKeep = emptyList(), toConvert = emptyList(), groupedMoves = emptyList(),
                 sessionMonth = null, sessionUnknownDate = false,
                 monthTotalCount = 0, monthDecidedCount = 0,
@@ -1260,6 +1272,8 @@ class SwiperViewModel @Inject constructor(
                             } else {
                                 it.sessionSkippedMediaIds
                             },
+                            isReviewingSkipped = false,
+                            skippedReviewVisitedIds = emptySet(),
                             toDelete = effectiveSummary.toDelete,
                             toKeep = effectiveSummary.toKeep,
                             toConvert = effectiveSummary.toConvert,
@@ -1278,7 +1292,10 @@ class SwiperViewModel @Inject constructor(
                             showRedoMonthConfirm = false,
                             videoPlaybackPosition = 0L,
                             videoPlaybackSpeed = _defaultVideoSpeed,
-                            isCurrentItemPendingConversion = false
+                            isCurrentItemPendingConversion = hasPendingConversion(
+                                effectivePending,
+                                init.items.getOrNull(effectiveFirstIndex)?.id
+                            )
                         )
                     }
                     if (effectiveFirstIndex >= 0) prewarmNextImages()
@@ -1407,6 +1424,67 @@ class SwiperViewModel @Inject constructor(
         return SummaryLists(toDelete, toKeep, toConvert, groupedMoves)
     }
 
+    private fun SwiperAction.decisionKind(): SwiperDecisionKind = when (this) {
+        is SwiperAction.Keep -> SwiperDecisionKind.KEEP
+        is SwiperAction.Delete -> SwiperDecisionKind.DELETE
+        is SwiperAction.Move -> SwiperDecisionKind.MOVE
+        is SwiperAction.Screenshot -> SwiperDecisionKind.SCREENSHOT
+        is SwiperAction.ScreenshotAndDelete -> SwiperDecisionKind.SCREENSHOT_DELETE
+    }
+
+    private fun SwiperAction.isExactDecision(other: SwiperAction): Boolean = when {
+        this is SwiperAction.Keep && other is SwiperAction.Keep -> true
+        this is SwiperAction.Delete && other is SwiperAction.Delete -> true
+        this is SwiperAction.Move && other is SwiperAction.Move ->
+            targetFolderPath == other.targetFolderPath
+        this is SwiperAction.Screenshot && other is SwiperAction.Screenshot ->
+            timestampMicros == other.timestampMicros
+        this is SwiperAction.ScreenshotAndDelete &&
+            other is SwiperAction.ScreenshotAndDelete ->
+            timestampMicros == other.timestampMicros
+        else -> false
+    }
+
+    /**
+     * Applies one explicit decision to [pendingChanges]. Revisiting an
+     * item never calls this. An exact repeat returns the original list
+     * (same timestamp/order); a different verdict replaces only the
+     * conflicting decision family for that item, per
+     * [SwiperDecisionMerge]. Duplicate kinds left by an older build are
+     * normalised to their latest record while merging.
+     */
+    private fun mergePendingDecision(
+        pendingChanges: List<PendingChange>,
+        change: PendingChange
+    ): List<PendingChange> {
+        val existingForItem = pendingChanges.filter { it.item.id == change.item.id }
+        if (existingForItem.any { it.action.isExactDecision(change.action) }) {
+            return pendingChanges
+        }
+        val retainedKinds = SwiperDecisionMerge.retainedExistingKinds(
+            existingForItem.map { it.action.decisionKind() },
+            change.action.decisionKind()
+        ).toSet()
+        val latestRetainedByKind = existingForItem
+            .filter { it.action.decisionKind() in retainedKinds }
+            .groupBy { it.action.decisionKind() }
+            .values
+            .map { duplicates -> duplicates.maxBy { it.timestamp } }
+            .toSet()
+        return pendingChanges.filter { existing ->
+            existing.item.id != change.item.id || existing in latestRetainedByKind
+        } + change
+    }
+
+    private fun hasPendingConversion(
+        pendingChanges: List<PendingChange>,
+        itemId: String?
+    ): Boolean = itemId != null && pendingChanges.any {
+        it.item.id == itemId &&
+            (it.action is SwiperAction.Screenshot ||
+                it.action is SwiperAction.ScreenshotAndDelete)
+    }
+
     private fun processAndAdvance(change: PendingChange? = null, skipCurrent: Boolean = false, expectedItemId: String? = null) {
         if (_uiState.value.isApplyingChanges) return
         // Global reset while in the back stack (RR1): restart clean
@@ -1435,23 +1513,30 @@ class SwiperViewModel @Inject constructor(
                     Log.w(logTag, "Ignoring stale swipe decision for [redacted]; current is [redacted]")
                     return@update currentState
                 }
-                if (change != null && currentState.pendingChanges.any {
-                        it.item.id == change.item.id && it.action::class == change.action::class
-                    }) {
-                    Log.w(logTag, "Ignoring duplicate pending decision for [redacted]")
-                    return@update currentState
-                }
-
-                // Step 1: Determine new lists of changes and skips
+                // Step 1: Determine new lists of changes and skips.
+                // Revisiting a decided item and swiping/buttoning the
+                // same verdict again is an exact repeat: advance, but
+                // keep the original pending record. A different
+                // explicit verdict replaces the conflicting family.
+                // Skip on an already decided/processed item is only
+                // navigation forward; it must not turn that item into
+                // "not done" or add a contradictory skip badge.
                 val newPendingChanges = if (change != null) {
-                    currentState.pendingChanges + change
+                    mergePendingDecision(currentState.pendingChanges, change)
                 } else {
                     currentState.pendingChanges
                 }
-                val newSkippedIds = if (skipCurrent) {
-                    currentState.sessionSkippedMediaIds + itemToProcess.id
-                } else {
-                    currentState.sessionSkippedMediaIds
+                val currentAlreadyDecided =
+                    currentState.pendingChanges.any { it.item.id == itemToProcess.id } ||
+                        itemToProcess.id in sessionProcessedMediaIds ||
+                        (_rememberProcessedMediaEnabled &&
+                            itemToProcess.id in processedMediaIds)
+                val newSkippedIds = when {
+                    change != null ->
+                        currentState.sessionSkippedMediaIds - itemToProcess.id
+                    skipCurrent && !currentAlreadyDecided ->
+                        currentState.sessionSkippedMediaIds + itemToProcess.id
+                    else -> currentState.sessionSkippedMediaIds
                 }
 
                 savePendingToSavedState(newPendingChanges)
@@ -1471,20 +1556,52 @@ class SwiperViewModel @Inject constructor(
                 } else {
                     currentState.allMediaItems
                 }
+                // Month decided ids already include pending; only a
+                // folder session needs the pending-id set built here.
                 val pendingIds = if (monthSourceItems.isNotEmpty()) {
                     emptySet()
                 } else {
                     newPendingChanges.mapTo(HashSet()) { it.item.id }
                 }
-                val nextIndexInList = MonthPaging.nextUndecidedIndex(
-                    searchList, currentState.currentIndex
-                ) { id ->
-                    id in newSkippedIds || (if (monthSourceItems.isNotEmpty()) {
+                fun isDecided(id: String): Boolean =
+                    if (monthSourceItems.isNotEmpty()) {
                         id in monthDecidedIds
                     } else {
                         id in sessionProcessedMediaIds || id in pendingIds ||
                             (_rememberProcessedMediaEnabled && id in processedMediaIds)
-                    })
+                    }
+
+                // During an explicit skipped-review pass, advance to
+                // the next not-yet-visited skipped item. The skipped
+                // set is not cleared up front, so leaving the pass by
+                // thumbnail navigation cannot silently un-skip the
+                // rest. After the pass, normal wrap-around resumes.
+                var reviewingSkipped = currentState.isReviewingSkipped
+                var skippedReviewVisitedIds = if (reviewingSkipped) {
+                    currentState.skippedReviewVisitedIds + itemToProcess.id
+                } else {
+                    emptySet()
+                }
+                var nextIndexInList = -1
+                if (reviewingSkipped) {
+                    nextIndexInList = searchList.indices.firstOrNull { index ->
+                        val id = searchList[index].id
+                        id in newSkippedIds &&
+                            id !in skippedReviewVisitedIds &&
+                            !isDecided(id)
+                    } ?: -1
+                    if (nextIndexInList >= 0) {
+                        skippedReviewVisitedIds =
+                            skippedReviewVisitedIds + searchList[nextIndexInList].id
+                    } else {
+                        reviewingSkipped = false
+                        skippedReviewVisitedIds = emptySet()
+                    }
+                }
+                if (nextIndexInList < 0) {
+                    nextIndexInList = MonthPaging.nextUndecidedIndex(
+                        searchList, currentState.currentIndex
+                    ) { id -> id in newSkippedIds || isDecided(id) }
                 }
 
                 val nextItem: MediaItem?
@@ -1507,7 +1624,9 @@ class SwiperViewModel @Inject constructor(
                 } else {
                     currentState.allMediaItems
                 }
-                if (change != null) pendingToPersist = newPendingChanges
+                if (newPendingChanges != currentState.pendingChanges) {
+                    pendingToPersist = newPendingChanges
+                }
 
                 // Step 3: Summary lists only when the sheet is about
                 // to show (completion) or is already open (R3/R11):
@@ -1531,6 +1650,8 @@ class SwiperViewModel @Inject constructor(
                         currentState.monthDecidedCount
                     },
                     sessionSkippedMediaIds = newSkippedIds,
+                    isReviewingSkipped = reviewingSkipped,
+                    skippedReviewVisitedIds = skippedReviewVisitedIds,
                     currentIndex = nextIndex,
                     currentItem = nextItem,
                     isSortingComplete = isSortingComplete,
@@ -1538,7 +1659,8 @@ class SwiperViewModel @Inject constructor(
                     videoPlaybackPosition = 0L,
                     videoPlaybackSpeed = _defaultVideoSpeed,
                     isVideoMuted = true,
-                    isCurrentItemPendingConversion = false,
+                    isCurrentItemPendingConversion =
+                        hasPendingConversion(newPendingChanges, nextItem?.id),
                     toDelete = summary?.toDelete ?: currentState.toDelete,
                     toKeep = summary?.toKeep ?: currentState.toKeep,
                     toConvert = summary?.toConvert ?: currentState.toConvert,
@@ -1580,51 +1702,46 @@ class SwiperViewModel @Inject constructor(
     }
 
     /**
-     * Makes the item at [index] in [SwiperUiState.allMediaItems] the current
-     * one, dropping any pending change and any session skip recorded for it
-     * so it can be decided again. No-op while changes are being applied or
-     * when [index] is out of range.
+     * Makes the item at [index] in [SwiperUiState.allMediaItems] the
+     * current one. This is navigation only: pending decisions, skips,
+     * decided counts and saved pending state are preserved exactly, so
+     * revisiting an already-decided photo and leaving without a new
+     * swipe/button verdict keeps it decided as before. Only an explicit
+     * new decision replaces it; explicit Undo is [revertLastChange] /
+     * [revertChange]. No-op while changes are being applied or when
+     * [index] is out of range.
      */
     fun jumpToIndex(index: Int) {
         val state = _uiState.value
         if (state.isApplyingChanges || index !in state.allMediaItems.indices) return
-        var pendingToPersist: List<PendingChange>? = null
+        var jumped = false
         _uiState.update { currentState ->
-            pendingToPersist = null
+            jumped = false
             // Re-check inside the atomic update: state may have moved on
             // between the guard above and here.
             if (currentState.isApplyingChanges || index !in currentState.allMediaItems.indices) {
                 return@update currentState
             }
             val targetItem = currentState.allMediaItems[index]
-            val hasPendingForTarget = currentState.pendingChanges.any { it.item.id == targetItem.id }
-            val wasSkipped = targetItem.id in currentState.sessionSkippedMediaIds
             if (currentState.currentIndex == index &&
                 currentState.currentItem?.id == targetItem.id &&
-                !hasPendingForTarget && !wasSkipped
+                !currentState.isSortingComplete &&
+                !currentState.showSummarySheet &&
+                !currentState.isReviewingSkipped
             ) {
                 return@update currentState
             }
-            val newPendingChanges = currentState.pendingChanges.filterNot { it.item.id == targetItem.id }
-            savePendingToSavedState(newPendingChanges)
-            if (hasPendingForTarget) unmarkMonthDecidedIfNotProcessed(targetItem.id)
-            // Summary lists stay stale until the sheet reopens (R3).
-            if (newPendingChanges.size != currentState.pendingChanges.size) {
-                pendingToPersist = newPendingChanges
-            }
+            jumped = true
             currentState.copy(
                 allMediaItems = if (monthSourceItems.isNotEmpty()) {
                     expandMonthWindow(index)
                 } else {
                     currentState.allMediaItems
                 },
-                pendingChanges = newPendingChanges,
-                monthDecidedCount = if (currentState.isMonthSession) {
-                    monthDecidedIds.size
-                } else {
-                    currentState.monthDecidedCount
-                },
-                sessionSkippedMediaIds = currentState.sessionSkippedMediaIds - targetItem.id,
+                // pendingChanges, sessionSkippedMediaIds and
+                // monthDecidedCount intentionally untouched.
+                isReviewingSkipped = false,
+                skippedReviewVisitedIds = emptySet(),
                 currentIndex = index,
                 currentItem = targetItem,
                 isSortingComplete = false,
@@ -1633,11 +1750,11 @@ class SwiperViewModel @Inject constructor(
                 videoPlaybackPosition = 0L,
                 videoPlaybackSpeed = _defaultVideoSpeed,
                 isVideoMuted = true,
-                isCurrentItemPendingConversion = false
+                isCurrentItemPendingConversion =
+                    hasPendingConversion(currentState.pendingChanges, targetItem.id)
             )
         }
-        pendingToPersist?.let { persistMonthPending(it) }
-        prewarmNextImages()
+        if (jumped) prewarmNextImages()
     }
 
     fun handleSwipeDown() {
@@ -1708,11 +1825,15 @@ class SwiperViewModel @Inject constructor(
                 // Just add the change without advancing
                 markMonthDecided(change.item.id)
                 _uiState.update { currentState ->
-                    val newChanges = currentState.pendingChanges + change
+                    val newChanges = mergePendingDecision(
+                        currentState.pendingChanges, change
+                    )
                     // Summary lists rebuilt on sheet open (R3); no
                     // preload of the just-decided item either (R7).
                     currentState.copy(
                         pendingChanges = newChanges,
+                        sessionSkippedMediaIds =
+                            currentState.sessionSkippedMediaIds - change.item.id,
                         monthDecidedCount = if (currentState.isMonthSession) {
                             monthDecidedIds.size
                         } else {
@@ -2751,7 +2872,7 @@ class SwiperViewModel @Inject constructor(
             val updatedPendingChanges = currentState.pendingChanges.filterNot {
                 it.timestamp == changeToRevert.timestamp &&
                     it.item.id == changeToRevert.item.id &&
-                    it.action::class == changeToRevert.action::class
+                    it.action.isExactDecision(changeToRevert.action)
             }
             if (updatedPendingChanges.size != currentState.pendingChanges.size) {
                 pendingToPersist = updatedPendingChanges
@@ -2776,6 +2897,8 @@ class SwiperViewModel @Inject constructor(
 
             var finalState = currentState.copy(
                 pendingChanges = updatedPendingChanges,
+                isReviewingSkipped = false,
+                skippedReviewVisitedIds = emptySet(),
                 monthDecidedCount = if (currentState.isMonthSession) {
                     monthDecidedIds.size
                 } else {
@@ -2790,10 +2913,12 @@ class SwiperViewModel @Inject constructor(
 
             // Case 1: The reverted item is the one currently being displayed (or was, if sorting is complete).
             if (currentState.isSortingComplete || currentState.currentItem?.id == originalItemToRestoreId) {
-                val isScreenshotRevert = changeToRevert.action is SwiperAction.Screenshot
-                if (isScreenshotRevert) {
-                    finalState = finalState.copy(isCurrentItemPendingConversion = false)
-                }
+                finalState = finalState.copy(
+                    isCurrentItemPendingConversion = hasPendingConversion(
+                        updatedPendingChanges,
+                        currentState.currentItem?.id ?: originalItemToRestoreId
+                    )
+                )
             }
 
             // Case 2: The reverted item is a previous item in the swiper list.
@@ -2810,7 +2935,9 @@ class SwiperViewModel @Inject constructor(
                     error = null,
                     videoPlaybackPosition = 0L,
                     isVideoMuted = true,
-                    isCurrentItemPendingConversion = false
+                    isCurrentItemPendingConversion = hasPendingConversion(
+                        updatedPendingChanges, originalItemToRestoreId
+                    )
                 )
             }
             finalState
@@ -2870,6 +2997,8 @@ class SwiperViewModel @Inject constructor(
                     currentState.monthDecidedCount
                 },
                 sessionSkippedMediaIds = emptySet(),
+                isReviewingSkipped = false,
+                skippedReviewVisitedIds = emptySet(),
                 showSummarySheet = false,
                 isCurrentItemPendingConversion = false,
                 currentItem = newCurrentItem,
@@ -2908,11 +3037,19 @@ class SwiperViewModel @Inject constructor(
                     currentItem = searchList[firstSkippedIndex],
                     currentIndex = firstSkippedIndex,
                     isSortingComplete = false,
-                    sessionSkippedMediaIds = emptySet(),
+                    showSummarySheet = false,
+                    // Preserve the skipped set during the pass: only
+                    // an explicit decision removes its own item, and
+                    // leaving by thumbnail cannot un-skip the rest.
+                    isReviewingSkipped = true,
+                    skippedReviewVisitedIds = setOf(searchList[firstSkippedIndex].id),
                     videoPlaybackPosition = 0L,
                     videoPlaybackSpeed = _defaultVideoSpeed,
                     isVideoMuted = true,
-                    isCurrentItemPendingConversion = false
+                    isCurrentItemPendingConversion = hasPendingConversion(
+                        currentState.pendingChanges,
+                        searchList[firstSkippedIndex].id
+                    )
                 )
             } else {
                 currentState // Should not happen if button is visible, but safe fallback
@@ -2954,6 +3091,8 @@ class SwiperViewModel @Inject constructor(
             _uiState.update { it.copy(
                 toastMessage = context.getString(R.string.sorted_media_reset_toast),
                 sessionSkippedMediaIds = emptySet(),
+                isReviewingSkipped = false,
+                skippedReviewVisitedIds = emptySet(),
                 pendingChanges = emptyList(),
                 monthDecidedCount = 0,
                 showSummarySheet = false,
