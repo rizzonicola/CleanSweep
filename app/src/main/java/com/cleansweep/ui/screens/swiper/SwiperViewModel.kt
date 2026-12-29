@@ -313,8 +313,15 @@ class SwiperViewModel @Inject constructor(
     private var monthSourceItems: List<MediaItem> = emptyList()
     private var monthWindowEnd: Int = 0
     // Original ids applied away in this session (delete/move/screenshot-
-    // delete): redo must never resurrect them from the store snapshot.
-    private var monthRemovedItemIds: Set<String> = emptySet()
+    // delete), month and folder alike: their file no longer exists at
+    // that path, so navigation must never land on them again and redo
+    // must never resurrect them from the store snapshot.
+    private var sessionRemovedItemIds: Set<String> = emptySet()
+    // Folder sessions stream batches: the published list is only a
+    // prefix until loading completes, so wrap/completion at its end
+    // must wait for the physical end instead of faking either.
+    private var folderLoadComplete = true
+    private var waitingFolderAdvanceFromIndex: Int? = null
     // Ids this month session owns (its media-type-filtered items),
     // captured once at init: the merge scope for every pending write
     // (R1) and the membership set for decided counting, instead of
@@ -722,7 +729,8 @@ class SwiperViewModel @Inject constructor(
                             val allProcessedIds = sessionProcessedMediaIds +
                                     (if (_rememberProcessedMediaEnabled) processedMediaIds else emptySet()) +
                                     newPendingChanges.map { it.item.id }.toSet() +
-                                    currentState.sessionSkippedMediaIds
+                                    currentState.sessionSkippedMediaIds +
+                                    sessionRemovedItemIds
 
                             // Sequential replacement: the item that slid
                             // into the deleted slot is next even if it
@@ -737,13 +745,40 @@ class SwiperViewModel @Inject constructor(
                             } else {
                                 newMediaList
                             }
+                            // Batch deletions may also remove items
+                            // before the current one: successors have
+                            // shifted left by that count in the new
+                            // list, so adjust before replacing.
+                            val deletedBeforeCount = currentState.allMediaItems
+                                .take(currentState.currentIndex)
+                                .count { it.id in deletedIds }
+                            val adjustedRemovedIndex =
+                                currentState.currentIndex - deletedBeforeCount
                             val nextIndexInList =
                                 SwiperNavigation.replacementIndexAfterRemoval(
                                     itemCount = searchList.size,
-                                    removedIndex = currentState.currentIndex
+                                    removedIndex = adjustedRemovedIndex,
+                                    isTraversable = { index ->
+                                        searchList[index].id !in sessionRemovedItemIds
+                                    }
                                 ) { index ->
                                     searchList[index].id !in allProcessedIds
                                 }
+                            if (monthSourceItems.isEmpty() &&
+                                !folderLoadComplete &&
+                                (nextIndexInList < 0 ||
+                                    nextIndexInList < adjustedRemovedIndex)
+                            ) {
+                                // Published prefix ended: successor may
+                                // still be loading. Wait for it instead
+                                // of wrapping/completing early.
+                                waitingFolderAdvanceFromIndex =
+                                    adjustedRemovedIndex - 1
+                                newCurrentIndex = adjustedRemovedIndex
+                                    .coerceAtLeast(0)
+                                newCurrentItem = null
+                                newIsSortingComplete = false
+                            } else
 
                             if (nextIndexInList != -1) {
                                 newCurrentIndex = nextIndexInList
@@ -790,6 +825,7 @@ class SwiperViewModel @Inject constructor(
                             },
                             currentItem = newCurrentItem,
                             currentIndex = newCurrentIndex,
+                            isLoading = waitingFolderAdvanceFromIndex != null,
                             isSortingComplete = newIsSortingComplete,
                             toDelete = summary.toDelete,
                             toKeep = summary.toKeep,
@@ -913,7 +949,7 @@ class SwiperViewModel @Inject constructor(
         val gapIds = handOffIds.filterTo(HashSet()) { id ->
             id !in monthDecidedIds &&
                 id !in _uiState.value.sessionSkippedMediaIds &&
-                id !in monthRemovedItemIds
+                id !in sessionRemovedItemIds
         }
         val validation = withContext(Dispatchers.IO) {
             MonthSessionStore.validateMissing(handOffIds, gapIds) { File(it).exists() }
@@ -1260,7 +1296,9 @@ class SwiperViewModel @Inject constructor(
         monthDecidedIds.clear()
         monthExposedItems = emptyList()
         monthExposedEnd = -1
-        monthRemovedItemIds = emptySet()
+        sessionRemovedItemIds = emptySet()
+        folderLoadComplete = true
+        waitingFolderAdvanceFromIndex = null
         monthPendingWrittenSequence.set(monthPendingDirtySequence.get())
         lastScheduledCursor = null
         lastScheduledCursorJob = null
@@ -1294,6 +1332,97 @@ class SwiperViewModel @Inject constructor(
                 monthPersistFailed = MonthPendingPersist.persistFailed.value
             )
         }
+    }
+
+    /**
+     * Resolves a folder advance that reached the published prefix end
+     * while batches were still loading. Returns true when the waiting
+     * state was resolved (successor shown, or wrap/completion at the
+     * now-known physical end); false while more items may still load.
+     */
+    private fun resolveWaitingFolderAdvance(
+        items: List<MediaItem>,
+        loadComplete: Boolean
+    ): Boolean {
+        val fromIndex = waitingFolderAdvanceFromIndex ?: return true
+        val state = _uiState.value
+        val pendingIds = state.pendingChanges.mapTo(HashSet()) { it.item.id }
+        fun isDecided(id: String): Boolean =
+            id in sessionProcessedMediaIds || id in pendingIds ||
+                (_rememberProcessedMediaEnabled && id in processedMediaIds)
+        fun isTraversable(index: Int): Boolean =
+            items[index].id !in sessionRemovedItemIds
+
+        var reviewingSkipped = state.isReviewingSkipped
+        var visitedIds = state.skippedReviewVisitedIds
+        var nextIndex = -1
+        if (reviewingSkipped) {
+            nextIndex = SwiperNavigation.nextSequentialMatchingIndex(
+                itemCount = items.size,
+                currentIndex = fromIndex
+            ) { index ->
+                val id = items[index].id
+                id in state.sessionSkippedMediaIds &&
+                    id !in visitedIds &&
+                    id !in sessionRemovedItemIds &&
+                    !isDecided(id)
+            }
+            if (nextIndex > fromIndex) {
+                visitedIds = visitedIds + items[nextIndex].id
+            } else if (!loadComplete) {
+                return false
+            } else if (nextIndex >= 0) {
+                visitedIds = visitedIds + items[nextIndex].id
+            } else {
+                reviewingSkipped = false
+                visitedIds = emptySet()
+            }
+        }
+        if (nextIndex < 0) {
+            nextIndex = SwiperNavigation.nextSequentialIndex(
+                itemCount = items.size,
+                currentIndex = fromIndex,
+                isTraversable = ::isTraversable
+            ) { index ->
+                val id = items[index].id
+                id !in state.sessionSkippedMediaIds && !isDecided(id)
+            }
+            if (!loadComplete && (nextIndex < 0 || nextIndex <= fromIndex)) {
+                return false
+            }
+        }
+        waitingFolderAdvanceFromIndex = null
+        val nextItem = items.getOrNull(nextIndex)
+        val complete = nextItem == null
+        val summary = if (complete) {
+            processSummaryLists(state.pendingChanges, state.folderIdToNameMap)
+        } else {
+            null
+        }
+        _uiState.update { currentState ->
+            currentState.copy(
+                allMediaItems = items.toList(),
+                isLoading = false,
+                isReviewingSkipped = reviewingSkipped,
+                skippedReviewVisitedIds = visitedIds,
+                currentIndex = if (nextIndex >= 0) nextIndex else fromIndex,
+                currentItem = nextItem,
+                isSortingComplete = complete,
+                showSummarySheet = complete &&
+                    currentState.pendingChanges.isNotEmpty(),
+                videoPlaybackPosition = 0L,
+                videoPlaybackSpeed = _defaultVideoSpeed,
+                isVideoMuted = true,
+                isCurrentItemPendingConversion =
+                    hasPendingConversion(currentState.pendingChanges, nextItem?.id),
+                toDelete = summary?.toDelete ?: currentState.toDelete,
+                toKeep = summary?.toKeep ?: currentState.toKeep,
+                toConvert = summary?.toConvert ?: currentState.toConvert,
+                groupedMoves = summary?.groupedMoves ?: currentState.groupedMoves
+            )
+        }
+        prewarmNextImages()
+        return true
     }
 
     fun initializeMedia(sourceBucketIds: List<String>, forceReload: Boolean = false): Job? {
@@ -1394,7 +1523,7 @@ class SwiperViewModel @Inject constructor(
                     // that is neither processed nor pending nor skipped.
                     // Sort/restore/summary of a whole month is CPU work:
                     // compute on Default, publish state back on Main (R9).
-                    val removedIds = monthRemovedItemIds
+                    val removedIds = sessionRemovedItemIds
                     val sessionProcessedSnapshot = sessionProcessedMediaIds.toSet()
                     val processedSnapshot = processedMediaIds
                     val currentPendingSnapshot = livePending
@@ -1714,7 +1843,11 @@ class SwiperViewModel @Inject constructor(
                     return@launch
                 }
 
-                // Folder session: unchanged batched folder loading.
+                // Folder session: batched folder loading. The
+                // published list is a prefix until collection ends;
+                // sequential wrap/completion must wait for the end.
+                folderLoadComplete = false
+                waitingFolderAdvanceFromIndex = null
                 monthSourceItems = emptyList()
                 monthWindowEnd = 0
                 monthScopeItemIds = emptySet()
@@ -1735,6 +1868,7 @@ class SwiperViewModel @Inject constructor(
 
                 mediaRepository.getMediaFromBuckets(bucketIds)
                     .onCompletion {
+                        folderLoadComplete = true
                         if (!initialItemFound) {
                             _uiState.update {
                                 it.copy(isLoading = false, isSortingComplete = true, currentItem = null, allMediaItems = allItems.toList(),
@@ -1757,7 +1891,22 @@ class SwiperViewModel @Inject constructor(
 
                         allItems.addAll(rawBatch)
 
-                        if (!initialItemFound) {
+                        if (waitingFolderAdvanceFromIndex != null) {
+                            if (resolveWaitingFolderAdvance(
+                                    allItems, loadComplete = false
+                                )
+                            ) {
+                                publishedSize = allItems.size
+                                lastPublishMs = System.currentTimeMillis()
+                            } else {
+                                // Still waiting: publish the growing
+                                // strip, keep loading state/current null.
+                                publishedSize = allItems.size
+                                _uiState.update {
+                                    it.copy(allMediaItems = allItems.toList())
+                                }
+                            }
+                        } else if (!initialItemFound) {
                             val allProcessedIds = sessionProcessedMediaIds + processedMediaIds + _uiState.value.sessionSkippedMediaIds
                             val firstUnprocessedIndex = allItems.indexOfFirst { it.id !in allProcessedIds }
                             if (firstUnprocessedIndex != -1) {
@@ -1792,9 +1941,12 @@ class SwiperViewModel @Inject constructor(
                         }
                     }
 
-                // Flush the throttled tail (R4): the last batches may
-                // have been accumulated without publishing.
-                if (initialItemFound && publishedSize != allItems.size) {
+                folderLoadComplete = true
+                if (waitingFolderAdvanceFromIndex != null) {
+                    resolveWaitingFolderAdvance(allItems, loadComplete = true)
+                } else if (initialItemFound && publishedSize != allItems.size) {
+                    // Flush the throttled tail (R4): the last batches
+                    // may have been accumulated without publishing.
                     _uiState.update { it.copy(allMediaItems = allItems.toList()) }
                 }
 
@@ -1987,8 +2139,10 @@ class SwiperViewModel @Inject constructor(
         var pendingToPersist: List<PendingChange>? = null
         var processedRemovalIds: Set<String> = emptySet()
         var processedItem = false
+        var effectiveChangeOuter: PendingChange? = null
         _uiState.update { currentState ->
                 pendingToPersist = null
+                effectiveChangeOuter = null
                 processedRemovalIds = emptySet()
                 processedItem = false
                 val itemToProcess = currentState.currentItem ?: return@update currentState
@@ -2007,8 +2161,15 @@ class SwiperViewModel @Inject constructor(
                 // Skip on an already decided/processed item is only
                 // navigation forward; it must not turn that item into
                 // "not done" or add a contradictory skip badge.
-                val newPendingChanges = if (change != null) {
-                    mergePendingDecision(currentState.pendingChanges, change)
+                // An applied-away item must never gain a new pending
+                // decision: its path may already belong to another
+                // file. Deciding/skipping it is navigation only.
+                val effectiveChange = change?.takeUnless {
+                    it.item.id in sessionRemovedItemIds
+                }
+                effectiveChangeOuter = effectiveChange
+                val newPendingChanges = if (effectiveChange != null) {
+                    mergePendingDecision(currentState.pendingChanges, effectiveChange)
                 } else {
                     currentState.pendingChanges
                 }
@@ -2018,7 +2179,7 @@ class SwiperViewModel @Inject constructor(
                         (_rememberProcessedMediaEnabled &&
                             itemToProcess.id in processedMediaIds)
                 val newSkippedIds = when {
-                    change != null ->
+                    effectiveChange != null ->
                         if (itemToProcess.id in currentState.sessionSkippedMediaIds) {
                             currentState.sessionSkippedMediaIds - itemToProcess.id
                         } else {
@@ -2030,18 +2191,18 @@ class SwiperViewModel @Inject constructor(
                 }
 
                 savePendingToSavedState(newPendingChanges)
-                if (change != null) {
-                    markMonthDecided(change.item.id)
+                if (effectiveChange != null) {
+                    markMonthDecided(effectiveChange.item.id)
                     // Re-deciding an applied item consciously reopens
                     // it: remove processed marks so the new pending
                     // decision survives exit/death and home counts it.
-                    if (change.item.id in sessionProcessedMediaIds ||
+                    if (effectiveChange.item.id in sessionProcessedMediaIds ||
                         (_rememberProcessedMediaEnabled &&
-                            change.item.id in processedMediaIds)
+                            effectiveChange.item.id in processedMediaIds)
                     ) {
-                        sessionProcessedMediaIds -= change.item.id
-                        processedMediaIds = processedMediaIds - change.item.id
-                        processedRemovalIds = setOf(change.item.id)
+                        sessionProcessedMediaIds -= effectiveChange.item.id
+                        processedMediaIds = processedMediaIds - effectiveChange.item.id
+                        processedRemovalIds = setOf(effectiveChange.item.id)
                     }
                 }
                 processedItem = true
@@ -2064,10 +2225,14 @@ class SwiperViewModel @Inject constructor(
                 }
                 // Month decided ids already include pending; only a
                 // folder session needs the pending-id set built here.
-                val pendingIds = if (monthSourceItems.isNotEmpty()) {
-                    emptySet()
-                } else {
-                    newPendingChanges.mapTo(HashSet()) { it.item.id }
+                // Built lazily: sequential advance only needs it at
+                // the physical end / in skipped review, not per swipe.
+                val pendingIds: Set<String> by lazy {
+                    if (monthSourceItems.isNotEmpty()) {
+                        emptySet()
+                    } else {
+                        newPendingChanges.mapTo(HashSet()) { it.item.id }
+                    }
                 }
                 fun isDecided(id: String): Boolean =
                     if (monthSourceItems.isNotEmpty()) {
@@ -2100,6 +2265,7 @@ class SwiperViewModel @Inject constructor(
                             val id = searchList[index].id
                             id in newSkippedIds &&
                                 id !in skippedReviewVisitedIds &&
+                                id !in sessionRemovedItemIds &&
                                 !isDecided(id)
                         }
                     if (nextIndexInList >= 0) {
@@ -2113,10 +2279,33 @@ class SwiperViewModel @Inject constructor(
                 if (nextIndexInList < 0) {
                     nextIndexInList = SwiperNavigation.nextSequentialIndex(
                         itemCount = searchList.size,
-                        currentIndex = currentState.currentIndex
+                        currentIndex = currentState.currentIndex,
+                        isTraversable = { index ->
+                            searchList[index].id !in sessionRemovedItemIds
+                        }
                     ) { index ->
                         val id = searchList[index].id
                         id !in newSkippedIds && !isDecided(id)
+                    }
+                }
+
+                // Folder prefix end is not the physical end while
+                // batches are still loading: a wrap/completion here
+                // would be premature. Record the decision, show
+                // loading, and let the next batch resolve the exact
+                // sequential successor (see resolveWaitingFolderAdvance).
+                val waitingForFolder = monthSourceItems.isEmpty() &&
+                    !folderLoadComplete &&
+                    (nextIndexInList < 0 ||
+                        nextIndexInList <= currentState.currentIndex)
+                if (waitingForFolder) {
+                    waitingFolderAdvanceFromIndex = currentState.currentIndex
+                    if (reviewingSkipped && nextIndexInList >= 0) {
+                        // The wrapped skipped target is not visited
+                        // yet: more skipped items may still load.
+                        skippedReviewVisitedIds =
+                            skippedReviewVisitedIds -
+                                searchList[nextIndexInList].id
                     }
                 }
 
@@ -2124,7 +2313,11 @@ class SwiperViewModel @Inject constructor(
                 val nextIndex: Int
                 val isSortingComplete: Boolean
 
-                if (nextIndexInList != -1) {
+                if (waitingForFolder) {
+                    nextIndex = currentState.currentIndex
+                    nextItem = null
+                    isSortingComplete = false
+                } else if (nextIndexInList != -1) {
                     nextIndex = nextIndexInList
                     nextItem = searchList.getOrNull(nextIndex)
                     isSortingComplete = nextItem == null
@@ -2166,7 +2359,7 @@ class SwiperViewModel @Inject constructor(
                         currentState.monthDecidedCount
                     },
                     sessionSkippedMediaIds = newSkippedIds,
-                    sessionReviewExcludedIds = if (change != null &&
+                    sessionReviewExcludedIds = if (effectiveChange != null &&
                         itemToProcess.id in currentState.sessionReviewExcludedIds
                     ) {
                         currentState.sessionReviewExcludedIds - itemToProcess.id
@@ -2177,6 +2370,7 @@ class SwiperViewModel @Inject constructor(
                     skippedReviewVisitedIds = skippedReviewVisitedIds,
                     currentIndex = nextIndex,
                     currentItem = nextItem,
+                    isLoading = waitingForFolder,
                     isSortingComplete = isSortingComplete,
                     showSummarySheet = isSortingComplete && newPendingChanges.isNotEmpty(),
                     videoPlaybackPosition = 0L,
@@ -2206,9 +2400,9 @@ class SwiperViewModel @Inject constructor(
                 preferencesRepository.removeProcessedMediaPaths(processedRemovalIds)
             }
         }
-        if (change != null) {
-            preservedSkippedIds = preservedSkippedIds - change.item.id
-            preservedExcludedIds = preservedExcludedIds - change.item.id
+        effectiveChangeOuter?.let { appliedChange ->
+            preservedSkippedIds = preservedSkippedIds - appliedChange.item.id
+            preservedExcludedIds = preservedExcludedIds - appliedChange.item.id
         }
         prewarmNextImages()
     }
@@ -2264,8 +2458,42 @@ class SwiperViewModel @Inject constructor(
             if (currentState.isApplyingChanges || index !in currentState.allMediaItems.indices) {
                 return@update currentState
             }
-            val targetItem = currentState.allMediaItems[index]
-            if (currentState.currentIndex == index &&
+            // Applied-away thumbnails stay in the strip for context
+            // but their file is gone: redirect to the next existing
+            // item sequentially instead of showing a stale card.
+            val searchList = if (monthSourceItems.isNotEmpty()) {
+                monthSourceItems
+            } else {
+                currentState.allMediaItems
+            }
+            val effectiveIndex = if (
+                searchList.getOrNull(index)?.id in sessionRemovedItemIds
+            ) {
+                val pendingIds = currentState.pendingChanges
+                    .mapTo(HashSet()) { it.item.id }
+                SwiperNavigation.nextSequentialIndex(
+                    itemCount = searchList.size,
+                    currentIndex = index - 1,
+                    isTraversable = { candidate ->
+                        searchList[candidate].id !in sessionRemovedItemIds
+                    }
+                ) { candidate ->
+                    val id = searchList[candidate].id
+                    id !in currentState.sessionSkippedMediaIds &&
+                        id !in pendingIds &&
+                        id !in monthDecidedIds &&
+                        id !in sessionProcessedMediaIds &&
+                        !(_rememberProcessedMediaEnabled &&
+                            id in processedMediaIds)
+                }
+            } else {
+                index
+            }
+            if (effectiveIndex !in searchList.indices) {
+                return@update currentState
+            }
+            val targetItem = searchList[effectiveIndex]
+            if (currentState.currentIndex == effectiveIndex &&
                 currentState.currentItem?.id == targetItem.id &&
                 !currentState.isSortingComplete &&
                 !currentState.showSummarySheet &&
@@ -2276,7 +2504,7 @@ class SwiperViewModel @Inject constructor(
             jumped = true
             currentState.copy(
                 allMediaItems = if (monthSourceItems.isNotEmpty()) {
-                    expandMonthWindow(index)
+                    expandMonthWindow(effectiveIndex)
                 } else {
                     currentState.allMediaItems
                 },
@@ -2284,7 +2512,7 @@ class SwiperViewModel @Inject constructor(
                 // monthDecidedCount intentionally untouched.
                 isReviewingSkipped = false,
                 skippedReviewVisitedIds = emptySet(),
-                currentIndex = index,
+                currentIndex = effectiveIndex,
                 currentItem = targetItem,
                 isSortingComplete = false,
                 showSummarySheet = false,
@@ -2297,6 +2525,7 @@ class SwiperViewModel @Inject constructor(
             )
         }
         if (jumped) {
+            waitingFolderAdvanceFromIndex = null
             intentionalExitStarted = false
             persistMonthCursor()
             prewarmNextImages()
@@ -2351,6 +2580,7 @@ class SwiperViewModel @Inject constructor(
         viewModelScope.launch {
             val currentItem = _uiState.value.currentItem ?: return@launch
             if (!currentItem.isVideo || _uiState.value.isCurrentItemPendingConversion) return@launch
+            if (currentItem.id in sessionRemovedItemIds) return@launch
 
             val deleteAfter = screenshotDeletesVideo.first()
             // The user may have swiped away while the preference was read.
@@ -2890,17 +3120,20 @@ class SwiperViewModel @Inject constructor(
                 // the other media type's still-pending decisions.
                 // Originals that left their path (delete/move/screenshot-
                 // delete) are remembered so redo cannot resurrect them.
+                // Applied-away originals (delete/move/screenshot-
+                // delete) must never be landed on again by sequential
+                // navigation, in folder sessions too.
+                sessionRemovedItemIds = sessionRemovedItemIds + originalChanges
+                    .filter {
+                        it.action is SwiperAction.Delete ||
+                            it.action is SwiperAction.Move ||
+                            it.action is SwiperAction.ScreenshotAndDelete
+                    }
+                    .map { it.item.id }.toSet()
                 var monthResumeCurrent: MediaItem? = null
                 var monthResumeIndex = _uiState.value.currentIndex
                 if (_uiState.value.isMonthSession) {
                     unresolvedApplyMarker = false
-                    monthRemovedItemIds = monthRemovedItemIds + originalChanges
-                        .filter {
-                            it.action is SwiperAction.Delete ||
-                                it.action is SwiperAction.Move ||
-                                it.action is SwiperAction.ScreenshotAndDelete
-                        }
-                        .map { it.item.id }.toSet()
                     val stateBeforeComplete = _uiState.value
                     // One indexed pass: first remaining, first at/after
                     // cursor, and whether the cursor item remains.
@@ -3970,7 +4203,7 @@ class SwiperViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val remainingItems = monthSourceItems
-                    .filterNot { it.id in monthRemovedItemIds }
+                    .filterNot { it.id in sessionRemovedItemIds }
                 val processed = preferencesRepository.processedMediaPathsFlow.first()
                 val forgetIds = MonthRedo.forgetIds(remainingItems.map { it.id }, processed)
                 // Invalidate this month only (S2): another month's
@@ -4082,34 +4315,25 @@ class SwiperViewModel @Inject constructor(
     private fun prewarmNextImages() {
         val state = _uiState.value
         if (state.allMediaItems.isEmpty() || state.isSortingComplete) return
-        // Bounded scan (R9): look at most PREWARM_SCAN_LIMIT items past
-        // the current one, stop at 3 candidates, no drop()/filter copy
-        // of the window and no union of the decided sets. Month
-        // sessions reuse the incrementally maintained monthDecidedIds
-        // instead of rebuilding a pending-id HashSet on every swipe
-        // (R3); folder sessions have no such set, so they build one.
-        // Requests go through CoilPreloader at the strip's exact
-        // thumbnail size (R7), deduped across calls there, instead of
-        // a 256px decode no consumer requests.
-        val pendingIds = if (monthSourceItems.isNotEmpty()) {
-            emptySet()
-        } else {
-            state.pendingChanges.mapTo(HashSet()) { it.item.id }
-        }
+        // Sequential navigation shows the next items regardless of
+        // decision state (re-traversal), so prewarm exactly those:
+        // bounded scan, stop at 3 candidates, skip videos and
+        // applied-away originals. Strip thumbnail size (R7), deduped
+        // in CoilPreloader.
         val nextItems = mutableListOf<MediaItem>()
-        val scanEnd = minOf(state.allMediaItems.size, state.currentIndex + 1 + PREWARM_SCAN_LIMIT)
+        val scanEnd = minOf(
+            state.allMediaItems.size,
+            state.currentIndex + 1 + PREWARM_SCAN_LIMIT
+        )
         for (index in (state.currentIndex + 1) until scanEnd) {
             if (nextItems.size >= 3) break
             val item = state.allMediaItems[index]
-            if (item.isVideo) continue
-            val decided = item.id in state.sessionSkippedMediaIds ||
-                item.id in pendingIds ||
-                item.id in monthDecidedIds ||
-                item.id in sessionProcessedMediaIds ||
-                (_rememberProcessedMediaEnabled && item.id in processedMediaIds)
-            if (!decided) nextItems += item
+            if (item.isVideo || item.id in sessionRemovedItemIds) continue
+            nextItems += item
         }
-        if (nextItems.isNotEmpty()) coilPreloader.preload(nextItems, stripThumbnailPx)
+        if (nextItems.isNotEmpty()) {
+            coilPreloader.preload(nextItems, stripThumbnailPx)
+        }
     }
 }
 

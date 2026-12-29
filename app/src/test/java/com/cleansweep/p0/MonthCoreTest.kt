@@ -394,45 +394,6 @@ class MonthCoreTest {
         )
     }
 
-    // ---- R4: wrap-around prossimo non deciso ----
-
-    @Test
-    fun `prossimo non deciso fa wrap around prima di completare`() {
-        val monthItems = items(10)
-        // Jumped near the end and decided to the end: items 2 and 5
-        // were never decided, so completion must wrap to index 2.
-        val decided = monthItems.map { it.id }.toSet() -
-            setOf(monthItems[2].id, monthItems[5].id)
-        assertEquals(
-            2,
-            MonthPaging.nextUndecidedIndex(monthItems, decided, afterIndex = 9)
-        )
-        // Forward search still wins when an undecided item follows.
-        assertEquals(
-            5,
-            MonthPaging.nextUndecidedIndex(monthItems, decided, afterIndex = 2)
-        )
-        // All decided: only then is it complete.
-        assertEquals(
-            -1,
-            MonthPaging.nextUndecidedIndex(
-                monthItems, monthItems.map { it.id }.toSet(), afterIndex = 9
-            )
-        )
-        // Folder-style list, current at the end, one early undecided.
-        assertEquals(
-            0,
-            MonthPaging.nextUndecidedIndex(
-                monthItems, monthItems.drop(1).map { it.id }.toSet(), afterIndex = 9
-            )
-        )
-        // Predicate form agrees with the set form.
-        assertEquals(
-            2,
-            MonthPaging.nextUndecidedIndex(monthItems, afterIndex = 9) { it in decided }
-        )
-    }
-
     // ---- S1: mappa pending corrotta, decode parziale + residuo opaco ----
 
     @Test

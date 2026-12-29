@@ -248,35 +248,6 @@ object MonthPaging {
         items.indexOfFirst { it.id !in decidedIds }
 
     /**
-     * Index of the next undecided item after [afterIndex], wrapping
-     * around to the start of the list before declaring completion (R4):
-     * jumping near the end (thumbnail strip, revert, review-skipped)
-     * must not report the month/folder complete while earlier items
-     * were never decided. Returns -1 only when every item is decided.
-     * Index scan, no list copy.
-     */
-    fun nextUndecidedIndex(
-        items: List<MediaItem>,
-        decidedIds: Set<String>,
-        afterIndex: Int
-    ): Int = nextUndecidedIndex(items, afterIndex) { it in decidedIds }
-
-    /** Predicate form: callers with several decided sets avoid union copies. */
-    fun nextUndecidedIndex(
-        items: List<MediaItem>,
-        afterIndex: Int,
-        isDecided: (String) -> Boolean
-    ): Int {
-        for (index in (afterIndex + 1)..items.lastIndex) {
-            if (!isDecided(items[index].id)) return index
-        }
-        for (index in 0..minOf(afterIndex, items.lastIndex)) {
-            if (!isDecided(items[index].id)) return index
-        }
-        return -1
-    }
-
-    /**
      * End (exclusive) of the first exposed window: at least one page, and
      * always far enough to contain the first undecided item plus a page
      * of look-ahead, so resuming a nearly finished month still starts on

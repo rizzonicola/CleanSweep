@@ -63,6 +63,38 @@ class SwiperNavigationTest {
     }
 
     @Test
+    fun `applied away items are stepped over sequentially`() {
+        // Indices 5 and 6 were deleted/moved by an apply: deciding 4
+        // lands on 7, the next existing item, never on a stale card.
+        val removed = setOf(5, 6)
+        assertEquals(
+            7,
+            SwiperNavigation.nextSequentialIndex(
+                itemCount = 10,
+                currentIndex = 4,
+                isTraversable = { it !in removed }
+            ) { false }
+        )
+        // Removed tail: wrap only to remaining existing work.
+        assertEquals(
+            1,
+            SwiperNavigation.nextSequentialIndex(
+                itemCount = 10,
+                currentIndex = 8,
+                isTraversable = { it !in setOf(9) }
+            ) { it == 1 }
+        )
+        assertEquals(
+            -1,
+            SwiperNavigation.nextSequentialIndex(
+                itemCount = 10,
+                currentIndex = 8,
+                isTraversable = { it !in setOf(9) }
+            ) { false }
+        )
+    }
+
+    @Test
     fun `skipped review follows current position then wraps`() {
         val skipped = setOf(1, 4, 8)
         assertEquals(
@@ -98,6 +130,22 @@ class SwiperNavigationTest {
         assertEquals(
             -1,
             SwiperNavigation.replacementIndexAfterRemoval(9, 9) { false }
+        )
+        // Batch deletion: current 80 plus one earlier item deleted,
+        // so the true successor sits at adjusted index 79 in the new
+        // list and must be the replacement, not former 82.
+        assertEquals(
+            79,
+            SwiperNavigation.replacementIndexAfterRemoval(98, 79) { false }
+        )
+        // Replacement slot holds an applied-away item: step over it.
+        assertEquals(
+            5,
+            SwiperNavigation.replacementIndexAfterRemoval(
+                itemCount = 9,
+                removedIndex = 4,
+                isTraversable = { it != 4 }
+            ) { false }
         )
     }
 }

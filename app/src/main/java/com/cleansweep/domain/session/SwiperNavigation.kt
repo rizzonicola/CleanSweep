@@ -21,16 +21,23 @@ object SwiperNavigation {
      * wrapping from the end. Returns -1 when there is no next item and
      * no remaining work.
      */
-    fun nextSequentialIndex(
+    inline fun nextSequentialIndex(
         itemCount: Int,
         currentIndex: Int,
+        isTraversable: (Int) -> Boolean = { true },
         isRemaining: (Int) -> Boolean
     ): Int {
         if (itemCount <= 0) return -1
-        val nextIndex = currentIndex + 1
-        if (nextIndex in 0 until itemCount) return nextIndex
+        // Normally currentIndex + 1. Non-traversable slots are items
+        // applied away in this session (deleted/moved originals whose
+        // file no longer exists at that path): they must never be
+        // shown again, so sequential progression steps over exactly
+        // those slots and lands on the next existing item.
+        for (index in (currentIndex + 1) until itemCount) {
+            if (isTraversable(index)) return index
+        }
         for (index in 0 until itemCount) {
-            if (isRemaining(index)) return index
+            if (isTraversable(index) && isRemaining(index)) return index
         }
         return -1
     }
@@ -41,7 +48,7 @@ object SwiperNavigation {
      * only skipped items are visited but their order still follows the
      * user's current position.
      */
-    fun nextSequentialMatchingIndex(
+    inline fun nextSequentialMatchingIndex(
         itemCount: Int,
         currentIndex: Int,
         isMatch: (Int) -> Boolean
@@ -63,15 +70,18 @@ object SwiperNavigation {
      * decision state; removing the last item wraps only to remaining
      * work.
      */
-    fun replacementIndexAfterRemoval(
+    inline fun replacementIndexAfterRemoval(
         itemCount: Int,
         removedIndex: Int,
+        isTraversable: (Int) -> Boolean = { true },
         isRemaining: (Int) -> Boolean
     ): Int {
         if (itemCount <= 0) return -1
-        if (removedIndex in 0 until itemCount) return removedIndex
+        for (index in removedIndex.coerceAtLeast(0) until itemCount) {
+            if (isTraversable(index)) return index
+        }
         for (index in 0 until itemCount) {
-            if (isRemaining(index)) return index
+            if (isTraversable(index) && isRemaining(index)) return index
         }
         return -1
     }
