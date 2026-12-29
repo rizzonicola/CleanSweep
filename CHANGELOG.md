@@ -3,7 +3,25 @@
 Tutte le modifiche rilevanti di questo fork sono registrate qui.
 Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
-## [1.0.5] — 29 dicembre 2026
+## [1.0.6] — 29 dicembre 2026
+
+Navigazione swiper strettamente sequenziale dalla posizione corrente
+(versionCode 7): tornando indietro, ad esempio dalla foto 90 alla 80, e
+facendo uno swipe, la sessione continua da 81, 82 e così via anche se già
+decise, senza saltare al punto più avanzato raggiunto prima. Solo a fine
+elenco si torna al primo elemento ancora da decidere; elementi già decisi o
+saltati restano tali finché non vengono esplicitamente ridecisi.
+
+Questa release include anche le modifiche preparate per la 1.0.5 ma mai
+pubblicate come release separata: esclusione dei file non-media
+misclassificati da MediaStore (in particolare TypeScript `.ts` scambiati per
+video MP2TS), swipe avviabile fuori dal riquadro, nome file che svanisce dopo
+circa tre secondi, revisita senza azzerare la decisione precedente, ripresa
+esatta di sessione/review dopo chiusura o riavvio, pulsanti review sempre
+visibili anche con molti elementi e preservazione dei nomi file con virgole
+nello stato salvato.
+
+## [1.0.5] — 29 dicembre 2026 (non pubblicata)
 
 Esclusi dalle liste media i file di codice/testo e altri non-media che
 MediaStore classifica erroneamente come immagini o video: in particolare i
@@ -11,7 +29,8 @@ file TypeScript `.ts`, scambiati per video MP2TS, entrano solo con dimensioni
 o durata video reali (versionCode 6). La stessa classificazione ora copre
 anche cartelle e duplicati con formati prima assenti dallo scan su
 filesystem (ad esempio AVIF, JXL, RAW, M4V, M2TS), in coerenza con la vista
-per mese.
+per mese. La release v1.0.5 non è stata creata: queste modifiche sono
+state incluse nella v1.0.6.
 
 ## [1.0.4] — 29 dicembre 2026
 
