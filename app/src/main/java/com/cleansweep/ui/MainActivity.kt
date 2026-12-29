@@ -19,8 +19,8 @@ package com.cleansweep.ui
 
 import android.app.Activity
 import android.graphics.Color
-import android.media.AudioManager
 import android.graphics.drawable.ColorDrawable
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.util.TypedValue

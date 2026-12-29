@@ -584,9 +584,15 @@ fun SwiperScreen(
                     // reaction is unmuting the player on Volume Up, since
                     // videos start muted (player volume 0) and raising the
                     // system volume alone would stay silent.
+                    // repeatCount == 0: unmute once per press. Holding
+                    // the key repeats ACTION_DOWN to raise the system
+                    // volume; repeats must not re-toggle or re-toast
+                    // "no audio" on a silent video.
                     if (event.nativeKeyEvent.action == KeyEvent.ACTION_DOWN &&
+                        event.nativeKeyEvent.repeatCount == 0 &&
                         event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_VOLUME_UP &&
-                        uiState.isVideoMuted
+                        uiState.isVideoMuted &&
+                        uiState.currentItem?.isVideo == true
                     ) {
                         val hasAudio = exoPlayer.currentTracks.isTypeSupported(C.TRACK_TYPE_AUDIO)
                         viewModel.toggleMute(hasAudio)
