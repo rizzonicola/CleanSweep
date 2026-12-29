@@ -153,11 +153,16 @@ class MonthResumeTest {
         val images = all.copy(filter = MediaTypeFilter.IMAGES, updatedAtMillis = 2L)
         var encoded = MonthResumeCodec.mergeIntoEncodedMap("", all)
         encoded = MonthResumeCodec.mergeIntoEncodedMap(encoded, images)
+        // Single-active invariant: writing IMAGES active deactivated
+        // ALL; deactivating IMAGES leaves no active session.
+        assertEquals(
+            images,
+            MonthResumeCodec.activeState(MonthResumeCodec.decodeMap(encoded))
+        )
         val deactivated = MonthResumeCodec.deactivateInEncodedMap(
             encoded, "2025-01", MediaTypeFilter.IMAGES
         )
-        assertEquals(
-            all,
+        assertNull(
             MonthResumeCodec.activeState(MonthResumeCodec.decodeMap(deactivated))
         )
         val cleared = MonthResumeCodec.clearFromEncodedMap(
@@ -173,6 +178,76 @@ class MonthResumeTest {
                     MonthResumeCodec.clearFromEncodedMap(encoded, "2025-01")
                 )
             )
+        )
+    }
+
+    @Test
+    fun `delayed older active write does not steal auto resume`() {
+        val newer = MonthResumeState(
+            monthKey = "2025-02", filter = MediaTypeFilter.ALL,
+            stage = MonthResumeStage.SWIPER, updatedAtMillis = 10L
+        )
+        val older = MonthResumeState(
+            monthKey = "2025-01", filter = MediaTypeFilter.ALL,
+            stage = MonthResumeStage.SWIPER, updatedAtMillis = 5L
+        )
+        var encoded = MonthResumeCodec.mergeIntoEncodedMap("", newer)
+        encoded = MonthResumeCodec.mergeIntoEncodedMap(encoded, older)
+        assertEquals(
+            newer,
+            MonthResumeCodec.activeState(MonthResumeCodec.decodeMap(encoded))
+        )
+    }
+
+    @Test
+    fun `scrub removes stale skip and exclusion from other filters`() {
+        val all = MonthResumeState(
+            monthKey = "2025-01", filter = MediaTypeFilter.ALL,
+            stage = MonthResumeStage.SWIPER,
+            skippedIds = setOf("/a/1.jpg"), excludedIds = setOf("/a/2.jpg"),
+            updatedAtMillis = 1L
+        )
+        val images = all.copy(filter = MediaTypeFilter.IMAGES, updatedAtMillis = 2L)
+        var encoded = MonthResumeCodec.mergeIntoEncodedMap("", all)
+        encoded = MonthResumeCodec.mergeIntoEncodedMap(encoded, images)
+        val scrubbed = MonthResumeCodec.scrubIdsFromEncodedMap(
+            encoded, "2025-01", setOf("/a/1.jpg", "/a/2.jpg"), images.key
+        )
+        val states = MonthResumeCodec.decodeMap(scrubbed)
+        assertEquals(emptySet<String>(), states[all.key]?.skippedIds)
+        assertEquals(emptySet<String>(), states[all.key]?.excludedIds)
+        assertEquals(setOf("/a/1.jpg"), states[images.key]?.skippedIds)
+    }
+
+    @Test
+    fun `reconcile keeps cursor when an anchor remains and splits skips`() {
+        val state = MonthResumeState(
+            monthKey = "2025-01",
+            filter = MediaTypeFilter.ALL,
+            stage = MonthResumeStage.SWIPER,
+            currentItemId = "/a/moved.jpg",
+            nextItemId = "/a/stays.jpg",
+            skippedIds = setOf("/a/moved-skip.jpg", "/a/stays-skip.jpg"),
+            updatedAtMillis = 5L
+        )
+        val encoded = MonthResumeCodec.mergeIntoEncodedMap("", state)
+        val reconciled = MonthResumeCodec.reconcileEncodedMap(
+            encoded,
+            mapOf(
+                "/a/moved.jpg" to "2024-12",
+                "/a/stays.jpg" to "2025-01",
+                "/a/moved-skip.jpg" to "2024-12",
+                "/a/stays-skip.jpg" to "2025-01"
+            )
+        )
+        val states = MonthResumeCodec.decodeMap(reconciled)
+        assertEquals(
+            setOf("/a/stays-skip.jpg"),
+            states["2025-01|ALL"]?.skippedIds
+        )
+        assertEquals(
+            setOf("/a/moved-skip.jpg"),
+            states["2024-12|ALL"]?.skippedIds
         )
     }
 

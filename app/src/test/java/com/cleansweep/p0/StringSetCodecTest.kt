@@ -2,6 +2,7 @@ package com.cleansweep.p0
 
 import com.cleansweep.domain.session.StringSetCodec
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StringSetCodecTest {
@@ -35,6 +36,11 @@ class StringSetCodecTest {
         val encoded = StringSetCodec.encode(setOf(commaImage))
         assertEquals(emptySet<String>(), StringSetCodec.decode(encoded + "junk"))
         assertEquals(emptySet<String>(), StringSetCodec.decode("\u0001CS1;2;3:abc"))
+        assertTrue(StringSetCodec.isCorrupt(encoded + "junk"))
+        assertTrue(
+            runCatching { StringSetCodec.decodeForWrite(encoded + "junk") }
+                .isFailure
+        )
     }
 
 }

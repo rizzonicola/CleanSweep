@@ -272,7 +272,7 @@ private fun DeleteModeSelector(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(vertical = 8.dp)
     ) {
         Text(
             text = stringResource(R.string.review_delete_mode_title),
@@ -555,7 +555,7 @@ private fun SummarySheetContent(
     // screen edge on large reviews (only the top sliver of the
     // buttons visible, labels clipped). Cap the content below the
     // drag handle/status area and let the list take the remainder.
-    val maxContentHeight = (screenHeight - 32.dp).coerceAtLeast(320.dp)
+    val maxContentHeight = (screenHeight - 32.dp).coerceAtLeast(240.dp)
     val containerModifier = if (shouldMaximize) {
         Modifier
             .fillMaxWidth()
@@ -568,12 +568,12 @@ private fun SummarySheetContent(
             .wrapContentHeight()
             .padding(top = 8.dp)
     }
-    // Reserve header + delete-mode selector + action bar so the
-    // non-maximized list can never squeeze the actions off-screen.
-    val reservedHeight = if (toDelete.isNotEmpty()) 360.dp else 176.dp
+    // The delete-mode selector lives inside the scrollable list, so
+    // only header + action bar are reserved: the actions are
+    // structurally fixed even in landscape / at large font scale.
     val maxListHeight = minOf(
         screenHeight * 0.65f,
-        (maxContentHeight - reservedHeight).coerceAtLeast(160.dp)
+        (maxContentHeight - 176.dp).coerceAtLeast(96.dp)
     )
 
     Column(modifier = containerModifier) {
@@ -600,18 +600,6 @@ private fun SummarySheetContent(
             }
         }
 
-        if (toDelete.isNotEmpty()) {
-            DeleteModeSelector(
-                permanentDelete = permanentDelete,
-                permanentEligibleCount = permanentEligibleCount,
-                selectedCount = selectedDeleteCount,
-                selectedBytes = selectedDeleteBytes,
-                hasScreenshotOriginals = hasScreenshotOriginals,
-                enabled = !isApplyingChanges,
-                onPermanentDeleteChange = onPermanentDeleteChange
-            )
-        }
-
         Box(
             modifier = if (shouldMaximize) {
                 Modifier
@@ -620,8 +608,8 @@ private fun SummarySheetContent(
             } else {
                 Modifier
                     .fillMaxWidth()
+                    .weight(1f, fill = false)
                     .heightIn(max = maxListHeight)
-                    .wrapContentHeight(Alignment.Top)
             }
         ) {
             LazyColumn(
@@ -630,6 +618,17 @@ private fun SummarySheetContent(
                 contentPadding = PaddingValues(horizontal = 16.dp)
             ) {
                 if (toDelete.isNotEmpty()) {
+                    item(key = "delete_mode_selector") {
+                        DeleteModeSelector(
+                            permanentDelete = permanentDelete,
+                            permanentEligibleCount = permanentEligibleCount,
+                            selectedCount = selectedDeleteCount,
+                            selectedBytes = selectedDeleteBytes,
+                            hasScreenshotOriginals = hasScreenshotOriginals,
+                            enabled = !isApplyingChanges,
+                            onPermanentDeleteChange = onPermanentDeleteChange
+                        )
+                    }
                     item {
                         CategoryHeader(
                             title = stringResource(R.string.review_delete_header, toDelete.size),
@@ -799,8 +798,7 @@ private fun SummarySheetContent(
                 onClick = { if (!isApplyingChanges) { onResetChanges(); onDismiss() } },
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 52.dp)
-                    .semantics { contentDescription = cancelChangesButtonLabel },
+                    .heightIn(min = 52.dp),
                 enabled = !isApplyingChanges
             ) {
                 Text(
@@ -813,8 +811,7 @@ private fun SummarySheetContent(
                 onClick = onApplyClick,
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 52.dp)
-                    .semantics { contentDescription = applyChangesButtonLabel },
+                    .heightIn(min = 52.dp),
                 enabled = !isApplyingChanges && pendingChanges.isNotEmpty()
             ) {
                 if (isApplyingChanges) {

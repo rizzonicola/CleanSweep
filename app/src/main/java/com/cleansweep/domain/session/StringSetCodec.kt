@@ -46,7 +46,7 @@ object StringSetCodec {
             ?: return emptySet()
         if (count < 0 || count > MAX_ENTRIES) return emptySet()
         pos = countEnd + 1
-        val result = LinkedHashSet<String>(count)
+        val result = LinkedHashSet<String>(minOf(count, 1024))
         repeat(count) {
             val colon = encoded.indexOf(':', pos)
             if (colon < 0) return emptySet()
@@ -63,5 +63,30 @@ object StringSetCodec {
         // trusting a partial identity set.
         if (pos != encoded.length) return emptySet()
         return result
+    }
+
+    /** True for a new-format value that does not decode cleanly. */
+    fun isCorrupt(encoded: String): Boolean {
+        if (!encoded.startsWith(MARKER)) return false
+        // A legitimately encoded empty set is "" (no marker), so any
+        // marker value decoding to empty, or not round-tripping to
+        // the same entry count, is corrupt/truncated.
+        val decoded = decode(encoded)
+        if (decoded.isEmpty()) return true
+        val countEnd = encoded.indexOf(';', MARKER.length)
+        val declared = encoded.substring(MARKER.length, countEnd)
+            .toIntOrNull() ?: return true
+        return decoded.size != declared
+    }
+
+    /**
+     * Decode for a read-modify-write: corrupt stored data must never
+     * be silently overwritten by the new subset (that would destroy
+     * processed/favourite history). Throws so the caller surfaces a
+     * persist failure and the raw value stays resettable.
+     */
+    fun decodeForWrite(encoded: String): Set<String> {
+        check(!isCorrupt(encoded)) { "Stored path set is corrupt" }
+        return decode(encoded)
     }
 }

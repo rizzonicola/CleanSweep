@@ -815,39 +815,48 @@ class SessionSetupViewModel @Inject constructor(
         autoResumeCheckStarted = true
         viewModelScope.launch {
             try {
-                val resumeStates = preferencesRepository.monthResumeFlow.first()
-                val active = MonthResumeCodec.activeState(resumeStates)
-                if (active == null) {
+                // Decode/derive off the main thread; recheck the
+                // guard after every suspension so a manual session
+                // start or leaving home is never hijacked.
+                val prepared = withContext(Dispatchers.Default) {
+                    val resumeStates =
+                        preferencesRepository.monthResumeFlow.first()
+                    val active = MonthResumeCodec.activeState(resumeStates)
+                        ?: return@withContext null
+                    val base = lastBaseSessions.firstOrNull { session ->
+                        MonthPendingCodec.pendingKey(
+                            session.month, session.isUnknownDate
+                        ) == active.monthKey
+                    } ?: return@withContext null
+                    val reviewed =
+                        preferencesRepository.processedMediaPathsFlow.first()
+                    val pendingIds = preferencesRepository.monthPendingFlow
+                        .first().values.flatten()
+                        .mapNotNull { MonthPendingCodec.decode(it)?.itemId }
+                        .toSet()
+                    val session = MonthSessions.deriveView(
+                        listOf(base), active.filter, MonthSort.NEWEST_FIRST,
+                        reviewed, pendingIds
+                    ).firstOrNull() ?: return@withContext null
+                    if (session.items.isEmpty()) return@withContext null
+                    val scopeIds = session.items.mapTo(HashSet()) { it.id }
+                    val hasPendingInScope = pendingIds.any { it in scopeIds }
+                    val hasUndecided = session.items.any { item ->
+                        item.id !in reviewed && item.id !in pendingIds &&
+                            item.id !in active.skippedIds
+                    }
+                    Triple(active, session, hasPendingInScope to hasUndecided)
+                }
+                if (prepared == null) {
                     MonthSessionStore.autoResumeConsumed = true
                     return@launch
                 }
-                val base = lastBaseSessions.firstOrNull { session ->
-                    MonthPendingCodec.pendingKey(
-                        session.month, session.isUnknownDate
-                    ) == active.monthKey
-                }
-                if (base == null) {
-                    MonthSessionStore.autoResumeConsumed = true
-                    return@launch
-                }
-                val reviewed = preferencesRepository.processedMediaPathsFlow.first()
-                val pendingIds = preferencesRepository.monthPendingFlow.first()
-                    .values.flatten()
-                    .mapNotNull { MonthPendingCodec.decode(it)?.itemId }
-                    .toSet()
-                val session = MonthSessions.deriveView(
-                    listOf(base), active.filter, MonthSort.NEWEST_FIRST,
-                    reviewed, pendingIds
-                ).firstOrNull()
-                if (session == null || session.items.isEmpty()) {
-                    MonthSessionStore.autoResumeConsumed = true
-                    return@launch
-                }
+                val (active, session, flags) = prepared
+                val (hasPendingInScope, hasUndecided) = flags
                 val scopeIds = session.items.mapTo(HashSet()) { it.id }
-                val hasPendingInScope = pendingIds.any { it in scopeIds }
                 if (active.stage == MonthResumeStage.COMPLETE &&
                     active.skippedIds.none { it in scopeIds } &&
-                    !hasPendingInScope
+                    !hasPendingInScope && !hasUndecided
                 ) {
                     // Finished session: home Completed is enough.
                     MonthSessionStore.autoResumeConsumed = true
@@ -858,16 +867,25 @@ class SessionSetupViewModel @Inject constructor(
                     }
                     return@launch
                 }
+                if (MonthSessionStore.autoResumeConsumed || !homeVisible) {
+                    return@launch
+                }
+                val modeOrFilterChanged =
+                    _uiState.value.sessionMode != SessionMode.MONTH ||
+                        _uiState.value.mediaTypeFilter != active.filter
                 _uiState.update {
                     it.copy(
                         sessionMode = SessionMode.MONTH,
                         mediaTypeFilter = active.filter
                     )
                 }
-                regroupMonths()
+                if (modeOrFilterChanged) regroupMonths()
+                if (MonthSessionStore.autoResumeConsumed || !homeVisible) {
+                    return@launch
+                }
                 val bucketIds = startMonthSession(session)
                 MonthSessionStore.autoResumeConsumed = true
-                if (bucketIds.isNotEmpty()) {
+                if (bucketIds.isNotEmpty() && homeVisible) {
                     _uiState.update { it.copy(autoResumeBucketIds = bucketIds) }
                 }
             } catch (e: CancellationException) {
@@ -921,15 +939,11 @@ class SessionSetupViewModel @Inject constructor(
         MonthSessionStore.clear()
         // Folder session is the foreground session now: a month
         // cursor must not auto-resume over it on relaunch.
+        val startedAt = System.currentTimeMillis()
         viewModelScope.launch {
             try {
-                val active = MonthResumeCodec.activeState(
-                    preferencesRepository.monthResumeFlow.first()
-                ) ?: return@launch
                 MonthPendingPersist.withWriteLock {
-                    preferencesRepository.deactivateMonthResume(
-                        active.monthKey, active.filter
-                    )
+                    preferencesRepository.deactivateAllMonthResume(startedAt)
                 }
             } catch (e: CancellationException) {
                 throw e

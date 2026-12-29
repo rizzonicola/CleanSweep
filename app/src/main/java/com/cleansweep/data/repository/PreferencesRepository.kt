@@ -286,10 +286,9 @@ class PreferencesRepository @Inject constructor(
         }
 
     val previouslySelectedBucketsFlow: Flow<List<String>> = data
-        .map { preferences ->
-            val bucketString = preferences[PreferencesKeys.PREVIOUS_BUCKETS] ?: ""
-            StringSetCodec.decode(bucketString).toList()
-        }
+        .map { preferences -> preferences[PreferencesKeys.PREVIOUS_BUCKETS] ?: "" }
+        .distinctUntilChanged()
+        .map { bucketString -> StringSetCodec.decode(bucketString).toList() }
 
     val summaryViewModeFlow: Flow<SummaryViewMode> = data
         .map { preferences ->
@@ -361,6 +360,13 @@ class PreferencesRepository @Inject constructor(
         .map { encoded -> MonthResumeCodec.decodeMap(encoded) }
 
     /** True when any resume data is stored, including a corrupt tail. */
+    /** True when any processed data is stored, even if corrupt. */
+    val hasSavedProcessedFlow: Flow<Boolean> = data
+        .map { preferences ->
+            !preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS].isNullOrEmpty()
+        }
+        .distinctUntilChanged()
+
     val hasSavedMonthResumeFlow: Flow<Boolean> = data
         .map { preferences -> !preferences[PreferencesKeys.MONTH_RESUME].isNullOrEmpty() }
         .distinctUntilChanged()
@@ -389,9 +395,10 @@ class PreferencesRepository @Inject constructor(
 
     val permanentlySortedFoldersFlow: Flow<Set<String>> = data
         .map { preferences ->
-            val pathsString = preferences[PreferencesKeys.PERMANENTLY_SORTED_FOLDERS] ?: ""
-            StringSetCodec.decode(pathsString)
+            preferences[PreferencesKeys.PERMANENTLY_SORTED_FOLDERS] ?: ""
         }
+        .distinctUntilChanged()
+        .map { pathsString -> StringSetCodec.decode(pathsString) }
 
     val hasRunDuplicateScanOnceFlow: Flow<Boolean> = data
         .map { preferences ->
@@ -534,16 +541,14 @@ class PreferencesRepository @Inject constructor(
         }
 
     val duplicateScanIncludeListFlow: Flow<Set<String>> = data
-        .map { preferences ->
-            val listString = preferences[PreferencesKeys.DUPLICATE_SCAN_INCLUDE_LIST] ?: ""
-            StringSetCodec.decode(listString)
-        }
+        .map { preferences -> preferences[PreferencesKeys.DUPLICATE_SCAN_INCLUDE_LIST] ?: "" }
+        .distinctUntilChanged()
+        .map { listString -> StringSetCodec.decode(listString) }
 
     val duplicateScanExcludeListFlow: Flow<Set<String>> = data
-        .map { preferences ->
-            val listString = preferences[PreferencesKeys.DUPLICATE_SCAN_EXCLUDE_LIST] ?: ""
-            StringSetCodec.decode(listString)
-        }
+        .map { preferences -> preferences[PreferencesKeys.DUPLICATE_SCAN_EXCLUDE_LIST] ?: "" }
+        .distinctUntilChanged()
+        .map { listString -> StringSetCodec.decode(listString) }
 
 
     // Dialog Confirmation Flows.
@@ -687,7 +692,7 @@ class PreferencesRepository @Inject constructor(
         if (mediaPaths.isEmpty()) return
         context.dataStore.edit { preferences ->
             val currentPaths = preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] ?: ""
-            val pathsSet = StringSetCodec.decode(currentPaths) + mediaPaths
+            val pathsSet = StringSetCodec.decodeForWrite(currentPaths) + mediaPaths
             val encoded = StringSetCodec.encode(pathsSet)
             // Never report an apply as successful if the processed
             // identity did not round-trip (comma/unicode filenames).
@@ -721,7 +726,7 @@ class PreferencesRepository @Inject constructor(
             val currentPaths = preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] ?: ""
             if (currentPaths.isNotEmpty()) {
                 val newPaths = StringSetCodec.encode(
-                    StringSetCodec.decode(currentPaths).filter { path ->
+                    StringSetCodec.decodeForWrite(currentPaths).filter { path ->
                         val parent = try { File(path).parent } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
                         parent != folderPath
                     }.toSet()
@@ -739,45 +744,11 @@ class PreferencesRepository @Inject constructor(
             if (currentPaths.isNotEmpty()) {
                 preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] =
                     StringSetCodec.encode(
-                        StringSetCodec.decode(currentPaths) - ids
+                        StringSetCodec.decodeForWrite(currentPaths) - ids
                     )
             }
         }
     }
-
-    /**
-     * Saves the pending decisions of one month; empty [records] clears
-     * them. When [scopeItemIds] is given (a media-type-filtered session
-     * only owns its own items), the write is a scoped merge inside the
-     * DataStore edit: saved records for items outside the scope are
-     * preserved, so a filtered session can never erase the other type's
-     * decisions (R1). A null scope replaces the month's whole set.
-     * The merge runs on the stored string via
-     * [MonthPendingCodec.mergeIntoEncodedMap] (S1): other readable
-     * months and any unreadable corrupt remainder survive the write,
-     * so a corrupt tail can never make this save erase every month.
-     */
-    suspend fun saveMonthPending(
-        monthKey: String,
-        records: Set<String>,
-        scopeItemIds: Set<String>? = null
-    ) {
-        context.dataStore.edit { preferences ->
-            val encoded = MonthPendingCodec.mergeIntoEncodedMap(
-                preferences[PreferencesKeys.MONTH_PENDING] ?: "",
-                monthKey, records, scopeItemIds
-            )
-            if (encoded.isEmpty()) {
-                preferences.remove(PreferencesKeys.MONTH_PENDING)
-            } else {
-                preferences[PreferencesKeys.MONTH_PENDING] = encoded
-            }
-        }
-    }
-
-    /** Clears saved pending of one month, scoped like [saveMonthPending]. */
-    suspend fun clearMonthPending(monthKey: String, scopeItemIds: Set<String>? = null) =
-        saveMonthPending(monthKey, emptySet(), scopeItemIds)
 
     private fun putMonthResume(
         preferences: androidx.datastore.preferences.core.MutablePreferences,
@@ -825,13 +796,19 @@ class PreferencesRepository @Inject constructor(
             } else {
                 preferences[PreferencesKeys.MONTH_PENDING] = encodedPending
             }
-            putMonthResume(
-                preferences,
-                MonthResumeCodec.mergeIntoEncodedMap(
-                    preferences[PreferencesKeys.MONTH_RESUME] ?: "",
-                    resumeState
-                )
+            var encodedResume = MonthResumeCodec.mergeIntoEncodedMap(
+                preferences[PreferencesKeys.MONTH_RESUME] ?: "",
+                resumeState
             )
+            if (records.isEmpty() && scopeItemIds != null) {
+                // Discard/reset in this scope: stale skip/exclusion
+                // state for these items must not resurface under
+                // another filter of the same month.
+                encodedResume = MonthResumeCodec.scrubIdsFromEncodedMap(
+                    encodedResume, monthKey, scopeItemIds, resumeState.key
+                )
+            }
+            putMonthResume(preferences, encodedResume)
             // Explicit re-decision of an already-applied item removes
             // its processed mark in the same edit, so the new pending
             // decision is not discarded as stale on restore.
@@ -841,7 +818,7 @@ class PreferencesRepository @Inject constructor(
                 if (currentPaths.isNotEmpty()) {
                     preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] =
                         StringSetCodec.encode(
-                            StringSetCodec.decode(currentPaths) -
+                            StringSetCodec.decodeForWrite(currentPaths) -
                                 processedRemovalIds
                         )
                 }
@@ -849,11 +826,15 @@ class PreferencesRepository @Inject constructor(
         }
     }
 
-    /** Atomic redo: forget processed + scoped pending + all cursors. */
+    /**
+     * Atomic redo: forget processed + scoped pending + this filter's
+     * cursor. Other filters keep their cursor/pending/processed.
+     */
     suspend fun redoMonthSession(
         monthKey: String,
         scopeItemIds: Set<String>?,
-        forgetProcessedIds: Set<String>
+        forgetProcessedIds: Set<String>,
+        filter: MediaTypeFilter
     ) {
         context.dataStore.edit { preferences ->
             if (forgetProcessedIds.isNotEmpty()) {
@@ -862,7 +843,7 @@ class PreferencesRepository @Inject constructor(
                 if (currentPaths.isNotEmpty()) {
                     preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] =
                         StringSetCodec.encode(
-                            StringSetCodec.decode(currentPaths) -
+                            StringSetCodec.decodeForWrite(currentPaths) -
                                 forgetProcessedIds
                         )
                 }
@@ -876,13 +857,16 @@ class PreferencesRepository @Inject constructor(
             } else {
                 preferences[PreferencesKeys.MONTH_PENDING] = encodedPending
             }
-            putMonthResume(
-                preferences,
-                MonthResumeCodec.clearFromEncodedMap(
-                    preferences[PreferencesKeys.MONTH_RESUME] ?: "",
-                    monthKey
-                )
+            var encodedResume = MonthResumeCodec.clearFromEncodedMap(
+                preferences[PreferencesKeys.MONTH_RESUME] ?: "",
+                monthKey, filter
             )
+            if (scopeItemIds != null) {
+                encodedResume = MonthResumeCodec.scrubIdsFromEncodedMap(
+                    encodedResume, monthKey, scopeItemIds
+                )
+            }
+            putMonthResume(preferences, encodedResume)
         }
     }
 
@@ -924,6 +908,11 @@ class PreferencesRepository @Inject constructor(
                     encodedResume, resumeState
                 )
             }
+            if (scopeItemIds != null) {
+                encodedResume = MonthResumeCodec.scrubIdsFromEncodedMap(
+                    encodedResume, monthKey, scopeItemIds, resumeState?.key
+                )
+            }
             putMonthResume(preferences, encodedResume)
         }
     }
@@ -939,6 +928,19 @@ class PreferencesRepository @Inject constructor(
                 MonthResumeCodec.clearFromEncodedMap(
                     preferences[PreferencesKeys.MONTH_RESUME] ?: "",
                     monthKey, filter
+                )
+            )
+        }
+    }
+
+    /** Deactivates every stale active cursor (folder session start). */
+    suspend fun deactivateAllMonthResume(beforeMillis: Long) {
+        context.dataStore.edit { preferences ->
+            putMonthResume(
+                preferences,
+                MonthResumeCodec.deactivateAllInEncodedMap(
+                    preferences[PreferencesKeys.MONTH_RESUME] ?: "",
+                    beforeMillis
                 )
             )
         }
@@ -1010,7 +1012,7 @@ class PreferencesRepository @Inject constructor(
             val favoritesSet = if (currentFavorites.isEmpty()) {
                 setOf(folderPath)
             } else {
-                StringSetCodec.decode(currentFavorites).toMutableSet().apply {
+                StringSetCodec.decodeForWrite(currentFavorites).toMutableSet().apply {
                     add(folderPath)
                 }
             }
@@ -1024,7 +1026,7 @@ class PreferencesRepository @Inject constructor(
             val favoritesSet = if (currentFavorites.isEmpty()) {
                 setOf(folderPath)
             } else {
-                StringSetCodec.decode(currentFavorites).toMutableSet().apply {
+                StringSetCodec.decodeForWrite(currentFavorites).toMutableSet().apply {
                     add(folderPath)
                 }
             }
@@ -1039,7 +1041,7 @@ class PreferencesRepository @Inject constructor(
             val favoritesSet = if (currentFavorites.isEmpty()) {
                 folderPaths
             } else {
-                StringSetCodec.decode(currentFavorites).toMutableSet().apply {
+                StringSetCodec.decodeForWrite(currentFavorites).toMutableSet().apply {
                     addAll(folderPaths)
                 }
             }
@@ -1051,7 +1053,7 @@ class PreferencesRepository @Inject constructor(
         context.dataStore.edit { preferences ->
             val currentFavorites = preferences[PreferencesKeys.SOURCE_FAVORITE_FOLDERS] ?: ""
             if (currentFavorites.isNotEmpty()) {
-                val favoritesSet = StringSetCodec.decode(currentFavorites) - folderPath
+                val favoritesSet = StringSetCodec.decodeForWrite(currentFavorites) - folderPath
                 preferences[PreferencesKeys.SOURCE_FAVORITE_FOLDERS] = StringSetCodec.encode(favoritesSet)
             }
         }
@@ -1061,7 +1063,7 @@ class PreferencesRepository @Inject constructor(
         context.dataStore.edit { preferences ->
             val currentFavorites = preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS] ?: ""
             if (currentFavorites.isNotEmpty()) {
-                val favoritesSet = StringSetCodec.decode(currentFavorites) - folderPath
+                val favoritesSet = StringSetCodec.decodeForWrite(currentFavorites) - folderPath
                 preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS] = StringSetCodec.encode(favoritesSet)
             }
         }
@@ -1223,7 +1225,7 @@ class PreferencesRepository @Inject constructor(
                 if (key == KEY_DEFAULT_ALBUM_PATH) {
                     if (currentValue == oldPath) preferences[key] = newPath
                 } else {
-                    val decoded = StringSetCodec.decode(currentValue)
+                    val decoded = StringSetCodec.decodeForWrite(currentValue)
                     if (oldPath in decoded) {
                         preferences[key] = StringSetCodec.encode(
                             decoded.map {
@@ -1239,7 +1241,7 @@ class PreferencesRepository @Inject constructor(
     suspend fun addPermanentlySortedFolder(folderPath: String) {
         context.dataStore.edit { preferences ->
             val current = preferences[PreferencesKeys.PERMANENTLY_SORTED_FOLDERS] ?: ""
-            val set = StringSetCodec.decode(current).toMutableSet()
+            val set = StringSetCodec.decodeForWrite(current).toMutableSet()
             set.add(folderPath)
             preferences[PreferencesKeys.PERMANENTLY_SORTED_FOLDERS] =
                 StringSetCodec.encode(set)
@@ -1250,7 +1252,7 @@ class PreferencesRepository @Inject constructor(
         context.dataStore.edit { preferences ->
             val current = preferences[PreferencesKeys.PERMANENTLY_SORTED_FOLDERS] ?: ""
             if (current.isNotEmpty()) {
-                val set = StringSetCodec.decode(current) - folderPath
+                val set = StringSetCodec.decodeForWrite(current) - folderPath
                 preferences[PreferencesKeys.PERMANENTLY_SORTED_FOLDERS] =
                     StringSetCodec.encode(set)
             }

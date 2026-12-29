@@ -828,7 +828,7 @@ class SettingsViewModel @Inject constructor(
             // Pending-only history counts too (R1): saved month pending
             // (including an unreadable corrupt remainder) must be
             // resettable from here, not only processed marks.
-            val hasHistory = preferencesRepository.processedMediaPathsFlow.first().isNotEmpty() ||
+            val hasHistory = preferencesRepository.hasSavedProcessedFlow.first() ||
                 preferencesRepository.hasSavedMonthPendingFlow.first() ||
                 preferencesRepository.hasSavedMonthResumeFlow.first()
             if (!hasHistory) {

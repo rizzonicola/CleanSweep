@@ -143,7 +143,7 @@ object MonthResumeCodec {
     private fun readIdSet(reader: Reader): Set<String>? {
         val count = reader.readCount() ?: return null
         if (count > MAX_IDS_PER_SET) return null
-        val ids = LinkedHashSet<String>(count)
+        val ids = LinkedHashSet<String>(minOf(count, 1024))
         repeat(count) {
             val id = reader.readField() ?: return null
             if (id.isEmpty()) return null
@@ -198,14 +198,95 @@ object MonthResumeCodec {
     fun decodeMap(encoded: String): Map<String, MonthResumeState> =
         decodeMapPartial(encoded).states
 
-    /** Inserts/replaces one state, preserving other months + remainder. */
+    /**
+     * Inserts/replaces one state, preserving other months + remainder.
+     * Single-active invariant: a foreground (active) write deactivates
+     * every other cursor that is not newer, so a stale month can
+     * never auto-resume after the user moved on. A delayed active
+     * write older than the current active session is stored inactive
+     * instead of stealing auto-resume.
+     */
     fun mergeIntoEncodedMap(
         existingEncoded: String,
         state: MonthResumeState
     ): String {
         val decoded = decodeMapPartial(existingEncoded)
         val current = decoded.states.toMutableMap()
-        current[state.key] = state
+        var toStore = state
+        if (state.active) {
+            val newerActiveExists = current.values.any {
+                it.key != state.key && it.active &&
+                    it.updatedAtMillis > state.updatedAtMillis
+            }
+            if (newerActiveExists) {
+                toStore = state.copy(active = false)
+            } else {
+                for ((key, other) in current) {
+                    if (key != state.key && other.active &&
+                        other.updatedAtMillis <= state.updatedAtMillis
+                    ) {
+                        current[key] = other.copy(active = false)
+                    }
+                }
+            }
+        }
+        current[toStore.key] = toStore
+        return encodeMap(current, decoded.opaqueRemainder)
+    }
+
+    /** Deactivates every active cursor not newer than [beforeMillis]. */
+    fun deactivateAllInEncodedMap(
+        existingEncoded: String,
+        beforeMillis: Long
+    ): String {
+        val decoded = decodeMapPartial(existingEncoded)
+        var changed = false
+        val current = decoded.states.mapValues { (_, state) ->
+            if (state.active && state.updatedAtMillis <= beforeMillis) {
+                changed = true
+                state.copy(active = false)
+            } else {
+                state
+            }
+        }
+        if (!changed) return existingEncoded
+        return encodeMap(current, decoded.opaqueRemainder)
+    }
+
+    /**
+     * Removes [itemIds] from skipped/excluded of every scope of
+     * [monthKey] except [exceptKey]: applying/discarding in one
+     * filter must not leave stale skip/exclusion state that
+     * resurfaces when another filter of the month is opened.
+     */
+    fun scrubIdsFromEncodedMap(
+        existingEncoded: String,
+        monthKey: String,
+        itemIds: Set<String>,
+        exceptKey: String? = null
+    ): String {
+        if (existingEncoded.isEmpty() || itemIds.isEmpty()) {
+            return existingEncoded
+        }
+        val decoded = decodeMapPartial(existingEncoded)
+        var changed = false
+        val current = decoded.states.mapValues { (key, state) ->
+            if (state.monthKey != monthKey || key == exceptKey) {
+                state
+            } else {
+                val skipped = state.skippedIds - itemIds
+                val excluded = state.excludedIds - itemIds
+                if (skipped.size == state.skippedIds.size &&
+                    excluded.size == state.excludedIds.size
+                ) {
+                    state
+                } else {
+                    changed = true
+                    state.copy(skippedIds = skipped, excludedIds = excluded)
+                }
+            }
+        }
+        if (!changed) return existingEncoded
         return encodeMap(current, decoded.opaqueRemainder)
     }
 
@@ -255,10 +336,13 @@ object MonthResumeCodec {
         )
 
     /**
-     * Moves cursors whose anchor item now groups into another month
-     * (capture-date regrouping), mirroring pending reconciliation.
-     * On a key collision the newer cursor wins; the older one is a
-     * stale position for the same scope, never a decision.
+     * Reconciles cursors after capture-date regrouping. A cursor
+     * stays in its month while any anchor item still belongs there;
+     * it moves only when every anchor regrouped to the same other
+     * month. Skipped/excluded ids that regrouped elsewhere are split
+     * into that month's cursor for the same filter, mirroring
+     * pending-record reconciliation, instead of being lost or
+     * dragging the whole cursor with them.
      */
     fun reconcileEncodedMap(
         existingEncoded: String,
@@ -268,29 +352,84 @@ object MonthResumeCodec {
             return existingEncoded
         }
         val decoded = decodeMapPartial(existingEncoded)
-        var moved = false
+        var changed = false
         val reconciled = mutableMapOf<String, MonthResumeState>()
-        for (state in decoded.states.values) {
-            val anchorMonth = listOfNotNull(
-                state.currentItemId, state.nextItemId, state.previousItemId
-            ).firstNotNullOfOrNull { itemMonthKeys[it] }
-            val target = if (anchorMonth != null &&
-                anchorMonth != state.monthKey &&
-                isValidMonthKey(anchorMonth)
-            ) {
-                moved = true
-                state.copy(monthKey = anchorMonth)
-            } else {
-                state
-            }
-            val existing = reconciled[target.key]
+        fun put(state: MonthResumeState) {
+            val existing = reconciled[state.key]
             if (existing == null ||
-                target.updatedAtMillis >= existing.updatedAtMillis
+                state.updatedAtMillis >= existing.updatedAtMillis
             ) {
-                reconciled[target.key] = target
+                reconciled[state.key] = state
             }
         }
-        if (!moved) return existingEncoded
+        for (state in decoded.states.values) {
+            val anchors = listOfNotNull(
+                state.currentItemId, state.nextItemId, state.previousItemId
+            )
+            val anchorMonths = anchors.mapNotNull { itemMonthKeys[it] }
+                .filter { isValidMonthKey(it) }
+            val targetMonth = when {
+                anchorMonths.isEmpty() -> state.monthKey
+                state.monthKey in anchorMonths -> state.monthKey
+                anchorMonths.distinct().size == 1 -> anchorMonths.first()
+                else -> state.monthKey
+            }
+            if (targetMonth != state.monthKey) changed = true
+            // Split skipped/excluded by their own regrouped month.
+            val keptSkipped = mutableSetOf<String>()
+            val keptExcluded = mutableSetOf<String>()
+            val movedSkipped = mutableMapOf<String, MutableSet<String>>()
+            val movedExcluded = mutableMapOf<String, MutableSet<String>>()
+            for (id in state.skippedIds) {
+                val month = itemMonthKeys[id]
+                if (month != null && month != targetMonth &&
+                    isValidMonthKey(month)
+                ) {
+                    movedSkipped.getOrPut(month) { mutableSetOf() } += id
+                    changed = true
+                } else {
+                    keptSkipped += id
+                }
+            }
+            for (id in state.excludedIds) {
+                val month = itemMonthKeys[id]
+                if (month != null && month != targetMonth &&
+                    isValidMonthKey(month)
+                ) {
+                    movedExcluded.getOrPut(month) { mutableSetOf() } += id
+                    changed = true
+                } else {
+                    keptExcluded += id
+                }
+            }
+            put(
+                state.copy(
+                    monthKey = targetMonth,
+                    skippedIds = keptSkipped,
+                    excludedIds = keptExcluded
+                )
+            )
+            for (month in movedSkipped.keys + movedExcluded.keys) {
+                val splitKey = key(month, state.filter)
+                val existingSplit = reconciled[splitKey]
+                    ?: decoded.states[splitKey]
+                put(
+                    (existingSplit ?: MonthResumeState(
+                        monthKey = month,
+                        filter = state.filter,
+                        stage = MonthResumeStage.SWIPER,
+                        active = false,
+                        updatedAtMillis = state.updatedAtMillis
+                    )).copy(
+                        skippedIds = (existingSplit?.skippedIds ?: emptySet()) +
+                            (movedSkipped[month] ?: emptySet()),
+                        excludedIds = (existingSplit?.excludedIds ?: emptySet()) +
+                            (movedExcluded[month] ?: emptySet())
+                    )
+                )
+            }
+        }
+        if (!changed) return existingEncoded
         return encodeMap(reconciled, decoded.opaqueRemainder)
     }
 
