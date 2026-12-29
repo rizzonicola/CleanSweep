@@ -13,7 +13,9 @@ import com.cleansweep.ui.screens.swiper.SwipeDirection
 import com.cleansweep.ui.screens.swiper.SwipeMapping
 import com.cleansweep.ui.screens.swiper.SwiperDecision
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -179,6 +181,74 @@ class SwipeDragMathTest {
             math.releaseOutcome(
                 com.cleansweep.ui.screens.swiper.SwipeDragAxis.VERTICAL,
                 200f, 65f, 80f, 64f, false, false
+            )
+        )
+    }
+}
+
+class SwipeGestureAreaTest {
+
+    private val area = com.cleansweep.ui.screens.swiper.SwipeGestureArea
+
+    // Stage 1000x800, centred card 600x600: side gutters are
+    // x<200 and x>800, top/bottom gutters y<100 and y>700.
+    private fun inside(x: Float, y: Float, offsetX: Float = 0f, offsetY: Float = 0f) =
+        area.startsInsideCenteredCard(
+            x = x,
+            y = y,
+            stageWidth = 1000f,
+            stageHeight = 800f,
+            cardWidth = 600f,
+            cardHeight = 600f,
+            cardOffsetX = offsetX,
+            cardOffsetY = offsetY
+        )
+
+    @Test
+    fun `card centre and edges count as on-card`() {
+        assertTrue(inside(500f, 400f))
+        assertTrue(inside(200f, 100f))
+        assertTrue(inside(800f, 700f))
+        assertTrue(area.allowsTapOrLongPress(true))
+    }
+
+    @Test
+    fun `side and vertical gutters are swipe-only`() {
+        assertFalse(inside(100f, 400f))
+        assertFalse(inside(900f, 400f))
+        assertFalse(inside(500f, 50f))
+        assertFalse(inside(500f, 750f))
+        assertFalse(area.allowsTapOrLongPress(false))
+    }
+
+    @Test
+    fun `bounds follow spring-back offset and zoomed size`() {
+        // Card caught 150px right of centre: its left edge is at 350.
+        assertFalse(inside(300f, 400f, offsetX = 150f))
+        assertTrue(inside(900f, 400f, offsetX = 150f))
+        // Zoomed card wider than the stage covers the gutters.
+        assertTrue(
+            area.startsInsideCenteredCard(
+                x = 100f,
+                y = 400f,
+                stageWidth = 1000f,
+                stageHeight = 800f,
+                cardWidth = 1200f,
+                cardHeight = 1200f
+            )
+        )
+    }
+
+    @Test
+    fun `unknown geometry preserves card behaviour`() {
+        assertTrue(
+            area.startsInsideCenteredCard(
+                x = 0f,
+                y = 0f,
+                stageWidth = 0f,
+                stageHeight = 0f,
+                cardWidth = 0f,
+                cardHeight = 0f
             )
         )
     }

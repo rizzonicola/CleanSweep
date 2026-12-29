@@ -35,6 +35,46 @@ object SwipeMapping {
         }
 }
 
+/**
+ * Where a stage gesture started relative to the centred card.
+ *
+ * The swipe detector can cover the whole stage (side gutters included)
+ * while tap and long-press remain card-only behaviours: starting beside
+ * the card and dragging counts as a swipe, but tapping or holding the
+ * empty background must not toggle video playback, unzoom, or open the
+ * media menu. Bounds follow the card's current visual offset/scale so
+ * catching a springing-back or zoomed card still counts as on-card.
+ */
+object SwipeGestureArea {
+
+    fun startsInsideCenteredCard(
+        x: Float,
+        y: Float,
+        stageWidth: Float,
+        stageHeight: Float,
+        cardWidth: Float,
+        cardHeight: Float,
+        cardOffsetX: Float = 0f,
+        cardOffsetY: Float = 0f
+    ): Boolean {
+        if (stageWidth <= 0f || stageHeight <= 0f ||
+            cardWidth <= 0f || cardHeight <= 0f
+        ) {
+            // Unknown geometry: preserve the historic card-only
+            // behaviour instead of silently swallowing tap/long-press.
+            return true
+        }
+        val left = (stageWidth - cardWidth) / 2f + cardOffsetX
+        val top = (stageHeight - cardHeight) / 2f + cardOffsetY
+        return x >= left && x <= left + cardWidth &&
+            y >= top && y <= top + cardHeight
+    }
+
+    /** Tap/long-press only on the card; drags may start beside it. */
+    fun allowsTapOrLongPress(startsInsideCard: Boolean): Boolean =
+        startsInsideCard
+}
+
 /** Axis locked for one card drag once cumulative movement passes slop. */
 enum class SwipeDragAxis { HORIZONTAL, VERTICAL }
 

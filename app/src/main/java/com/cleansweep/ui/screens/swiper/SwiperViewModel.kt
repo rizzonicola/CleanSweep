@@ -162,7 +162,8 @@ data class SwiperUiState(
     val isSkipButtonHidden: Boolean = true,
     val sessionSkippedMediaIds: Set<String> = emptySet(),
     val useFullScreenSummarySheet: Boolean = false,
-    val fullScreenSwipe: Boolean = false,
+    // Matches the preference default until the stored value loads.
+    val fullScreenSwipe: Boolean = true,
 
 
     // Pre-processed lists for Summary Sheet performance

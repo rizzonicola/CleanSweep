@@ -2483,7 +2483,8 @@ private fun MediaItemCard(
     ) {
         derivedStateOf { decisionFor(displayOffset()) }
     }
-    var globalPosition by remember { mutableStateOf(Offset.Zero) }
+    var cardGlobalPosition by remember { mutableStateOf(Offset.Zero) }
+    var stageGlobalPosition by remember { mutableStateOf(Offset.Zero) }
 
     fun springBack(velocity: Offset) {
         returnJob?.cancel()
@@ -2559,7 +2560,8 @@ private fun MediaItemCard(
             item.id,
             swipeDownAction,
             invertSwipe,
-            sensitivity
+            sensitivity,
+            fullScreenSwipe
         ) {
           try {
             forEachGesture {
@@ -2584,18 +2586,57 @@ private fun MediaItemCard(
                         dragOffsetState.value = dragAccum
                         isSpringingBack = false
                         velocityTracker.addPosition(down.uptimeMillis, down.position)
-                        val longPressJob = launch {
-                            delay(viewConfiguration.longPressTimeoutMillis)
-                            longPressFired = true
-                            if (scale > 1f) {
-                                scale = 1f
-                                panOffset = Offset.Zero
-                            } else {
-                                val dpOffset = with(density) {
-                                    DpOffset(globalPosition.x.toDp() + down.position.x.toDp(), globalPosition.y.toDp() + down.position.y.toDp())
+                        // With the stage-wide detector a drag may start
+                        // in the gutters beside the card and still
+                        // decide exactly like a card-start drag. Tap
+                        // and long-press stay card-only, so touching
+                        // empty background cannot toggle/unzoom/open
+                        // the menu by accident.
+                        val startsInsideCard = if (!fullScreenSwipe) {
+                            true
+                        } else {
+                            val visualScale = scale.coerceAtLeast(1f)
+                            val visualOffset =
+                                if (scale > 1f) panOffset else dragStartOffset
+                            SwipeGestureArea.startsInsideCenteredCard(
+                                x = down.position.x,
+                                y = down.position.y,
+                                stageWidth = size.width.toFloat(),
+                                stageHeight = size.height.toFloat(),
+                                cardWidth = currentCardWidth.toPx() * visualScale,
+                                cardHeight = currentCardHeight.toPx() * visualScale,
+                                cardOffsetX = visualOffset.x,
+                                cardOffsetY = visualOffset.y
+                            )
+                        }
+                        val longPressJob = if (
+                            SwipeGestureArea.allowsTapOrLongPress(startsInsideCard)
+                        ) {
+                            launch {
+                                delay(viewConfiguration.longPressTimeoutMillis)
+                                longPressFired = true
+                                if (scale > 1f) {
+                                    scale = 1f
+                                    panOffset = Offset.Zero
+                                } else {
+                                    val gestureOrigin = if (fullScreenSwipe) {
+                                        stageGlobalPosition
+                                    } else {
+                                        cardGlobalPosition
+                                    }
+                                    val dpOffset = with(density) {
+                                        DpOffset(
+                                            gestureOrigin.x.toDp() +
+                                                down.position.x.toDp(),
+                                            gestureOrigin.y.toDp() +
+                                                down.position.y.toDp()
+                                        )
+                                    }
+                                    onLongPress(dpOffset)
                                 }
-                                onLongPress(dpOffset)
                             }
+                        } else {
+                            launch { }
                         }
 
                         do {
@@ -2787,11 +2828,16 @@ private fun MediaItemCard(
                             if (dragAccum != Offset.Zero) {
                                 springBack(releaseVelocity)
                             }
-                            if (scale > 1f) {
-                                scale = 1f
-                                panOffset = Offset.Zero
-                            } else {
-                                onTap(item)
+                            if (SwipeGestureArea.allowsTapOrLongPress(
+                                    startsInsideCard
+                                )
+                            ) {
+                                if (scale > 1f) {
+                                    scale = 1f
+                                    panOffset = Offset.Zero
+                                } else {
+                                    onTap(item)
+                                }
                             }
                         }
                     }
@@ -2812,6 +2858,9 @@ private fun MediaItemCard(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .onGloballyPositioned {
+                    stageGlobalPosition = it.localToWindow(Offset.Zero)
+                }
                 .semantics {
                     contentDescription = item.displayName
                     customActions = buildList {
@@ -2830,7 +2879,7 @@ private fun MediaItemCard(
                     .height(cardHeight)
                     .align(Alignment.Center)
                     .onGloballyPositioned {
-                        globalPosition = it.localToWindow(Offset.Zero)
+                        cardGlobalPosition = it.localToWindow(Offset.Zero)
                         onCardSizeChanged(it.size)
                     }
                     .then(if (!fullScreenSwipe) gestureModifier else Modifier)

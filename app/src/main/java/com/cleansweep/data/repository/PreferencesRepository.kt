@@ -263,9 +263,12 @@ class PreferencesRepository @Inject constructor(
             preferences[PreferencesKeys.INVERT_SWIPE] ?: false
         }
 
+    // Default on: a Keep/Delete swipe may start in the empty area
+    // beside the card, not only on the image itself. An explicit
+    // stored false (user turned it off in Settings) still wins.
     val fullScreenSwipeFlow: Flow<Boolean> = data
         .map { preferences ->
-            preferences[PreferencesKeys.FULL_SCREEN_SWIPE] ?: false
+            preferences[PreferencesKeys.FULL_SCREEN_SWIPE] ?: true
         }
 
     val folderSelectionModeFlow: Flow<FolderSelectionMode> = data
