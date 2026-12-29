@@ -446,6 +446,9 @@ class SessionSetupViewModel @Inject constructor(
     }
 
     fun setSessionMode(mode: SessionMode) {
+        if (_uiState.value.sessionMode != mode) {
+            MonthSessionStore.autoResumeConsumed = true
+        }
         _uiState.update { it.copy(sessionMode = mode) }
         if (mode == SessionMode.MONTH) refreshMonthSessions()
         if (mode == SessionMode.FOLDER) {
@@ -456,9 +459,24 @@ class SessionSetupViewModel @Inject constructor(
 
     // Filter/sort toggles are cheap views over the cached grouping
     // (MonthSessions.deriveView), never a full regroup.
-    fun setMonthSort(sort: MonthSort) { _uiState.update { it.copy(monthSort = sort) }; regroupMonths() }
-    fun setMediaTypeFilter(filter: MediaTypeFilter) { _uiState.update { it.copy(mediaTypeFilter = filter) }; regroupMonths() }
-    fun updateMonthSearchQuery(query: String) { _uiState.update { it.copy(monthSearchQuery = query) } }
+    fun setMonthSort(sort: MonthSort) {
+        if (_uiState.value.monthSort != sort) {
+            MonthSessionStore.autoResumeConsumed = true
+        }
+        _uiState.update { it.copy(monthSort = sort) }; regroupMonths()
+    }
+    fun setMediaTypeFilter(filter: MediaTypeFilter) {
+        if (_uiState.value.mediaTypeFilter != filter) {
+            MonthSessionStore.autoResumeConsumed = true
+        }
+        _uiState.update { it.copy(mediaTypeFilter = filter) }; regroupMonths()
+    }
+    fun updateMonthSearchQuery(query: String) {
+        if (_uiState.value.monthSearchQuery != query) {
+            MonthSessionStore.autoResumeConsumed = true
+        }
+        _uiState.update { it.copy(monthSearchQuery = query) }
+    }
 
     private var loadMonthsGeneration = 0
     private var loadMonthsQueued = false

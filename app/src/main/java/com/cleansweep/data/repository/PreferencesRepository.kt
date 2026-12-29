@@ -784,7 +784,8 @@ class PreferencesRepository @Inject constructor(
         records: Set<String>,
         scopeItemIds: Set<String>?,
         resumeState: MonthResumeState,
-        processedRemovalIds: Set<String> = emptySet()
+        processedRemovalIds: Set<String> = emptySet(),
+        scrubItemIds: Set<String> = emptySet()
     ) {
         context.dataStore.edit { preferences ->
             val encodedPending = MonthPendingCodec.mergeIntoEncodedMap(
@@ -800,12 +801,13 @@ class PreferencesRepository @Inject constructor(
                 preferences[PreferencesKeys.MONTH_RESUME] ?: "",
                 resumeState
             )
-            if (records.isEmpty() && scopeItemIds != null) {
-                // Discard/reset in this scope: stale skip/exclusion
-                // state for these items must not resurface under
-                // another filter of the same month.
+            if (scrubItemIds.isNotEmpty()) {
+                // Only items actually discarded/reverted: stale
+                // skip/exclusion state for them must not resurface
+                // under another filter of the same month. Unrelated
+                // skipped items in other filters are untouched.
                 encodedResume = MonthResumeCodec.scrubIdsFromEncodedMap(
-                    encodedResume, monthKey, scopeItemIds, resumeState.key
+                    encodedResume, monthKey, scrubItemIds, resumeState.key
                 )
             }
             putMonthResume(preferences, encodedResume)
@@ -881,7 +883,8 @@ class PreferencesRepository @Inject constructor(
         scopeItemIds: Set<String>?,
         resumeState: MonthResumeState? = null,
         clearResumeForMonth: Boolean = false,
-        clearResumeFilter: MediaTypeFilter? = null
+        clearResumeFilter: MediaTypeFilter? = null,
+        scrubItemIds: Set<String> = emptySet()
     ) {
         context.dataStore.edit { preferences ->
             val encodedPending = MonthPendingCodec.mergeIntoEncodedMap(
@@ -908,9 +911,9 @@ class PreferencesRepository @Inject constructor(
                     encodedResume, resumeState
                 )
             }
-            if (scopeItemIds != null) {
+            if (scrubItemIds.isNotEmpty()) {
                 encodedResume = MonthResumeCodec.scrubIdsFromEncodedMap(
-                    encodedResume, monthKey, scopeItemIds, resumeState?.key
+                    encodedResume, monthKey, scrubItemIds, resumeState?.key
                 )
             }
             putMonthResume(preferences, encodedResume)

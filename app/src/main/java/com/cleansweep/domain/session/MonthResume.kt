@@ -356,10 +356,22 @@ object MonthResumeCodec {
         val reconciled = mutableMapOf<String, MonthResumeState>()
         fun put(state: MonthResumeState) {
             val existing = reconciled[state.key]
-            if (existing == null ||
-                state.updatedAtMillis >= existing.updatedAtMillis
-            ) {
-                reconciled[state.key] = state
+            reconciled[state.key] = if (existing == null) {
+                state
+            } else {
+                // Cursor fields from the newer state; skipped/excluded
+                // always union so split ids survive either order.
+                val newer = if (
+                    state.updatedAtMillis >= existing.updatedAtMillis
+                ) {
+                    state
+                } else {
+                    existing
+                }
+                newer.copy(
+                    skippedIds = existing.skippedIds + state.skippedIds,
+                    excludedIds = existing.excludedIds + state.excludedIds
+                )
             }
         }
         for (state in decoded.states.values) {

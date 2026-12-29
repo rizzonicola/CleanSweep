@@ -252,6 +252,44 @@ class MonthResumeTest {
     }
 
     @Test
+    fun `reconcile split survives preexisting target cursor`() {
+        val source = MonthResumeState(
+            monthKey = "2025-01", filter = MediaTypeFilter.ALL,
+            stage = MonthResumeStage.SWIPER,
+            currentItemId = "/a/stays.jpg", nextItemId = "/a/stays2.jpg",
+            skippedIds = setOf("/a/moved-skip.jpg"),
+            updatedAtMillis = 5L
+        )
+        val target = MonthResumeState(
+            monthKey = "2024-12", filter = MediaTypeFilter.ALL,
+            stage = MonthResumeStage.SWIPER,
+            currentItemId = "/a/target.jpg",
+            skippedIds = setOf("/a/target-skip.jpg"),
+            updatedAtMillis = 6L
+        )
+        // Source first in the encoded map, then target: split must
+        // not be overwritten when the target cursor is processed.
+        var encoded = MonthResumeCodec.mergeIntoEncodedMap("", source)
+        encoded = MonthResumeCodec.mergeIntoEncodedMap(
+            encoded, target.copy(active = false)
+        )
+        val reconciled = MonthResumeCodec.reconcileEncodedMap(
+            encoded,
+            mapOf(
+                "/a/stays.jpg" to "2025-01",
+                "/a/stays2.jpg" to "2025-01",
+                "/a/moved-skip.jpg" to "2024-12",
+                "/a/target.jpg" to "2024-12",
+                "/a/target-skip.jpg" to "2024-12"
+            )
+        )
+        assertEquals(
+            setOf("/a/target-skip.jpg", "/a/moved-skip.jpg"),
+            MonthResumeCodec.decodeMap(reconciled)["2024-12|ALL"]?.skippedIds
+        )
+    }
+
+    @Test
     fun `reconcile moves cursor to regrouped month`() {
         val state = MonthResumeState(
             monthKey = "2025-01",

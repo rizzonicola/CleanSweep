@@ -346,6 +346,7 @@ class SwiperViewModel @Inject constructor(
     // the whole preferences file for an identical cursor.
     private var lastScheduledCursor: MonthResumeState? = null
     private var lastScheduledCursorJob: Job? = null
+    private var lastScheduledCursorFlush = false
     // Intentional exit latch: navigation pause/stop after leaving to
     // home must not reactivate the session for auto-resume.
     private var intentionalExitStarted = false
@@ -1017,7 +1018,8 @@ class SwiperViewModel @Inject constructor(
         stageOverride: MonthResumeStage? = null,
         pendingChanged: Boolean = true,
         applyInProgress: Boolean? = null,
-        processedRemovalIds: Set<String> = emptySet()
+        processedRemovalIds: Set<String> = emptySet(),
+        scrubItemIds: Set<String> = emptySet()
     ): Job? {
         // A global reset landed while this session was in the back
         // stack (RR1): the set handed in is pre-reset, never write it.
@@ -1033,7 +1035,10 @@ class SwiperViewModel @Inject constructor(
         val sequence = monthPendingDirtySequence.get()
         val writePending = sequence > monthPendingWrittenSequence.get()
         val dedupeKey = resumeState.copy(updatedAtMillis = 0L)
-        if (!writePending && dedupeKey == lastScheduledCursor) {
+        if (!writePending && dedupeKey == lastScheduledCursor &&
+            (!flush || lastScheduledCursorFlush ||
+                lastScheduledCursorJob?.isCompleted == true)
+        ) {
             return lastScheduledCursorJob
         }
         val scopeIds = monthScopeItemIds
@@ -1054,7 +1059,7 @@ class SwiperViewModel @Inject constructor(
                         if (writePending) {
                             preferencesRepository.saveMonthPendingAndResume(
                                 monthKey, records, scopeIds, resumeState,
-                                processedRemovalIds
+                                processedRemovalIds, scrubItemIds
                             )
                         } else {
                             preferencesRepository.saveMonthResume(resumeState)
@@ -1083,6 +1088,7 @@ class SwiperViewModel @Inject constructor(
         }
         lastScheduledCursor = dedupeKey
         lastScheduledCursorJob = job
+        lastScheduledCursorFlush = flush
         return job
     }
 
@@ -1163,7 +1169,8 @@ class SwiperViewModel @Inject constructor(
         monthKey: String,
         resumeState: MonthResumeState? = null,
         clearResumeForMonth: Boolean = false,
-        clearResumeFilter: MediaTypeFilter? = null
+        clearResumeFilter: MediaTypeFilter? = null,
+        scrubItemIds: Set<String> = emptySet()
     ) {
         val scopeIds = monthScopeItemIds
         MonthPendingPersist.invalidate(monthKey)
@@ -1177,7 +1184,8 @@ class SwiperViewModel @Inject constructor(
                     scopeItemIds = scopeIds,
                     resumeState = resumeState,
                     clearResumeForMonth = clearResumeForMonth,
-                    clearResumeFilter = clearResumeFilter
+                    clearResumeFilter = clearResumeFilter,
+                    scrubItemIds = scrubItemIds
                 )
             }
             MonthPendingPersist.markPersistSucceeded(monthKey)
@@ -1881,9 +1889,10 @@ class SwiperViewModel @Inject constructor(
                 .values
                 .map { duplicates -> duplicates.maxBy { it.timestamp } }
                 .toSet()
+            val retained = latestRetainedByKind + exactExisting
             val normalized = pendingChanges.filter { existing ->
                 existing.item.id != change.item.id ||
-                    existing in latestRetainedByKind
+                    existing in retained
             }
             return if (normalized.size == pendingChanges.size) {
                 pendingChanges
@@ -1915,14 +1924,33 @@ class SwiperViewModel @Inject constructor(
         restored: List<PendingChange>,
         live: List<PendingChange>
     ): List<PendingChange> {
-        var result: List<PendingChange> = emptyList()
-        for (change in restored.sortedBy { it.timestamp }) {
-            result = mergePendingDecision(result, change)
+        // Group by item first: folding over the whole list per record
+        // is O(n^2) for a large month. Per item only a few decision
+        // families exist; live folds last so it wins over restored.
+        val byItem = LinkedHashMap<
+            String, MutableList<Pair<PendingChange, Boolean>>
+        >()
+        for (change in restored) {
+            byItem.getOrPut(change.item.id) { mutableListOf() } +=
+                change to false
         }
-        for (change in live.sortedBy { it.timestamp }) {
-            result = mergePendingDecision(result, change)
+        for (change in live) {
+            byItem.getOrPut(change.item.id) { mutableListOf() } +=
+                change to true
         }
-        return result
+        val result = mutableListOf<PendingChange>()
+        for ((_, tagged) in byItem) {
+            var itemResult: List<PendingChange> = emptyList()
+            val ordered = tagged.filter { !it.second }
+                .sortedBy { it.first.timestamp } +
+                tagged.filter { it.second }
+                    .sortedBy { it.first.timestamp }
+            for ((change, _) in ordered) {
+                itemResult = mergePendingDecision(itemResult, change)
+            }
+            result += itemResult
+        }
+        return result.sortedBy { it.timestamp }
     }
 
     private fun hasPendingConversion(
@@ -2492,7 +2520,10 @@ class SwiperViewModel @Inject constructor(
                 _uiState.update { it.copy(isApplyingChanges = false, showSummarySheet = false) }
                 unresolvedApplyMarker = false
                 // Missing/non-media pending must not resurrect.
-                persistMonthPending(emptyList(), flush = true)
+                persistMonthPending(
+                    emptyList(), flush = true,
+                    scrubItemIds = initialChanges.map { it.item.id }.toSet()
+                )
                 return@launch
             }
 
@@ -2930,7 +2961,9 @@ class SwiperViewModel @Inject constructor(
                                 null
                             } else {
                                 stateBeforeComplete.sessionFilter
-                            }
+                            },
+                            scrubItemIds = originalChanges
+                                .map { it.item.id }.toSet()
                         )
                     }
                     if (!hasRemainingWork) {
@@ -3695,7 +3728,8 @@ class SwiperViewModel @Inject constructor(
             persistMonthPending(
                 it,
                 flush = _uiState.value.showSummarySheet ||
-                    _uiState.value.sessionReviewExcludedIds.isNotEmpty()
+                    _uiState.value.sessionReviewExcludedIds.isNotEmpty(),
+                scrubItemIds = setOf(changeToRevert.item.id)
             )
         }
     }
@@ -3710,6 +3744,8 @@ class SwiperViewModel @Inject constructor(
      */
     fun resetPendingChanges() {
         if (_uiState.value.isApplyingChanges || applyInProgress.get()) return
+        val discardedIds = _uiState.value.pendingChanges
+            .map { it.item.id }.toSet()
         // Invalidate this month's in-flight persist (S2) so it cannot
         // resurrect the discarded decisions; the flush below then
         // writes the empty set under the new generation.
@@ -3774,7 +3810,9 @@ class SwiperViewModel @Inject constructor(
         // Explicit discard: saved month pending are cleared too
         // (scoped merge with an empty replacement, flushed now), and
         // the cursor snapshot above carries cleared skip/exclusions.
-        persistMonthPending(emptyList(), flush = true)
+        persistMonthPending(
+            emptyList(), flush = true, scrubItemIds = discardedIds
+        )
     }
 
     fun reviewSkippedItems() {
