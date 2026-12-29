@@ -29,8 +29,6 @@ import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
@@ -2407,17 +2405,21 @@ private fun MediaItemCard(
     // no pointer input of its own, so drags starting exactly on it
     // reach the card/stage detector unchanged.
     var filenameVisible by remember(item.id) { mutableStateOf(true) }
-    var filenameRevealToken by remember(item.id) { mutableIntStateOf(0) }
-    LaunchedEffect(item.id, hideFilename, filenameRevealToken) {
-        if (hideFilename) {
-            filenameVisible = false
-            return@LaunchedEffect
+    // Holder read only via snapshotFlow, never in composition, so a
+    // reveal on tap/aborted swipe does not recompose the whole card
+    // on the spring-back/playback frame.
+    val filenameRevealToken = remember(item.id) { mutableIntStateOf(0) }
+    LaunchedEffect(item.id, hideFilename) {
+        snapshotFlow { filenameRevealToken.intValue }.collectLatest {
+            if (hideFilename) {
+                filenameVisible = false
+            } else {
+                filenameVisible = true
+                delay(FilenamePillTiming.DISPLAY_MS)
+                filenameVisible = false
+            }
         }
-        filenameVisible = true
-        delay(FilenamePillTiming.DISPLAY_MS)
-        filenameVisible = false
     }
-
     val swipeThreshold = when (sensitivity) {
         SwipeSensitivity.LOW -> with(density) { 60.dp.toPx() }
         SwipeSensitivity.MEDIUM -> with(density) { 80.dp.toPx() }
@@ -2630,9 +2632,7 @@ private fun MediaItemCard(
                                 cardOffsetY = visualOffset.y
                             )
                         }
-                        val longPressJob = if (
-                            SwipeGestureArea.allowsTapOrLongPress(startsInsideCard)
-                        ) {
+                        val longPressJob = if (startsInsideCard) {
                             launch {
                                 delay(viewConfiguration.longPressTimeoutMillis)
                                 longPressFired = true
@@ -2657,7 +2657,7 @@ private fun MediaItemCard(
                                 }
                             }
                         } else {
-                            launch { }
+                            null
                         }
 
                         do {
@@ -2668,7 +2668,7 @@ private fun MediaItemCard(
                             // scope, so the decision code below cannot
                             // run and the finally resets the offset.
                             if (event.changes.size > 1) {
-                                longPressJob.cancel()
+                                longPressJob?.cancel()
                                 wasTransforming = true
                                 val zoom = event.calculateZoom()
                                 val pan = event.calculatePan()
@@ -2707,7 +2707,7 @@ private fun MediaItemCard(
                                     // never a long press — including a
                                     // mostly-vertical drag that cannot
                                     // lock when swipe-down is disabled.
-                                    longPressJob.cancel()
+                                    longPressJob?.cancel()
                                 }
                                 if (scale > 1f && !longPressFired) {
                                     // Zoomed one-finger pan: move the
@@ -2767,7 +2767,7 @@ private fun MediaItemCard(
                                                     cumulative.y
                                                 }
                                             )
-                                            longPressJob.cancel()
+                                            longPressJob?.cancel()
                                             wasDragging = true
                                         }
                                     }
@@ -2804,7 +2804,7 @@ private fun MediaItemCard(
                             }
                         } while (anyPressed)
 
-                        longPressJob.cancel()
+                        longPressJob?.cancel()
                         val releaseVelocity = velocityTracker.calculateVelocity()
                             .let { Offset(it.x, it.y) }
 
@@ -2844,7 +2844,9 @@ private fun MediaItemCard(
                                     springBack(releaseVelocity)
                                     // Aborted swipe: show the name
                                     // briefly again on the same item.
-                                    filenameRevealToken++
+                                    if (!hideFilename) {
+                                        filenameRevealToken.intValue++
+                                    }
                                 }
                             }
                         } else if (!wasTransforming &&
@@ -2853,11 +2855,10 @@ private fun MediaItemCard(
                             if (dragAccum != Offset.Zero) {
                                 springBack(releaseVelocity)
                             }
-                            if (SwipeGestureArea.allowsTapOrLongPress(
-                                    startsInsideCard
-                                )
-                            ) {
-                                filenameRevealToken++
+                            if (startsInsideCard) {
+                                if (!hideFilename) {
+                                    filenameRevealToken.intValue++
+                                }
                                 if (scale > 1f) {
                                     scale = 1f
                                     panOffset = Offset.Zero
@@ -2884,9 +2885,15 @@ private fun MediaItemCard(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .onGloballyPositioned {
-                    stageGlobalPosition = it.localToWindow(Offset.Zero)
-                }
+                .then(
+                    if (fullScreenSwipe) {
+                        Modifier.onGloballyPositioned {
+                            stageGlobalPosition = it.localToWindow(Offset.Zero)
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
                 .semantics {
                     contentDescription = item.displayName
                     customActions = buildList {
@@ -3131,21 +3138,25 @@ private fun MediaItemCard(
                                     }
                                 }
 
-                                AnimatedVisibility(
-                                    visible = !hideFilename && filenameVisible,
-                                    enter = fadeIn(
-                                        tween(
-                                            FilenamePillTiming
-                                                .fadeDurationMs(reduceMotion) / 2
-                                        )
-                                    ),
-                                    exit = fadeOut(
-                                        tween(
+                                // Fixed-height slot: the video speed
+                                // button above must not jump when the
+                                // pill fades out or reappears.
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(76.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    val filenameAlpha by animateFloatAsState(
+                                        targetValue = if (
+                                            !hideFilename && filenameVisible
+                                        ) 1f else 0f,
+                                        animationSpec = tween(
                                             FilenamePillTiming
                                                 .fadeDurationMs(reduceMotion)
-                                        )
+                                        ),
+                                        label = "filenamePillAlpha"
                                     )
-                                ) {
                                     // No pointer input and no semantics
                                     // of its own: touch-transparent in
                                     // every state (visible/fading/gone),
@@ -3157,6 +3168,7 @@ private fun MediaItemCard(
                                         modifier = Modifier
                                             .padding(horizontal = 16.dp, vertical = 10.dp)
                                             .widthIn(max = 420.dp)
+                                            .graphicsLayer { alpha = filenameAlpha }
                                             .clearAndSetSemantics { },
                                         shape = RoundedCornerShape(20.dp),
                                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),

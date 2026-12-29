@@ -69,10 +69,6 @@ object SwipeGestureArea {
         return x >= left && x <= left + cardWidth &&
             y >= top && y <= top + cardHeight
     }
-
-    /** Tap/long-press only on the card; drags may start beside it. */
-    fun allowsTapOrLongPress(startsInsideCard: Boolean): Boolean =
-        startsInsideCard
 }
 
 /**
@@ -86,9 +82,6 @@ object FilenamePillTiming {
 
     const val DISPLAY_MS = 3_000L
     const val FADE_MS = 400
-
-    fun shouldShow(hideFilename: Boolean, elapsedMs: Long): Boolean =
-        !hideFilename && elapsedMs < DISPLAY_MS
 
     fun fadeDurationMs(reduceMotion: Boolean): Int =
         if (reduceMotion) 0 else FADE_MS

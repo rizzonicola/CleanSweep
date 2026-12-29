@@ -201,7 +201,9 @@ class SettingsViewModel @Inject constructor(
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.Eagerly,
-            initialValue = false
+            // Matches the preference default (swipe may start beside
+            // the card) so the switch does not flip on load.
+            initialValue = true
         )
 
     val folderSelectionMode: StateFlow<FolderSelectionMode> =
