@@ -550,11 +550,31 @@ private fun SummarySheetContent(
         }
     }
 
+    // Never let the sheet content measure taller than the visible
+    // sheet: fillMaxSize here could push the action bar below the
+    // screen edge on large reviews (only the top sliver of the
+    // buttons visible, labels clipped). Cap the content below the
+    // drag handle/status area and let the list take the remainder.
+    val maxContentHeight = (screenHeight - 32.dp).coerceAtLeast(320.dp)
     val containerModifier = if (shouldMaximize) {
-        Modifier.fillMaxSize().padding(top = 8.dp)
+        Modifier
+            .fillMaxWidth()
+            .heightIn(max = maxContentHeight)
+            .padding(top = 8.dp)
     } else {
-        Modifier.fillMaxWidth().wrapContentHeight().padding(top = 8.dp)
+        Modifier
+            .fillMaxWidth()
+            .heightIn(max = maxContentHeight)
+            .wrapContentHeight()
+            .padding(top = 8.dp)
     }
+    // Reserve header + delete-mode selector + action bar so the
+    // non-maximized list can never squeeze the actions off-screen.
+    val reservedHeight = if (toDelete.isNotEmpty()) 360.dp else 176.dp
+    val maxListHeight = minOf(
+        screenHeight * 0.65f,
+        (maxContentHeight - reservedHeight).coerceAtLeast(160.dp)
+    )
 
     Column(modifier = containerModifier) {
         Row(
@@ -600,7 +620,7 @@ private fun SummarySheetContent(
             } else {
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(max = screenHeight * 0.65f)
+                    .heightIn(max = maxListHeight)
                     .wrapContentHeight(Alignment.Top)
             }
         ) {
@@ -761,28 +781,51 @@ private fun SummarySheetContent(
             )
         }
 
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surface)
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
-                .padding(top = 16.dp, bottom = if (isGestureMode) 4.dp else 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(top = 12.dp, bottom = if (isGestureMode) 8.dp else 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             // Reset/dismiss disabled during an apply (R14): resetting
             // is refused by the ViewModel then, and dismissing would
             // hide the in-progress apply with no progress UI.
             OutlinedButton(
                 onClick = { if (!isApplyingChanges) { onResetChanges(); onDismiss() } },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 52.dp)
+                    .semantics { contentDescription = cancelChangesButtonLabel },
                 enabled = !isApplyingChanges
-            ) { Text(cancelChangesButtonLabel) }
-            Button(onClick = onApplyClick, modifier = Modifier.weight(1f), enabled = !isApplyingChanges && pendingChanges.isNotEmpty()) {
+            ) {
+                Text(
+                    cancelChangesButtonLabel,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Button(
+                onClick = onApplyClick,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 52.dp)
+                    .semantics { contentDescription = applyChangesButtonLabel },
+                enabled = !isApplyingChanges && pendingChanges.isNotEmpty()
+            ) {
                 if (isApplyingChanges) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                     Spacer(modifier = Modifier.width(8.dp))
                 }
-                Text(applyChangesButtonLabel)
+                Text(
+                    applyChangesButtonLabel,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
