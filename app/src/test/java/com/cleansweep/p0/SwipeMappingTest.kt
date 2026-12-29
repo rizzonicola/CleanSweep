@@ -253,3 +253,27 @@ class SwipeGestureAreaTest {
         )
     }
 }
+
+class FilenamePillTimingTest {
+
+    private val timing = com.cleansweep.ui.screens.swiper.FilenamePillTiming
+
+    @Test
+    fun `filename shows for about three seconds per item`() {
+        assertTrue(timing.shouldShow(hideFilename = false, elapsedMs = 0L))
+        assertTrue(timing.shouldShow(hideFilename = false, elapsedMs = 2_999L))
+        assertFalse(timing.shouldShow(hideFilename = false, elapsedMs = 3_000L))
+        assertFalse(timing.shouldShow(hideFilename = false, elapsedMs = 60_000L))
+    }
+
+    @Test
+    fun `hide filename setting always wins`() {
+        assertFalse(timing.shouldShow(hideFilename = true, elapsedMs = 0L))
+    }
+
+    @Test
+    fun `reduce motion removes fade duration`() {
+        assertEquals(400, timing.fadeDurationMs(reduceMotion = false))
+        assertEquals(0, timing.fadeDurationMs(reduceMotion = true))
+    }
+}

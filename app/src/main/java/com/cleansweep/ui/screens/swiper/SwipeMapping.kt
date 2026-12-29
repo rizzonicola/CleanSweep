@@ -75,6 +75,25 @@ object SwipeGestureArea {
         startsInsideCard
 }
 
+/**
+ * Filename pill timing: readable briefly per item, then gone so it
+ * stops covering image content. The pill itself is touch-transparent
+ * (no pointer input of its own), so a swipe starting exactly on it —
+ * visible, fading, or faded — is handled by the card/stage detector
+ * exactly like any other card-start swipe.
+ */
+object FilenamePillTiming {
+
+    const val DISPLAY_MS = 3_000L
+    const val FADE_MS = 400
+
+    fun shouldShow(hideFilename: Boolean, elapsedMs: Long): Boolean =
+        !hideFilename && elapsedMs < DISPLAY_MS
+
+    fun fadeDurationMs(reduceMotion: Boolean): Int =
+        if (reduceMotion) 0 else FADE_MS
+}
+
 /** Axis locked for one card drag once cumulative movement passes slop. */
 enum class SwipeDragAxis { HORIZONTAL, VERTICAL }
 

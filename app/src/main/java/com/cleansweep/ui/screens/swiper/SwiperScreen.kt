@@ -29,6 +29,8 @@ import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
@@ -2397,6 +2399,25 @@ private fun MediaItemCard(
         }
     }
 
+    // Filename pill: shown per item, fades after ~3s so it stops
+    // covering content. The card is keyed by item id, so fast
+    // swipe/undo/skip disposes this effect with the old card and the
+    // next item starts visible; a tap or an aborted (spring-back)
+    // drag bumps the token to reveal it briefly again. The pill has
+    // no pointer input of its own, so drags starting exactly on it
+    // reach the card/stage detector unchanged.
+    var filenameVisible by remember(item.id) { mutableStateOf(true) }
+    var filenameRevealToken by remember(item.id) { mutableIntStateOf(0) }
+    LaunchedEffect(item.id, hideFilename, filenameRevealToken) {
+        if (hideFilename) {
+            filenameVisible = false
+            return@LaunchedEffect
+        }
+        filenameVisible = true
+        delay(FilenamePillTiming.DISPLAY_MS)
+        filenameVisible = false
+    }
+
     val swipeThreshold = when (sensitivity) {
         SwipeSensitivity.LOW -> with(density) { 60.dp.toPx() }
         SwipeSensitivity.MEDIUM -> with(density) { 80.dp.toPx() }
@@ -2819,8 +2840,12 @@ private fun MediaItemCard(
                                     onSwipeDown(dragAccum, releaseVelocity)
                                     springBack(releaseVelocity)
                                 }
-                                SwipeDragMath.ReleaseOutcome.NONE ->
+                                SwipeDragMath.ReleaseOutcome.NONE -> {
                                     springBack(releaseVelocity)
+                                    // Aborted swipe: show the name
+                                    // briefly again on the same item.
+                                    filenameRevealToken++
+                                }
                             }
                         } else if (!wasTransforming &&
                             !wasPanning && !longPressFired
@@ -2832,6 +2857,7 @@ private fun MediaItemCard(
                                     startsInsideCard
                                 )
                             ) {
+                                filenameRevealToken++
                                 if (scale > 1f) {
                                     scale = 1f
                                     panOffset = Offset.Zero
@@ -3105,11 +3131,33 @@ private fun MediaItemCard(
                                     }
                                 }
 
-                                if (!hideFilename) {
+                                AnimatedVisibility(
+                                    visible = !hideFilename && filenameVisible,
+                                    enter = fadeIn(
+                                        tween(
+                                            FilenamePillTiming
+                                                .fadeDurationMs(reduceMotion) / 2
+                                        )
+                                    ),
+                                    exit = fadeOut(
+                                        tween(
+                                            FilenamePillTiming
+                                                .fadeDurationMs(reduceMotion)
+                                        )
+                                    )
+                                ) {
+                                    // No pointer input and no semantics
+                                    // of its own: touch-transparent in
+                                    // every state (visible/fading/gone),
+                                    // so a swipe starting exactly on
+                                    // the pill behaves like any other
+                                    // card-start swipe. The filename is
+                                    // already the card contentDescription.
                                     Surface(
                                         modifier = Modifier
                                             .padding(horizontal = 16.dp, vertical = 10.dp)
-                                            .widthIn(max = 420.dp),
+                                            .widthIn(max = 420.dp)
+                                            .clearAndSetSemantics { },
                                         shape = RoundedCornerShape(20.dp),
                                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
                                         contentColor = MaterialTheme.colorScheme.onSurface
