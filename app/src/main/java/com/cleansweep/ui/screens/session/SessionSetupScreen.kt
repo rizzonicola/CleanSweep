@@ -35,6 +35,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -48,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -64,6 +67,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.cleansweep.R
 import com.cleansweep.domain.model.FolderDetails
+import com.cleansweep.domain.session.MediaTypeFilter
 import com.cleansweep.domain.session.SessionMode
 import com.cleansweep.ui.components.AppDialog
 import com.cleansweep.ui.components.AppDropdownMenu
@@ -106,8 +110,50 @@ fun SessionSetupScreen(
         viewModel.exitContextualSelectionMode()
     }
 
-    BackHandler(enabled = uiState.searchQuery.isNotEmpty() && !uiState.isContextualSelectionMode) {
+    BackHandler(
+        enabled = uiState.sessionMode == SessionMode.FOLDER &&
+            uiState.searchQuery.isNotEmpty() && !uiState.isContextualSelectionMode
+    ) {
         viewModel.updateSearchQuery("")
+    }
+
+    // Back clears an active month search instead of leaving the screen,
+    // mirroring the folder search above.
+    BackHandler(
+        enabled = uiState.sessionMode == SessionMode.MONTH &&
+            uiState.monthSearchQuery.isNotEmpty() && !uiState.isContextualSelectionMode
+    ) {
+        viewModel.updateMonthSearchQuery("")
+    }
+
+    // Home visibility drives regroup gating in the ViewModel: while
+    // the swiper/settings cover home, progress changes only mark the
+    // month list dirty and regroup once on return.
+    DisposableEffect(viewModel) {
+        viewModel.onHomeVisible()
+        onDispose { viewModel.onHomeHidden() }
+    }
+
+    // Month search in the app locale (not the system one), memoised so
+    // filtering/formatter allocation do not run on every recomposition.
+    // Accent-insensitive: "decembre" matches "décembre".
+    val appLocale = rememberAppLocale()
+    val monthFormatter = remember(appLocale) { monthYearFormatter(appLocale) }
+    val visibleMonthSessions = remember(
+        uiState.monthSessions, uiState.monthSearchQuery, appLocale, monthFormatter
+    ) {
+        val query = normalizeForMonthSearch(uiState.monthSearchQuery.trim())
+        if (query.isEmpty()) {
+            uiState.monthSessions
+        } else {
+            uiState.monthSessions.filter { session ->
+                session.month.toString().contains(query) ||
+                    normalizeForMonthSearch(session.month.month.name).contains(query) ||
+                    normalizeForMonthSearch(
+                        session.month.format(monthFormatter)
+                    ).contains(query)
+            }
+        }
     }
 
     // Handle toast messages
@@ -115,6 +161,16 @@ fun SessionSetupScreen(
         uiState.toastMessage?.let {
             Toast.makeText(context, it, Toast.LENGTH_LONG).show()
             viewModel.toastMessageShown()
+        }
+    }
+
+    // Pending-persist failure (RR3): toast on return to home while a
+    // month's write is still failed (e.g. its exit flush timed out
+    // after navigation); it clears only when that month writes OK.
+    val monthPersistFailedMessage = stringResource(R.string.month_pending_persist_failed)
+    LaunchedEffect(uiState.monthPersistFailed) {
+        if (uiState.monthPersistFailed) {
+            Toast.makeText(context, monthPersistFailedMessage, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -318,50 +374,54 @@ fun SessionSetupScreen(
             .fillMaxSize()
             .padding(paddingValues)) {
             val isMonthMode = uiState.sessionMode == SessionMode.MONTH
-            TextField(
-                value = if (isMonthMode) uiState.monthSearchQuery else uiState.searchQuery,
-                onValueChange = {
+            // Hierarchy: mode switch first (it decides what is listed),
+            // then search within that mode, then the quieter month
+            // filter/sort controls.
+            SelectModeChips(
+                mode = uiState.sessionMode,
+                onModeChange = viewModel::setSessionMode
+            )
+            HomeSearchPill(
+                query = if (isMonthMode) uiState.monthSearchQuery else uiState.searchQuery,
+                hintRes = if (isMonthMode) R.string.month_search_hint else R.string.folder_search_hint,
+                onQueryChange = {
                     if (isMonthMode) viewModel.updateMonthSearchQuery(it)
                     else viewModel.updateSearchQuery(it)
                 },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focusRequester),
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(
-                    onSearch = {
-                        keyboardController?.hide()
-                        focusManager.clearFocus()
-                    }
-                ),
-                leadingIcon = { Icon(AppIcons.Filled.Search, contentDescription = stringResource(R.string.search_hint)) },
-                trailingIcon = if ((if (isMonthMode) uiState.monthSearchQuery else uiState.searchQuery).isNotEmpty()) {
-                    {
-                        IconButton(onClick = {
-                            if (isMonthMode) viewModel.updateMonthSearchQuery("")
-                            else viewModel.updateSearchQuery("")
-                        }) {
-                            Icon(AppIcons.Filled.Clear, contentDescription = stringResource(R.string.clear_search))
-                        }
-                    }
-                } else null
-            )
-            SelectModeChips(
-                mode = uiState.sessionMode,
-                onModeChange = viewModel::setSessionMode,
-                filter = uiState.mediaTypeFilter,
-                onFilterChange = viewModel::setMediaTypeFilter,
-                sort = uiState.monthSort,
-                onSortChange = viewModel::setMonthSort
+                onClear = {
+                    if (isMonthMode) viewModel.updateMonthSearchQuery("")
+                    else viewModel.updateSearchQuery("")
+                },
+                focusRequester = focusRequester,
+                onSearchAction = {
+                    keyboardController?.hide()
+                    focusManager.clearFocus()
+                }
             )
             if (isMonthMode) {
+                MonthSecondaryControls(
+                    filter = uiState.mediaTypeFilter,
+                    onFilterChange = viewModel::setMediaTypeFilter,
+                    sort = uiState.monthSort,
+                    onSortChange = viewModel::setMonthSort
+                )
+            }
+            if (isMonthMode) {
                 MonthBucketList(
-                    months = viewModel.visibleMonthSessions(),
+                    months = visibleMonthSessions,
                     isLoading = uiState.isLoadingMonths,
                     onMonthSelected = { session ->
                         val bucketIds = viewModel.startMonthSession(session)
                         if (bucketIds.isNotEmpty()) onStartSession(bucketIds)
+                    },
+                    filter = uiState.mediaTypeFilter,
+                    searchQuery = uiState.monthSearchQuery,
+                    hasMonthMedia = uiState.hasMonthMedia,
+                    onClearSearch = { viewModel.updateMonthSearchQuery("") },
+                    onClearFilter = {
+                        viewModel.setMediaTypeFilter(
+                            MediaTypeFilter.ALL
+                        )
                     }
                 )
             } else PullToRefreshBox(
@@ -444,16 +504,16 @@ fun SessionSetupScreen(
                                     top = 8.dp,
                                     bottom = 96.dp
                                 ),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 uiState.folderCategories.forEach { category ->
                                     if (category.folders.isNotEmpty()) {
                                         item {
                                             Text(
                                                 text = category.name,
-                                                style = MaterialTheme.typography.titleMedium,
+                                                style = MaterialTheme.typography.labelLarge,
                                                 color = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.padding(top = 8.dp, bottom = 8.dp)
+                                                modifier = Modifier.padding(top = 16.dp, bottom = 8.dp)
                                             )
                                         }
                                         items(category.folders, key = { it.path }) { folder ->
@@ -518,7 +578,7 @@ private fun EmptyStateMessage(modifier: Modifier = Modifier) {
                 imageVector = AppIcons.Filled.PhotoLibrary,
                 contentDescription = null,
                 modifier = Modifier.size(64.dp),
-                tint = MaterialTheme.colorScheme.surfaceVariant
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
             )
             Text(
                 text = stringResource(R.string.no_media_folders_found),
@@ -551,7 +611,7 @@ private fun NoSearchResultsMessage(searchQuery: String, modifier: Modifier = Mod
                 imageVector = AppIcons.Filled.SearchOff,
                 contentDescription = null,
                 modifier = Modifier.size(64.dp),
-                tint = MaterialTheme.colorScheme.surfaceVariant
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
             )
             Text(
                 text = stringResource(R.string.no_results_found),
@@ -569,6 +629,81 @@ private fun NoSearchResultsMessage(searchQuery: String, modifier: Modifier = Mod
 }
 
 
+/**
+ * Pill search field shared by both home modes. The hint names the mode
+ * being searched; focus is visible through the primary border and icon,
+ * not colour alone (the border also thickens via the outlined field).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeSearchPill(
+    query: String,
+    hintRes: Int,
+    onQueryChange: (String) -> Unit,
+    onClear: () -> Unit,
+    focusRequester: FocusRequester,
+    onSearchAction: () -> Unit
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .heightIn(min = 56.dp)
+            .focusRequester(focusRequester)
+            .onFocusChanged { isFocused = it.isFocused },
+        singleLine = true,
+        shape = CircleShape,
+        placeholder = {
+            Text(
+                text = stringResource(hintRes),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        },
+        leadingIcon = {
+            Icon(
+                AppIcons.Filled.Search,
+                contentDescription = stringResource(hintRes),
+                tint = if (isFocused) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        },
+        trailingIcon = if (query.isNotEmpty()) {
+            {
+                IconButton(onClick = onClear) {
+                    Icon(
+                        AppIcons.Filled.Clear,
+                        contentDescription = stringResource(R.string.clear_search),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else null,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { onSearchAction() }),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+            cursorColor = MaterialTheme.colorScheme.primary
+        )
+    )
+}
+
+/**
+ * Slim top bar: the mode title is the only primary element. Settings stays
+ * visible (frequent); duplicates/storage/trash and the folder sort are
+ * secondary and live in the overflow menu with text labels instead of
+ * competing as five unlabelled icons. Folder sort only applies in folder
+ * mode (month order has its own secondary control), so it is only offered
+ * there.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DefaultTopAppBar(
@@ -579,113 +714,115 @@ private fun DefaultTopAppBar(
     onNavigateToTrash: () -> Unit = {},
     onNavigateToStorage: () -> Unit = {}
 ) {
+    val isMonthMode = uiState.sessionMode == SessionMode.MONTH
     TopAppBar(
-        title = { Text(stringResource(R.string.select_folders_title)) },
+        title = {
+            Text(
+                text = stringResource(
+                    if (isMonthMode) R.string.home_title_months else R.string.home_title_folders
+                ),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
         actions = {
-            var showSortMenu by remember { mutableStateOf(false) }
-
-            TooltipBox(
-                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(positioning = TooltipAnchorPosition.Above),
-                tooltip = { PlainTooltip { Text(stringResource(R.string.find_duplicates)) } },
-                state = rememberTooltipState()
-            ) {
-                IconButton(onClick = onNavigateToDuplicates) {
-                    Icon(AppIcons.Filled.ControlPointDuplicate, contentDescription = stringResource(R.string.find_duplicates))
-                }
-            }
-
-            Box {
-                TooltipBox(
-                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(positioning = TooltipAnchorPosition.Above),
-                    tooltip = { PlainTooltip { Text(stringResource(R.string.sort)) } },
-                    state = rememberTooltipState()
-                ) {
-                    IconButton(onClick = { showSortMenu = true }) {
-                        Icon(AppIcons.AutoMirrored.Filled.Sort, contentDescription = stringResource(R.string.sort))
-                    }
-                }
-                DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.sort_name_az)) },
-                        onClick = {
-                            onSortOptionChange(FolderSortOption.ALPHABETICAL_ASC)
-                            showSortMenu = false
-                        },
-                        leadingIcon = {
-                            if (uiState.currentSortOption == FolderSortOption.ALPHABETICAL_ASC) Icon(AppIcons.Filled.Check, null)
-                        })
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.sort_name_za)) },
-                        onClick = {
-                            onSortOptionChange(FolderSortOption.ALPHABETICAL_DESC)
-                            showSortMenu = false
-                        },
-                        leadingIcon = {
-                            if (uiState.currentSortOption == FolderSortOption.ALPHABETICAL_DESC) Icon(AppIcons.Filled.Check, null)
-                        })
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.sort_size_largest)) },
-                        onClick = {
-                            onSortOptionChange(FolderSortOption.SIZE_DESC)
-                            showSortMenu = false
-                        },
-                        leadingIcon = {
-                            if (uiState.currentSortOption == FolderSortOption.SIZE_DESC) Icon(AppIcons.Filled.Check, null)
-                        })
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.sort_size_smallest)) },
-                        onClick = {
-                            onSortOptionChange(FolderSortOption.SIZE_ASC)
-                            showSortMenu = false
-                        },
-                        leadingIcon = {
-                            if (uiState.currentSortOption == FolderSortOption.SIZE_ASC) Icon(AppIcons.Filled.Check, null)
-                        })
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.sort_count_most)) },
-                        onClick = {
-                            onSortOptionChange(FolderSortOption.ITEM_COUNT_DESC)
-                            showSortMenu = false
-                        },
-                        leadingIcon = {
-                            if (uiState.currentSortOption == FolderSortOption.ITEM_COUNT_DESC) Icon(AppIcons.Filled.Check, null)
-                        })
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.sort_count_fewest)) },
-                        onClick = {
-                            onSortOptionChange(FolderSortOption.ITEM_COUNT_ASC)
-                            showSortMenu = false
-                        },
-                        leadingIcon = {
-                            if (uiState.currentSortOption == FolderSortOption.ITEM_COUNT_ASC) Icon(AppIcons.Filled.Check, null)
-                        })
-                }
-            }
-            TooltipBox(
-                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(positioning = TooltipAnchorPosition.Above),
-                tooltip = { PlainTooltip { Text(stringResource(R.string.bonifica_storage_title)) } },
-                state = rememberTooltipState()
-            ) {
-                IconButton(onClick = onNavigateToStorage) {
-                    Icon(AppIcons.Filled.Storage, contentDescription = stringResource(R.string.bonifica_storage_open))
-                }
-            }
-            TooltipBox(
-                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(positioning = TooltipAnchorPosition.Above),
-                tooltip = { PlainTooltip { Text(stringResource(R.string.bonifica_trash_title)) } },
-                state = rememberTooltipState()
-            ) {
-                IconButton(onClick = onNavigateToTrash) {
-                    Icon(AppIcons.Filled.DeleteOutline, contentDescription = stringResource(R.string.bonifica_trash_open))
-                }
-            }
+            var showOverflowMenu by remember { mutableStateOf(false) }
             TooltipBox(
                 positionProvider = TooltipDefaults.rememberTooltipPositionProvider(positioning = TooltipAnchorPosition.Above),
                 tooltip = { PlainTooltip { Text(stringResource(R.string.settings)) } },
                 state = rememberTooltipState()
             ) {
                 IconButton(onClick = onNavigateToSettings) {
-                    Icon(AppIcons.Filled.Settings, contentDescription = stringResource(R.string.settings))
+                    Icon(
+                        AppIcons.Filled.Settings,
+                        contentDescription = stringResource(R.string.settings),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Box {
+                TooltipBox(
+                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(positioning = TooltipAnchorPosition.Above),
+                    tooltip = { PlainTooltip { Text(stringResource(R.string.more_options)) } },
+                    state = rememberTooltipState()
+                ) {
+                    IconButton(onClick = { showOverflowMenu = true }) {
+                        Icon(
+                            AppIcons.Filled.MoreVert,
+                            contentDescription = stringResource(R.string.more_options),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                DropdownMenu(
+                    expanded = showOverflowMenu,
+                    onDismissRequest = { showOverflowMenu = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.find_duplicates)) },
+                        onClick = {
+                            showOverflowMenu = false
+                            onNavigateToDuplicates()
+                        },
+                        leadingIcon = { Icon(AppIcons.Filled.ControlPointDuplicate, null) },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.bonifica_storage_title)) },
+                        onClick = {
+                            showOverflowMenu = false
+                            onNavigateToStorage()
+                        },
+                        leadingIcon = { Icon(AppIcons.Filled.Storage, null) },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.bonifica_trash_title)) },
+                        onClick = {
+                            showOverflowMenu = false
+                            onNavigateToTrash()
+                        },
+                        leadingIcon = { Icon(AppIcons.Filled.DeleteOutline, null) },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    )
+                    if (!isMonthMode) {
+                        HorizontalDivider()
+                        val sortOptions = listOf(
+                            FolderSortOption.ALPHABETICAL_ASC to R.string.sort_name_az,
+                            FolderSortOption.ALPHABETICAL_DESC to R.string.sort_name_za,
+                            FolderSortOption.SIZE_DESC to R.string.sort_size_largest,
+                            FolderSortOption.SIZE_ASC to R.string.sort_size_smallest,
+                            FolderSortOption.ITEM_COUNT_DESC to R.string.sort_count_most,
+                            FolderSortOption.ITEM_COUNT_ASC to R.string.sort_count_fewest
+                        )
+                        sortOptions.forEach { (option, labelRes) ->
+                            val isCurrent = uiState.currentSortOption == option
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = stringResource(labelRes),
+                                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (isCurrent) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                onClick = {
+                                    onSortOptionChange(option)
+                                    showOverflowMenu = false
+                                },
+                                leadingIcon = {
+                                    if (isCurrent) {
+                                        Icon(AppIcons.Filled.Check, null)
+                                    } else {
+                                        Icon(AppIcons.AutoMirrored.Filled.Sort, null)
+                                    }
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -790,6 +927,7 @@ private fun EnhancedFolderItem(
 
     Card(
         colors = cardColors,
+        shape = RoundedCornerShape(20.dp),
         modifier = modifier
             .combinedClickable(
                 interactionSource = interactionSource,
@@ -798,19 +936,39 @@ private fun EnhancedFolderItem(
                 onLongClick = { if (!isContextualMode) onLongPress() }
             )
             .border(
-                width = if (LocalAppTheme.current == AppTheme.AMOLED) 1.dp else 0.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
-                shape = CardDefaults.shape
+                width = when {
+                    isSelected -> 1.5.dp
+                    LocalAppTheme.current == AppTheme.AMOLED -> 1.dp
+                    else -> 0.dp
+                },
+                color = if (isSelected) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                } else {
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+                },
+                shape = RoundedCornerShape(20.dp)
             )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 56.dp)
-                .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                .defaultMinSize(minHeight = 64.dp)
+                .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box {
+            Box(
+                modifier = Modifier.size(44.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    },
+                    modifier = Modifier.size(44.dp)
+                ) {}
                 Icon(
                     imageVector = AppIcons.Filled.Folder,
                     contentDescription = stringResource(R.string.cd_folder),
@@ -825,15 +983,21 @@ private fun EnhancedFolderItem(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .offset(x = (-3).dp, y = 5.dp)
+                            .offset(x = (-7).dp, y = (-7).dp)
                     )
                 }
             }
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(12.dp))
             Column(
                 modifier = Modifier.weight(1f)
             ) {
-                Text(text = folder.name, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text = folder.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
                 Text(
                     text = pluralStringResource(R.plurals.folder_item_desc, folder.itemCount, folder.itemCount, formatFileSize(folder.totalSize)),
                     style = MaterialTheme.typography.bodySmall,
@@ -841,10 +1005,10 @@ private fun EnhancedFolderItem(
                 )
             }
             if (isFavorite) {
-                Icon(imageVector = AppIcons.Filled.Star, contentDescription = stringResource(R.string.favorite), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 4.dp))
+                Icon(imageVector = AppIcons.Filled.Star, contentDescription = stringResource(R.string.favorite), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 2.dp).size(18.dp))
             }
             if (isRecursiveRoot) {
-                Icon(imageVector = AppIcons.Filled.AccountTree, contentDescription = stringResource(R.string.includes_subfolders), tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f), modifier = Modifier.padding(horizontal = 4.dp))
+                Icon(imageVector = AppIcons.Filled.AccountTree, contentDescription = stringResource(R.string.includes_subfolders), tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f), modifier = Modifier.padding(horizontal = 2.dp).size(18.dp))
             }
 
             if (!isContextualMode) {

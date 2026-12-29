@@ -18,4 +18,5 @@
     <string name="new_folder_name">New folder name</string>
     <string name="import_entries_truncated">Only the first %1$d entries were imported.</string>
     <string name="too_many_folders_selected">Select at most %1$d folders per session.</string>
+    <string name="language_french">Français</string>
 </resources>

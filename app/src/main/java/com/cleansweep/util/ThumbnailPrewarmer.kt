@@ -28,7 +28,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -42,6 +44,14 @@ class ThumbnailPrewarmer @Inject constructor(
     private val contentResolver = context.contentResolver
     private val logTag ="ThumbnailPrewarmer"
 
+    // One prewarm at a time process-wide (C2): a folder session and
+    // the proactive worker (or two sessions) must not run concurrent
+    // MediaStore scans + thumbnail bursts against each other. The
+    // swiper additionally coalesces its per-batch calls into one
+    // queue, so this mutex is the cross-caller safety net, not the
+    // session's queue.
+    private val prewarmMutex = Mutex()
+
     /**
      * A robust, multi-step process to ensure newly discovered media files are fully indexed
      * in the MediaStore, including their crucial thumbnails.
@@ -54,6 +64,10 @@ class ThumbnailPrewarmer @Inject constructor(
         if (filePaths.isEmpty()) {
             return
         }
+        prewarmMutex.withLock { prewarmLocked(filePaths) }
+    }
+
+    private suspend fun prewarmLocked(filePaths: List<String>) {
         // Bounded per call: an unbounded list meant an unbounded scan +
         // thumbnail generation burst. Leftovers stay unindexed and are
         // picked up by the next scheduled run.

@@ -14,6 +14,8 @@ import com.cleansweep.domain.session.MediaTypeFilter
 import com.cleansweep.domain.session.MonthSessionStore
 import com.cleansweep.domain.session.MonthSessions
 import com.cleansweep.domain.session.MonthSort
+import com.cleansweep.domain.session.MonthStatus
+import com.cleansweep.ui.screens.session.normalizeForMonthSearch
 import com.cleansweep.ui.screens.swiper.PendingChange
 import com.cleansweep.ui.screens.swiper.SwiperAction
 import org.junit.After
@@ -49,6 +51,7 @@ class MonthSessionsRedesignTest {
     @After
     fun tearDown() {
         MonthSessionStore.clear()
+        MonthSessionStore.clearMissingItems()
     }
 
     // ---- MonthSessions.group: ordinamento ----
@@ -127,13 +130,13 @@ class MonthSessionsRedesignTest {
         assertEquals(4, partial.totalCount)
         assertEquals(2, partial.reviewedCount)
         assertEquals(2, partial.remainingCount)
-        assertFalse(partial.isComplete)
+        assertFalse(partial.status == MonthStatus.COMPLETE)
 
         val done = MonthSessions.group(
             items, reviewedIds = items.map { it.id }.toSet(), zone = UTC
         ).single()
         assertEquals(0, done.remainingCount)
-        assertTrue(done.isComplete)
+        assertTrue(done.status == MonthStatus.COMPLETE)
     }
 
     @Test
@@ -157,7 +160,7 @@ class MonthSessionsRedesignTest {
         val b = item("/dcim/b.jpg", "2026-12-02T12:00:00Z")
         val token = MonthSessionStore.set(listOf(a, b, a))
         assertEquals(token, MonthSessionStore.snapshot?.token)
-        assertEquals(listOf("/dcim/a.jpg", "/dcim/b.jpg"), MonthSessionStore.orderedItemIds)
+        assertEquals(listOf("/dcim/a.jpg", "/dcim/b.jpg"), MonthSessionStore.snapshot!!.items.map { it.id })
     }
 
     @Test
@@ -166,8 +169,9 @@ class MonthSessionsRedesignTest {
         // startFolderSession() chiama clear(): la sessione cartella successiva
         // non deve essere filtrata agli id del mese.
         MonthSessionStore.clear()
+        MonthSessionStore.clearMissingItems()
         assertNull(MonthSessionStore.snapshot)
-        assertTrue(MonthSessionStore.orderedItemIds.isEmpty())
+        assertTrue((MonthSessionStore.snapshot?.items ?: emptyList()).isEmpty())
     }
 
     @Test
@@ -176,7 +180,7 @@ class MonthSessionsRedesignTest {
         val tokenB = MonthSessionStore.set(listOf(item("/dcim/b.jpg", "2026-11-01T12:00:00Z")))
         assertNotEquals(tokenA, tokenB)
         assertEquals(tokenB, MonthSessionStore.snapshot?.token)
-        assertEquals(listOf("/dcim/b.jpg"), MonthSessionStore.orderedItemIds)
+        assertEquals(listOf("/dcim/b.jpg"), MonthSessionStore.snapshot!!.items.map { it.id })
         // Un swiper ripristinato con tokenA non corrisponde piu': fail-safe.
         assertNotEquals(tokenA, MonthSessionStore.snapshot?.token)
     }
@@ -252,6 +256,86 @@ class MonthSessionsRedesignTest {
         val method = clazz.declaredMethods.single { it.name == name }
         method.isAccessible = true
         return method.invoke(null, *args)
+    }
+
+
+    // ---- Batch 2: token idempotente, scope, missing, deriveView ----
+
+    @Test
+    fun `doppio tap stesso mese non cambia token`() {
+        val a = item("/dcim/a.jpg", "2026-12-01T12:00:00Z")
+        val b = item("/dcim/b.jpg", "2026-12-02T12:00:00Z")
+        val session = MonthSessions.group(listOf(a, b), zone = UTC).single()
+        val token1 = MonthSessionStore.set(session)
+        val token2 = MonthSessionStore.set(session)
+        assertEquals(token1, token2)
+        // Item diversi (mese cambiato sotto) = nuovo hand-off.
+        val other = MonthSessions.group(listOf(a), zone = UTC).single()
+        assertNotEquals(token1, MonthSessionStore.set(other))
+    }
+
+    @Test
+    fun `redo token fresco e filtro ereditato`() {
+        val a = item("/dcim/a.jpg", "2026-12-01T12:00:00Z")
+        val session = MonthSessions.group(
+            listOf(a), filter = MediaTypeFilter.IMAGES, zone = UTC
+        ).single()
+        assertEquals(MediaTypeFilter.IMAGES, session.filter)
+        val token1 = MonthSessionStore.set(session)
+        // Redo: set(items, month) senza filtro dichiarato.
+        val token2 = MonthSessionStore.set(listOf(a), YearMonth.of(2026, 12))
+        assertNotEquals(token1, token2)
+        assertEquals(MediaTypeFilter.IMAGES, MonthSessionStore.snapshot!!.filter)
+    }
+
+    @Test
+    fun `missing validati esclusi da hand-off e redo`() {
+        val ghost = item("/dcim/ghost.jpg", "2026-12-01T12:00:00Z")
+        val real = item("/dcim/real.jpg", "2026-12-02T12:00:00Z")
+        MonthSessionStore.markMissing(listOf(ghost.id))
+        MonthSessionStore.set(listOf(ghost, real), YearMonth.of(2026, 12))
+        assertEquals(
+            listOf(real.id),
+            MonthSessionStore.snapshot!!.items.map { it.id }
+        )
+    }
+
+    @Test
+    fun `deriveView filtro sort e conteggi senza regroup`() {
+        val imgDec = item("/dcim/a.jpg", "2026-12-01T12:00:00Z")
+        val vidDec = item("/movies/b.mp4", "2026-12-02T12:00:00Z", isVideo = true)
+        val vidNov = item("/movies/c.mp4", "2026-11-02T12:00:00Z", isVideo = true)
+        val base = MonthSessions.group(listOf(imgDec, vidDec, vidNov), zone = UTC)
+        assertEquals(listOf("/dcim", "/movies"), base.first().bucketIds)
+
+        val images = MonthSessions.deriveView(
+            base, MediaTypeFilter.IMAGES, MonthSort.NEWEST_FIRST,
+            reviewedIds = setOf(imgDec.id), pendingIds = emptySet()
+        )
+        // Novembre ha solo video: sparisce dalla vista immagini.
+        assertEquals(1, images.size)
+        assertEquals(MediaTypeFilter.IMAGES, images.single().filter)
+        assertEquals(listOf("/dcim"), images.single().bucketIds)
+        assertEquals(MonthStatus.COMPLETE, images.single().status)
+
+        val oldest = MonthSessions.deriveView(
+            base, MediaTypeFilter.ALL, MonthSort.OLDEST_FIRST,
+            reviewedIds = emptySet(), pendingIds = setOf(vidNov.id)
+        )
+        assertEquals(
+            listOf(YearMonth.of(2026, 11), YearMonth.of(2026, 12)),
+            oldest.map { it.month }
+        )
+        assertEquals(1, oldest.first().pendingCount)
+        assertEquals(base.first().bucketIds, oldest.last().bucketIds)
+    }
+
+    @Test
+    fun `ricerca mesi accent-insensitive`() {
+        assertEquals("decembre 2026", normalizeForMonthSearch("Décembre 2026"))
+        assertEquals("aout", normalizeForMonthSearch("août"))
+        assertEquals("citta", normalizeForMonthSearch("Città"))
+        assertEquals("oeuvre", normalizeForMonthSearch("œuvre"))
     }
 
     private fun item(

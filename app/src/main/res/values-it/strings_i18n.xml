@@ -18,4 +18,5 @@
     <string name="new_folder_name">Nuovo nome cartella</string>
     <string name="import_entries_truncated">Sono state importate solo le prime %1$d voci.</string>
     <string name="too_many_folders_selected">Seleziona al massimo %1$d cartelle per sessione.</string>
+    <string name="language_french">Français</string>
 </resources>

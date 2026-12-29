@@ -294,13 +294,35 @@ class FileOperationsHelper @Inject constructor(
                 rimuoviParziale(destinazioneFinale)
                 return@withContext Result.failure(IOException("JPEG encoding failed"))
             }
-            // Verifica completa, non solo bounds: decodifica intera con
-            // dimensioni uguali al frame. Un JPEG troncato oltre l'header
-            // non passa, quindi l'originale non viene mai cestinato.
-            val decodificata = BitmapFactory.decodeFile(destinazioneFinale.absolutePath)
+            // Verifica senza tenere due bitmap full-res insieme (C1):
+            // dimensioni del frame catturate, frame rilasciato, poi
+            // bounds + marcatore EOI finale + decode campionato
+            // (<=1024px sul lato lungo). L'EOI è ciò che un JPEG
+            // troncato oltre l'header non ha; il decode campionato
+            // percorre comunque i dati di scansione. Un output non
+            // valido non passa, quindi l'originale non viene mai
+            // cestinato su una conversione non verificata.
+            val frameWidth = frame.width
+            val frameHeight = frame.height
+            if (!frame.isRecycled) frame.recycle()
+            bitmap = null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(destinazioneFinale.absolutePath, bounds)
+            var sampleSize = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > 1024) {
+                sampleSize *= 2
+            }
+            val decodificata = if (bounds.outWidth == frameWidth && bounds.outHeight == frameHeight) {
+                BitmapFactory.decodeFile(
+                    destinazioneFinale.absolutePath,
+                    BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                )
+            } else {
+                null
+            }
             val valida = decodificata != null &&
-                decodificata.width == frame.width &&
-                decodificata.height == frame.height
+                bounds.outMimeType == "image/jpeg" &&
+                haMarcatoreEoi(destinazioneFinale)
             decodificata?.let { if (!it.isRecycled) it.recycle() }
             if (!valida) {
                 rimuoviParziale(destinazioneFinale)
@@ -352,6 +374,26 @@ class FileOperationsHelper @Inject constructor(
             Modo.Cestino(Origine.SWIPER)
         ).first()
         return Result.success(Pair(nuovoItem, esito))
+    }
+
+    /**
+     * True se il file termina col marcatore JPEG EOI (FF D9): un JPEG
+     * troncato durante la scrittura non lo ha. Lettura di 2 byte, in
+     * sostituzione del decode full-res di verifica (C1).
+     */
+    private fun haMarcatoreEoi(file: File): Boolean = try {
+        java.io.RandomAccessFile(file, "r").use { raf ->
+            if (raf.length() < 2) {
+                false
+            } else {
+                raf.seek(raf.length() - 2)
+                raf.read() == 0xFF && raf.read() == 0xD9
+            }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        false
     }
 
     /** Rimozione di un parziale creato da noi nella stessa cartella sorgente. */

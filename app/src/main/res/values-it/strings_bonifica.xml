@@ -1,9 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="bonifica_trash_title">Cestino</string>
-    <string name="bonifica_trash_open">Apri cestino</string>
     <string name="bonifica_storage_title">Archiviazione</string>
-    <string name="bonifica_storage_open">Apri analisi archiviazione</string>
     <string name="bonifica_back">Indietro</string>
     <string name="bonifica_trash_empty">Il cestino è vuoto</string>
     <string name="bonifica_trash_empty_hint">I file rimossi passano prima da qui e possono essere ripristinati.</string>

@@ -23,6 +23,7 @@ import com.cleansweep.data.repository.AppLocale
 import com.cleansweep.data.repository.PreferencesRepository
 import com.cleansweep.domain.bus.AppLifecycleEventBus
 import com.cleansweep.domain.repository.MediaRepository
+import com.cleansweep.ui.theme.AppColorTheme
 import com.cleansweep.ui.theme.AppTheme
 import com.cleansweep.ui.theme.predefinedAccentColors
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -65,6 +66,13 @@ class MainViewModel @Inject constructor(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
             initialValue = null
+        )
+
+    val colorTheme: StateFlow<AppColorTheme> = preferencesRepository.colorThemeFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = AppColorTheme.CLASSIC
         )
 
     val useDynamicColors: StateFlow<Boolean> = preferencesRepository.useDynamicColorsFlow

@@ -50,14 +50,14 @@
     <string name="filename_copied">Nome file copiato!</string>
     <string name="folder_renamed_success">Cartella rinominata con successo.</string>
     <plurals name="files_deleted_success">
-        <item quantity="one">1 file spostato nel cestino.</item>
+        <item quantity="one">%1$d file spostato nel cestino.</item>
         <item quantity="many">%1$d file spostati nel cestino.</item>
         <item quantity="other">%1$d file spostati nel cestino.</item>
     </plurals>
     <string name="could_not_delete_all">Errore: impossibile spostare tutti i file selezionati nel cestino.</string>
     <string name="no_files_found_on_disk">Nessun file selezionato trovato sul disco. Potrebbero essere stati eliminati esternamente.</string>
     <plurals name="files_not_found_deleting_remaining">
-        <item quantity="one">1 file non trovato e verrà saltato.</item>
+        <item quantity="one">%1$d file non trovato e verrà saltato.</item>
         <item quantity="many">%1$d file non trovati e verranno saltati.</item>
         <item quantity="other">%1$d file non trovati e verranno saltati.</item>
     </plurals>
@@ -69,7 +69,6 @@
     <string name="export_filename_default">preferiti_destinazione.json</string>
 
     <!-- Session Setup Screen -->
-    <string name="select_folders_title">Seleziona Cartelle</string>
     <string name="start_session">Avvia Sessione</string>
     <string name="search_hint">Cerca</string>
     <string name="clear_search">Cancella ricerca</string>
@@ -89,7 +88,7 @@
     <string name="sort_count_most">Numero elementi (Più numerosi prima)</string>
     <string name="sort_count_fewest">Numero elementi (Meno numerosi prima)</string>
     <plurals name="context_selected_count">
-        <item quantity="one">1 Selezionato</item>
+        <item quantity="one">%1$d Selezionato</item>
         <item quantity="many">%1$d Selezionati</item>
         <item quantity="other">%1$d Selezionati</item>
     </plurals>
@@ -102,12 +101,12 @@
     <string name="mark_sorted_body_single">Sei sicuro di voler nascondere definitivamente \'%1$s\' da questa lista? Questa cartella non verrà mostrata qui anche se aggiungi nuovi media. Puoi reimpostare questa opzione nelle impostazioni.</string>
     <string name="mark_sorted_body_recursive">Sei sicuro di voler nascondere definitivamente \'%1$s\' e le sue sottocartelle da questa lista? Queste cartelle non verranno mostrate qui anche se aggiungi nuovi media. Puoi reimpostare questa opzione nelle impostazioni.</string>
     <plurals name="mark_sorted_title_multiple">
-        <item quantity="one">Segnare 1 Cartella come Ordinata?</item>
+        <item quantity="one">Segnare %1$d Cartella come Ordinata?</item>
         <item quantity="many">Segnare %1$d Cartelle come Ordinate?</item>
         <item quantity="other">Segnare %1$d Cartelle come Ordinate?</item>
     </plurals>
     <plurals name="mark_sorted_body_multiple">
-        <item quantity="one">Sei sicuro di voler nascondere definitivamente questa cartella (incluse eventuali sottocartelle selezionate) da questa lista? Puoi reimpostare questa opzione nelle impostazioni.</item>
+        <item quantity="one">Sei sicuro di voler nascondere definitivamente %1$d cartella (incluse eventuali sottocartelle selezionate) da questa lista? Puoi reimpostare questa opzione nelle impostazioni.</item>
         <item quantity="many">Sei sicuro di voler nascondere definitivamente queste %1$d cartelle (incluse eventuali sottocartelle selezionate) da questa lista? Puoi reimpostare questa opzione nelle impostazioni.</item>
         <item quantity="other">Sei sicuro di voler nascondere definitivamente queste %1$d cartelle (incluse eventuali sottocartelle selezionate) da questa lista? Puoi reimpostare questa opzione nelle impostazioni.</item>
     </plurals>
@@ -115,7 +114,7 @@
     <string name="search_destination_label">Cerca o seleziona destinazione</string>
     <string name="move_action">Sposta</string>
     <plurals name="folder_item_desc">
-        <item quantity="one">1 elemento · %2$s</item>
+        <item quantity="one">%1$d elemento · %2$s</item>
         <item quantity="many">%1$d elementi · %2$s</item>
         <item quantity="other">%1$d elementi · %2$s</item>
     </plurals>
@@ -161,13 +160,13 @@
     <string name="could_not_find_parent">Impossibile trovare la cartella principale.</string>
     <string name="refreshed_external_changes">Aggiornato per tenere conto delle modifiche ai file esterni.</string>
     <plurals name="target_favorite_removed_toast">
-        <item quantity="one">1 preferito di destinazione rimosso perché non esiste più.</item>
+        <item quantity="one">%1$d preferito di destinazione rimosso perché non esiste più.</item>
         <item quantity="many">%1$d preferiti di destinazione rimossi perché non esistono più.</item>
         <item quantity="other">%1$d preferiti di destinazione rimossi perché non esistono più.</item>
     </plurals>
     <string name="target_favorite_removed_single_toast" tools:ignore="UnusedResources">1 preferito di destinazione rimosso perché non esiste più.</string>
     <plurals name="files_skipped_missing_toast">
-        <item quantity="one">1 file non trovato e verrà saltato.</item>
+        <item quantity="one">%1$d file non trovato e verrà saltato.</item>
         <item quantity="many">%1$d file non trovati e verranno saltati.</item>
         <item quantity="other">%1$d file non trovati e verranno saltati.</item>
     </plurals>
@@ -188,19 +187,19 @@
 
     <!-- Plurals -->
     <plurals name="skipped_session_items_plurals">
-        <item quantity="one">Hai saltato 1 elemento durante questa sessione.</item>
-        <item quantity="many">Hai saltato %d elementi durante questa sessione.</item>
-        <item quantity="other">Hai saltato %d elementi durante questa sessione.</item>
+        <item quantity="one">Hai saltato %1$d elemento durante questa sessione.</item>
+        <item quantity="many">Hai saltato %1$d elementi durante questa sessione.</item>
+        <item quantity="other">Hai saltato %1$d elementi durante questa sessione.</item>
     </plurals>
     <plurals name="files_selected_count_plurals">
-        <item quantity="one">1 file</item>
-        <item quantity="many">%d file</item>
-        <item quantity="other">%d file</item>
+        <item quantity="one">%1$d file</item>
+        <item quantity="many">%1$d file</item>
+        <item quantity="other">%1$d file</item>
     </plurals>
     <plurals name="unreadable_files_count_plurals">
-        <item quantity="one">1 file non leggibile</item>
-        <item quantity="many">%d file non leggibili</item>
-        <item quantity="other">%d file non leggibili</item>
+        <item quantity="one">%1$d file non leggibile</item>
+        <item quantity="many">%1$d file non leggibili</item>
+        <item quantity="other">%1$d file non leggibili</item>
     </plurals>
 
     <!-- Duplicates Screen -->
@@ -209,7 +208,7 @@
     <string name="scanning_preparing_phase">Preparazione…</string>
     <string name="scanning_cancelling_phase">Annullamento…</string>
     <plurals name="scan_result_title">
-        <item quantity="one">Risultato Scansione (1 gruppo)</item>
+        <item quantity="one">Risultato Scansione (%1$d gruppo)</item>
         <item quantity="many">Risultato Scansione (%1$d gruppi)</item>
         <item quantity="other">Risultato Scansione (%1$d gruppi)</item>
     </plurals>
@@ -224,7 +223,7 @@
     <string name="delete_all">Sposta nel Cestino</string>
     <string name="view_group_title">Visualizza Gruppo</string>
     <plurals name="view_group_items_title">
-        <item quantity="one">Visualizza Gruppo (1 elemento)</item>
+        <item quantity="one">Visualizza Gruppo (%1$d elemento)</item>
         <item quantity="many">Visualizza Gruppo (%1$d elementi)</item>
         <item quantity="other">Visualizza Gruppo (%1$d elementi)</item>
     </plurals>
@@ -241,12 +240,12 @@
     <string name="start_scan">Avvia Scansione</string>
     <string name="view_last_scan_results">Vedi Ultimi Risultati</string>
     <plurals name="scan_limited_to_folders">
-        <item quantity="one">La scansione è limitata a 1 cartella.</item>
+        <item quantity="one">La scansione è limitata a %1$d cartella.</item>
         <item quantity="many">La scansione è limitata a %1$d cartelle.</item>
         <item quantity="other">La scansione è limitata a %1$d cartelle.</item>
     </plurals>
     <plurals name="scan_ignores_folders">
-        <item quantity="one">La scansione ignorerà 1 cartella.</item>
+        <item quantity="one">La scansione ignorerà %1$d cartella.</item>
         <item quantity="many">La scansione ignorerà %1$d cartelle.</item>
         <item quantity="other">La scansione ignorerà %1$d cartelle.</item>
     </plurals>
@@ -254,7 +253,7 @@
     <string name="manage">Gestisci</string>
     <string name="no_folders_in_list">Nessuna cartella in questa lista. Tocca Gestisci per aggiungerne.</string>
     <plurals name="list_more_items_suffix">
-        <item quantity="one">• …e un altro</item>
+        <item quantity="one">• …e %1$d altro</item>
         <item quantity="many">• …e altri %1$d</item>
         <item quantity="other">• …e altri %1$d</item>
     </plurals>
@@ -273,24 +272,24 @@
     <string name="show_hidden_temp_files">Mostra file nascosti/temporanei</string>
     <string name="unknown_location">Posizione Sconosciuta</string>
     <plurals name="duplicates_found_count">
-        <item quantity="one">1 Duplicato Trovato</item>
+        <item quantity="one">%1$d Duplicato Trovato</item>
         <item quantity="many">%1$d Duplicati Trovati</item>
         <item quantity="other">%1$d Duplicati Trovati</item>
     </plurals>
     <plurals name="similar_media_found_count">
-        <item quantity="one">1 Media Simile Trovato</item>
+        <item quantity="one">%1$d Media Simile Trovato</item>
         <item quantity="many">%1$d Media Simili Trovati</item>
         <item quantity="other">%1$d Media Simili Trovati</item>
     </plurals>
     <string name="size_per_file">Dimensione per file: %1$s</string>
     <string name="total_group_size">Dimensione totale gruppo: %1$s</string>
     <plurals name="copies_count_suffix">
-        <item quantity="one">+ 1 copia</item>
+        <item quantity="one">+ %1$d copia</item>
         <item quantity="many">+ %1$d copie</item>
         <item quantity="other">+ %1$d copie</item>
     </plurals>
     <plurals name="similar_count_suffix">
-        <item quantity="one">+ 1 simile</item>
+        <item quantity="one">+ %1$d simile</item>
         <item quantity="many">+ %1$d simili</item>
         <item quantity="other">+ %1$d simili</item>
     </plurals>
@@ -317,30 +316,30 @@
     <string name="failed_refresh_folders">Impossibile aggiornare le cartelle multimediali: %1$s</string>
     <string name="folder_renamed">Cartella rinominata con successo</string>
     <plurals name="moved_files_success_msg">
-        <item quantity="one">Spostato 1 file.</item>
+        <item quantity="one">Spostato %1$d file.</item>
         <item quantity="many">Spostati %1$d file.</item>
         <item quantity="other">Spostati %1$d file.</item>
     </plurals>
     <plurals name="moved_files_failed_suffix">
-        <item quantity="one"> 1 fallito.</item>
+        <item quantity="one"> %1$d fallito.</item>
         <item quantity="many"> %1$d falliti.</item>
         <item quantity="other"> %1$d falliti.</item>
     </plurals>
     <string name="favorites_added_removed_msg" tools:ignore="PluralsCandidate">%1$d cartelle aggiunte ai preferiti, %2$d rimosse.</string>
     <plurals name="favorites_added_msg">
-        <item quantity="one">1 cartella aggiunta ai preferiti.</item>
+        <item quantity="one">%1$d cartella aggiunta ai preferiti.</item>
         <item quantity="many">%1$d cartelle aggiunte ai preferiti.</item>
         <item quantity="other">%1$d cartelle aggiunte ai preferiti.</item>
     </plurals>
     <plurals name="favorites_removed_msg">
-        <item quantity="one">1 cartella rimossa dai preferiti.</item>
+        <item quantity="one">%1$d cartella rimossa dai preferiti.</item>
         <item quantity="many">%1$d cartelle rimosse dai preferiti.</item>
         <item quantity="other">%1$d cartelle rimosse dai preferiti.</item>
     </plurals>
     <string name="no_changes_system_folders">Nessuna modifica applicata. Le cartelle di sistema non possono essere preferite.</string>
     <string name="folder_hidden_toast">Cartella nascosta.</string>
     <plurals name="folders_hidden_toast">
-        <item quantity="one">1 cartella nascosta.</item>
+        <item quantity="one">%1$d cartella nascosta.</item>
         <item quantity="many">%1$d cartelle nascoste.</item>
         <item quantity="other">%1$d cartelle nascoste.</item>
     </plurals>
@@ -396,6 +395,22 @@
 
     <!-- Theme Settings -->
     <string name="theme_title">Tema</string>
+    <string name="theme_mode_title">Luminosità</string>
+    <string name="theme_palette_desc">Scegli un tema colore. Luminosità e colori dinamici restano separati.</string>
+    <string name="theme_palette_classic">Classico</string>
+    <string name="theme_palette_classic_desc">I colori originali di CleanSweep, come prima del redesign.</string>
+    <string name="theme_palette_current">Attuale</string>
+    <string name="theme_palette_current_desc">Il look del redesign, con i colori del tuo sistema.</string>
+    <string name="theme_palette_graphite_teal">Grafite Teal</string>
+    <string name="theme_palette_graphite_teal_desc">Superfici grafite neutre con accento verde acqua.</string>
+    <string name="theme_palette_ocean">Oceano</string>
+    <string name="theme_palette_ocean_desc">Blu profondi con un accento ciano tranquillo.</string>
+    <string name="theme_palette_forest">Foresta</string>
+    <string name="theme_palette_forest_desc">Verdi muschio e foglia su superfici terrose.</string>
+    <string name="theme_palette_night_violet">Viola Notte</string>
+    <string name="theme_palette_night_violet_desc">Notti viola con accento lavanda morbido.</string>
+    <string name="theme_palette_warm_amber">Ambra Calda</string>
+    <string name="theme_palette_warm_amber_desc">Marroni caldi con accento ambra.</string>
     <string name="theme_system_display">Segui sistema</string>
     <string name="theme_light_display">Chiaro</string>
     <string name="theme_dark_display">Scuro</string>
@@ -407,7 +422,7 @@
     <string name="theme_darker_desc">Un tema più scuro che segue gli standard Material Design</string>
     <string name="theme_amoled_desc">Un tema nero assoluto ottimizzato per schermi AMOLED</string>
     <string name="dynamic_colors_title">Usa Colori Dinamici</string>
-    <string name="dynamic_colors_desc">Usa i colori del tema del tuo sistema</string>
+    <string name="dynamic_colors_desc">Colori accento di sistema sopra il tema scelto</string>
     <string name="dynamic_colors_req_android_12">Richiede Android 12 o versioni successive</string>
     <string name="accent_color_title">Colore Accento</string>
     <string name="customize_colors_title">Personalizza colori</string>
@@ -514,12 +529,12 @@
     <string name="scan_scope_exclude">Escludi cartelle specifiche</string>
     <string name="scan_scope_all_desc">Scansiona tutti i media sul tuo dispositivo.</string>
     <plurals name="scan_scope_include_desc">
-        <item quantity="one">Scansiona solo i media all\'interno della cartella selezionata.</item>
+        <item quantity="one">Scansiona solo i media all\'interno di %1$d cartella selezionata.</item>
         <item quantity="many">Scansiona solo i media all\'interno delle %1$d cartelle selezionate.</item>
         <item quantity="other">Scansiona solo i media all\'interno delle %1$d cartelle selezionate.</item>
     </plurals>
     <plurals name="scan_scope_exclude_desc">
-        <item quantity="one">Scansiona tutti i media tranne la cartella selezionata.</item>
+        <item quantity="one">Scansiona tutti i media tranne %1$d cartella selezionata.</item>
         <item quantity="many">Scansiona tutti i media tranne le %1$d cartelle selezionate.</item>
         <item quantity="other">Scansiona tutti i media tranne le %1$d cartelle selezionate.</item>
     </plurals>
@@ -560,35 +575,37 @@
     <string name="no_target_favs_export">Nessun preferito di destinazione da esportare.</string>
     <string name="no_existing_favs_export">Nessuna cartella preferita trovata da esportare.</string>
     <plurals name="exported_favs_toast">
-        <item quantity="one">Esportato 1 preferito.</item>
+        <item quantity="one">Esportato %1$d preferito.</item>
         <item quantity="many">Esportati %1$d preferiti.</item>
         <item quantity="other">Esportati %1$d preferiti.</item>
     </plurals>
     <plurals name="exported_favs_skipped_suffix">
-        <item quantity="one"> 1 preferito non esistente è stato saltato.</item>
+        <item quantity="one"> %1$d preferito non esistente è stato saltato.</item>
         <item quantity="many"> %1$d preferiti non esistenti sono stati saltati.</item>
         <item quantity="other"> %1$d preferiti non esistenti sono stati saltati.</item>
     </plurals>
     <string name="import_no_paths_found">Nessun percorso di cartella valido trovato nel file selezionato.</string>
     <plurals name="imported_favs_success">
-        <item quantity="one">Importato 1 preferito con successo.</item>
+        <item quantity="one">Importato %1$d preferito con successo.</item>
         <item quantity="many">Importati %1$d preferiti con successo.</item>
         <item quantity="other">Importati %1$d preferiti con successo.</item>
     </plurals>
     <plurals name="imported_favs_missing">
-        <item quantity="one">Importata 1 cartella. La cartella non è stata trovata.</item>
+        <item quantity="one">Importata %1$d cartella. La cartella non è stata trovata.</item>
         <item quantity="many">Importate %1$d cartelle. Alcune cartelle non sono state trovate.</item>
         <item quantity="other">Importate %1$d cartelle. Alcune cartelle non sono state trovate.</item>
     </plurals>
     <string name="import_invalid_format">Importazione fallita: formato file non valido.</string>
     <plurals name="created_missing_folders_toast">
-        <item quantity="one">Creata e importata 1 cartella mancante.</item>
+        <item quantity="one">Creata e importata %1$d cartella mancante.</item>
         <item quantity="many">Create e importate %1$d cartelle mancanti.</item>
         <item quantity="other">Create e importate %1$d cartelle mancanti.</item>
     </plurals>
     <string name="could_not_create_folders">Impossibile creare le cartelle mancanti.</string>
     <string name="folder_list_refreshed_toast">Elenco cartelle aggiornato, per favore riapri la finestra di dialogo.</string>
     <string name="no_history_to_reset">Nessuna cronologia dei media ordinati da reimpostare.</string>
+    <string name="month_pending_persist_failed">Impossibile salvare le decisioni in sospeso: potrebbero non essere ripristinate. Tieni l’app aperta e riprova.</string>
+    <string name="history_reset_failed">Impossibile reimpostare la cronologia. Riprova.</string>
     <string name="all_dialog_warnings_reset">Tutti gli avvisi delle finestre di dialogo sono stati reimpostati.</string>
     <string name="sorted_history_reset_success">La cronologia dei media ordinati è stata reimpostata.</string>
     <string name="folder_history_forgotten">La cronologia di ordinamento per \'%1$s\' è stata dimenticata.</string>
@@ -622,7 +639,7 @@
     <string name="indexing_status_initial">Premi l\'icona di aggiornamento per controllare lo stato.</string>
     <string name="indexing_status_format">Media Indicizzati: %1$s di %2$s file (%3$s)</string>
     <plurals name="indexing_status_unindexed_count">
-        <item quantity="one">1 file non è nell\'indice del MediaStore.</item>
+        <item quantity="one">%1$d file non è nell\'indice del MediaStore.</item>
         <item quantity="many">%1$d file non sono nell\'indice del MediaStore.</item>
         <item quantity="other">%1$d file non sono nell\'indice del MediaStore.</item>
     </plurals>
@@ -634,5 +651,13 @@
     <string name="address_copied">Indirizzo copiato</string>
     <string name="copy_address_icon_desc">Copia indirizzo</string>
     <string name="funding_dialog_footer">Sentiti libero di includere il tuo nome utente GitHub nella descrizione della transazione!</string>
+
+    <!-- Gerarchia home month-first -->
+    <string name="home_months_loading">Caricamento mesi…</string>
+    <plurals name="home_month_items">
+        <item quantity="one">%1$d elemento</item>
+        <item quantity="many">%1$d elementi</item>
+        <item quantity="other">%1$d elementi</item>
+    </plurals>
 
 </resources>

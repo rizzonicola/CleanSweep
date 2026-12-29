@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bonifica_trash_title">Corbeille</string>
+    <string name="bonifica_storage_title">Stockage</string>
+    <string name="bonifica_back">Retour</string>
+    <string name="bonifica_trash_empty">La corbeille est vide</string>
+    <string name="bonifica_trash_empty_hint">Les fichiers que tu retires passent d’abord par ici et peuvent être restaurés.</string>
+    <string name="bonifica_trash_summary">%1$d éléments · %2$s</string>
+    <string name="bonifica_trash_deleted_on">Retiré le %1$s</string>
+    <string name="bonifica_trash_expires_on">Suppression automatique possible à partir du %1$s (nettoyage à la prochaine ouverture de l’application)</string>
+    <string name="bonifica_trash_restore">Restaurer</string>
+    <string name="bonifica_trash_delete_forever">Supprimer définitivement</string>
+    <string name="bonifica_trash_empty_all">Vider la corbeille</string>
+    <string name="bonifica_trash_empty_confirm_title">Vider la corbeille ?</string>
+    <string name="bonifica_trash_empty_confirm_body">%1$d éléments (%2$s) seront supprimés définitivement. Cette action est irréversible.</string>
+    <string name="bonifica_trash_delete_confirm_title">Supprimer définitivement ?</string>
+    <string name="bonifica_trash_delete_confirm_body">« %1$s » sera supprimé définitivement. Cette action est irréversible.</string>
+    <string name="bonifica_cancel">Annuler</string>
+    <string name="bonifica_trash_restored">%1$d éléments restaurés</string>
+    <string name="bonifica_trash_restore_conflict">Non restauré : un fichier portant le même nom existe déjà. Il reste dans la corbeille.</string>
+    <string name="bonifica_trash_restore_failed">Échec de la restauration pour %1$d éléments. Ils restent dans la corbeille.</string>
+    <string name="bonifica_trash_purged">%1$d éléments supprimés définitivement, %2$s libérés</string>
+    <string name="bonifica_trash_purge_failed">%1$d éléments n’ont pas pu être supprimés et restent dans la corbeille.</string>
+    <string name="bonifica_folder">Dossier</string>
+    <string name="bonifica_storage_scanning">Analyse du stockage…</string>
+    <string name="bonifica_storage_rescan">Réanalyser</string>
+    <string name="bonifica_storage_readonly_note">Analyse en lecture seule. Rien n’est déplacé ni supprimé depuis cet écran.</string>
+    <string name="bonifica_storage_total">%1$s dans %2$d fichiers</string>
+    <string name="bonifica_storage_truncated">Analyse arrêtée à la limite de sécurité ; les totaux sont partiels.</string>
+    <string name="bonifica_storage_empty">Aucun fichier trouvé</string>
+    <string name="bonifica_storage_view_treemap">Treemap</string>
+    <string name="bonifica_storage_view_list">Liste</string>
+    <string name="bonifica_storage_other">Autre</string>
+    <string name="bonifica_storage_up">Niveau supérieur</string>
+    <string name="bonifica_storage_root">Stockage interne</string>
+    <string name="bonifica_storage_files_count">%1$d fichiers</string>
+    <string name="bonifica_storage_share">%1$s de ce niveau</string>
+    <string name="bonifica_storage_error">Impossible de mesurer le stockage. Vérifie l’autorisation de stockage et réessaie.</string>
+</resources>

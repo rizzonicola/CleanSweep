@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="select_mode_month">Mois</string>
+    <string name="select_mode_folder">Dossier</string>
+    <string name="select_mode_filters">Filtres</string>
+    <string name="select_mode_filter_all">Tous les médias</string>
+    <string name="select_mode_filter_images">Images uniquement</string>
+    <string name="select_mode_filter_videos">Vidéos uniquement</string>
+    <string name="select_mode_latest_first">Mois le plus récent d’abord</string>
+    <string name="select_mode_oldest_first">Mois le plus ancien d’abord</string>
+    <string name="select_mode_months_empty">Aucun mois à passer en revue pour le moment.</string>
+    <string name="select_mode_month_a11y">%1$s, %2$d sur %3$d passés en revue. Ouvrir la session du mois.</string>
+    <!-- Accueil mois d’abord -->
+    <string name="home_title_months">Mois</string>
+    <string name="home_title_folders">Dossiers</string>
+    <string name="month_status_not_started">Non commencé</string>
+    <string name="month_status_in_progress">En cours %1$d/%2$d</string>
+    <string name="month_status_complete">Terminé</string>
+    <plurals name="month_remaining">
+        <item quantity="one">%1$d restant</item>
+        <item quantity="many">%1$d restants</item>
+        <item quantity="other">%1$d restants</item>
+    </plurals>
+    <plurals name="month_pending_review">
+        <item quantity="one">%1$d en attente de revue</item>
+        <item quantity="many">%1$d en attente de revue</item>
+        <item quantity="other">%1$d en attente de revue</item>
+    </plurals>
+    <string name="month_search_hint">Rechercher des mois</string>
+    <string name="folder_search_hint">Rechercher des dossiers</string>
+    <string name="month_status_complete_images">Images terminées</string>
+    <string name="month_status_complete_videos">Vidéos terminées</string>
+    <string name="month_empty_search">Aucun mois ne correspond à ta recherche.</string>
+    <string name="month_empty_filter_images">Aucun mois avec des images à passer en revue.</string>
+    <string name="month_empty_filter_videos">Aucun mois avec des vidéos à passer en revue.</string>
+    <string name="month_empty_clear_search">Effacer la recherche</string>
+    <string name="month_empty_clear_filter">Afficher tous les médias</string>
+    <string name="month_empty_clear_search_filter">Effacer la recherche et le filtre</string>
+    <string name="month_session_unavailable">Ce mois ne peut pas être ouvert : ses éléments n’ont pas de dossier.</string>
+</resources>

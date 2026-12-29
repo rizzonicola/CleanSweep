@@ -113,9 +113,18 @@ fun SummarySheet(
     // the sheet is opened.
     var permanentDelete by remember { mutableStateOf(false) }
 
-    val permanentEligible = permanentEligibleChanges(pendingChanges, toDelete)
+    // Remembered on their inputs (N5): these are O(pending) passes
+    // and ran on every recomposition (each toggle/revert in the
+    // sheet), twice over once SummarySheetContent recomputed them.
+    val permanentEligible = remember(pendingChanges, toDelete) {
+        permanentEligibleChanges(pendingChanges, toDelete)
+    }
+    val selectedDelete = remember(toDelete) { selectedDeleteChanges(toDelete) }
+    val selectedDeleteBytes = remember(selectedDelete) {
+        selectedDelete.sumOf { it.item.size }
+    }
     val effectivePermanentDelete = permanentDelete && permanentEligible.isNotEmpty()
-    val hasScreenshotOriginals = selectedDeleteChanges(toDelete).size > permanentEligible.size
+    val hasScreenshotOriginals = selectedDelete.size > permanentEligible.size
 
     if (showConfirmDialog) {
         AlertDialog(
@@ -192,6 +201,10 @@ fun SummarySheet(
         onToggleViewMode = onToggleViewMode,
         onDismiss = onDismiss,
         permanentDelete = effectivePermanentDelete,
+        permanentEligibleCount = permanentEligible.size,
+        selectedDeleteCount = selectedDelete.size,
+        selectedDeleteBytes = selectedDeleteBytes,
+        hasScreenshotOriginals = hasScreenshotOriginals,
         onPermanentDeleteChange = { permanentDelete = it },
         onApplyClick = {
             if (pendingChanges.isNotEmpty()) {
@@ -395,6 +408,14 @@ private fun DeleteReviewCell(
     }
 }
 
+/** One move group with its distinct/chunked rows precomputed (N5). */
+private data class MoveSection(
+    val folderId: String,
+    val totalCount: Int,
+    val distinct: List<PendingChange>,
+    val rows: List<List<PendingChange>>
+)
+
 private const val LIST_MODE_THRESHOLD = 8
 private const val GRID_MODE_THRESHOLD = 8
 private const val COMPACT_MODE_THRESHOLD = 9
@@ -453,6 +474,10 @@ private fun SummarySheetContent(
     onToggleViewMode: () -> Unit,
     onDismiss: () -> Unit,
     permanentDelete: Boolean,
+    permanentEligibleCount: Int,
+    selectedDeleteCount: Int,
+    selectedDeleteBytes: Long,
+    hasScreenshotOriginals: Boolean,
     onPermanentDeleteChange: (Boolean) -> Unit,
     onApplyClick: () -> Unit,
     onResetChanges: () -> Unit,
@@ -488,6 +513,43 @@ private fun SummarySheetContent(
         onDynamicHeightChange(shouldMaximize)
     }
 
+    // Distinct/chunked section rows, remembered (N5): the LazyColumn
+    // DSL below re-ran distinctBy+chunked over every section on each
+    // recomposition of the sheet.
+    val deleteRows = remember(toDelete) {
+        toDelete.distinctBy { it.item.id }.chunked(4)
+    }
+    val moveSections = remember(groupedMoves, viewMode) {
+        groupedMoves.map { (folderId, changes) ->
+            val distinct = changes.distinctBy { it.item.id }
+            MoveSection(
+                folderId = folderId,
+                totalCount = changes.size,
+                distinct = distinct,
+                rows = if (viewMode == SummaryViewMode.LIST) {
+                    emptyList()
+                } else {
+                    distinct.chunked(if (viewMode == SummaryViewMode.GRID) 4 else 8)
+                }
+            )
+        }
+    }
+    val convertDistinct = remember(toConvert) { toConvert.distinctBy { it.item.id } }
+    val convertRows = remember(convertDistinct, viewMode) {
+        if (viewMode == SummaryViewMode.LIST) {
+            emptyList()
+        } else {
+            convertDistinct.chunked(if (viewMode == SummaryViewMode.GRID) 4 else 8)
+        }
+    }
+    val keepRows = remember(toKeep, viewMode) {
+        if (viewMode == SummaryViewMode.LIST) {
+            emptyList()
+        } else {
+            toKeep.chunked(if (viewMode == SummaryViewMode.GRID) 4 else 8)
+        }
+    }
+
     val containerModifier = if (shouldMaximize) {
         Modifier.fillMaxSize().padding(top = 8.dp)
     } else {
@@ -519,14 +581,12 @@ private fun SummarySheetContent(
         }
 
         if (toDelete.isNotEmpty()) {
-            val selected = selectedDeleteChanges(toDelete)
-            val permanentEligibleCount = permanentEligibleChanges(pendingChanges, toDelete).size
             DeleteModeSelector(
                 permanentDelete = permanentDelete,
                 permanentEligibleCount = permanentEligibleCount,
-                selectedCount = selected.size,
-                selectedBytes = selected.sumOf { it.item.size },
-                hasScreenshotOriginals = selected.size > permanentEligibleCount,
+                selectedCount = selectedDeleteCount,
+                selectedBytes = selectedDeleteBytes,
+                hasScreenshotOriginals = hasScreenshotOriginals,
                 enabled = !isApplyingChanges,
                 onPermanentDeleteChange = onPermanentDeleteChange
             )
@@ -561,7 +621,7 @@ private fun SummarySheetContent(
                     // deselects the item by reverting its pending change.
                     val columns = 4
                     items(
-                        toDelete.distinctBy { it.item.id }.chunked(columns),
+                        deleteRows,
                         key = { row -> "delete_" + row.joinToString { it.item.id } }
                     ) { row ->
                         Row(
@@ -588,18 +648,18 @@ private fun SummarySheetContent(
                     }
                 }
 
-                groupedMoves.forEach { (folderId, changesInGroup) ->
+                moveSections.forEach { section ->
                     item {
-                        val folderName = folderIdNameMap[folderId] ?: folderId.substringAfterLast('/')
-                        CategoryHeader(title = stringResource(R.string.move_to_folder_header, folderName, changesInGroup.size), icon = AppIcons.AutoMirrored.Filled.DriveFileMove, iconTint = MaterialTheme.colorScheme.primary)
+                        val folderName = folderIdNameMap[section.folderId] ?: section.folderId.substringAfterLast('/')
+                        CategoryHeader(title = stringResource(R.string.move_to_folder_header, folderName, section.totalCount), icon = AppIcons.AutoMirrored.Filled.DriveFileMove, iconTint = MaterialTheme.colorScheme.primary)
                     }
                     if (viewMode == SummaryViewMode.LIST) {
-                        items(changesInGroup.distinctBy { it.item.id }, key = { "move_${it.item.id}" }) { change ->
+                        items(section.distinct, key = { "move_${it.item.id}" }) { change ->
                             MediaItemRow(change = change, subtitle = null, onRevert = { onRevertChange(change) })
                         }
                     } else {
                         val columns = if (viewMode == SummaryViewMode.GRID) 4 else 8
-                        items(changesInGroup.distinctBy { it.item.id }.chunked(columns), key = { row -> row.joinToString { it.item.id } }) { row ->
+                        items(section.rows, key = { row -> row.joinToString { it.item.id } }) { row ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -628,12 +688,12 @@ private fun SummarySheetContent(
                 if (toConvert.isNotEmpty()) {
                     item { CategoryHeader(title = stringResource(R.string.convert_to_image_header, toConvert.size), icon = AppIcons.Filled.Image, iconTint = MaterialTheme.colorScheme.tertiary) }
                     if (viewMode == SummaryViewMode.LIST) {
-                        items(toConvert.distinctBy { it.item.id }, key = { "convert_${it.item.id}" }) { change ->
+                        items(convertDistinct, key = { "convert_${it.item.id}" }) { change ->
                             MediaItemRow(change = change, subtitle = null, onRevert = { onRevertChange(change) })
                         }
                     } else {
                         val columns = if (viewMode == SummaryViewMode.GRID) 4 else 8
-                        items(toConvert.distinctBy { it.item.id }.chunked(columns), key = { row -> row.joinToString { it.item.id } }) { row ->
+                        items(convertRows, key = { row -> row.joinToString { it.item.id } }) { row ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -667,7 +727,7 @@ private fun SummarySheetContent(
                         }
                     } else {
                         val columns = if (viewMode == SummaryViewMode.GRID) 4 else 8
-                        items(toKeep.chunked(columns), key = { row -> row.joinToString { it.item.id } }) { row ->
+                        items(keepRows, key = { row -> row.joinToString { it.item.id } }) { row ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -709,7 +769,14 @@ private fun SummarySheetContent(
                 .padding(top = 16.dp, bottom = if (isGestureMode) 4.dp else 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedButton(onClick = { onResetChanges(); onDismiss() }, modifier = Modifier.weight(1f)) { Text(cancelChangesButtonLabel) }
+            // Reset/dismiss disabled during an apply (R14): resetting
+            // is refused by the ViewModel then, and dismissing would
+            // hide the in-progress apply with no progress UI.
+            OutlinedButton(
+                onClick = { if (!isApplyingChanges) { onResetChanges(); onDismiss() } },
+                modifier = Modifier.weight(1f),
+                enabled = !isApplyingChanges
+            ) { Text(cancelChangesButtonLabel) }
             Button(onClick = onApplyClick, modifier = Modifier.weight(1f), enabled = !isApplyingChanges && pendingChanges.isNotEmpty()) {
                 if (isApplyingChanges) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)

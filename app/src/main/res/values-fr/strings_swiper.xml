@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Interface du swiper : bande de miniatures, ligne d’infos, barre d’actions. -->
+    <string name="swiper_thumbnail_description">Élément %1$d sur %2$d, %3$s, %4$s</string>
+    <string name="swiper_thumbnail_current_description">Élément %1$d sur %2$d, %3$s, %4$s, élément actuel</string>
+    <string name="swiper_status_delete">marqué pour suppression</string>
+    <string name="swiper_status_keep">marqué à conserver</string>
+    <string name="swiper_status_skip">passé</string>
+    <string name="swiper_status_move">marqué à déplacer</string>
+    <string name="swiper_status_screenshot">capture d’écran à enregistrer</string>
+    <string name="swiper_status_undecided">pas encore décidé</string>
+    <string name="swiper_info_description">Taille %1$s, format %2$s, élément %3$d sur %4$d</string>
+    <string name="swiper_info_size_format">%1$s · %2$s</string>
+    <string name="swiper_position">%1$d / %2$d</string>
+    <string name="swiper_format_unknown">Format inconnu</string>
+    <string name="swiper_action_delete">Supprimer</string>
+    <string name="swiper_action_delete_description">Supprimer l’élément actuel</string>
+    <string name="swiper_action_undo">Annuler</string>
+    <string name="swiper_action_undo_description">Annuler la dernière décision</string>
+    <string name="swiper_action_skip">Passer</string>
+    <string name="swiper_action_skip_description">Passer l’élément actuel</string>
+    <string name="swiper_action_keep">Conserver</string>
+    <string name="swiper_action_keep_description">Conserver l’élément actuel</string>
+    <string name="swiper_action_proceed">Passer à la revue</string>
+    <string name="swiper_action_proceed_description">Passer en revue les modifications en attente</string>
+    <string name="swiper_action_proceed_no_changes">Aucune modification en attente à passer en revue</string>
+    <!-- Fin de session du mois. month_complete_summary : %1$d décidés, %2$d au total. -->
+    <string name="month_complete_title">%1$s terminé</string>
+    <string name="month_complete_summary">%1$d éléments sur %2$d passés en revue</string>
+    <string name="month_back_to_months">Retour aux mois</string>
+    <string name="month_redo">Refaire ce mois</string>
+    <string name="month_redo_confirm_title">Refaire ce mois ?</string>
+    <string name="month_redo_confirm_message">Les éléments de %1$s qui existent encore seront à nouveau affichés pour revue. Les éléments supprimés restent supprimés et les autres mois ne sont pas concernés.</string>
+    <string name="month_redo_confirm_action">Refaire le mois</string>
+    <string name="month_review_skipped">Passer en revue les éléments passés</string>
+    <string name="month_exit_title">Quitter ce mois ?</string>
+    <string name="month_exit_message">Tes décisions en attente pour ce mois sont enregistrées et seront restaurées à ton retour. Rien n’est appliqué avant que tu les passes en revue.</string>
+    <string name="month_exit_save_action">Enregistrer et quitter</string>
+    <string name="month_complete_title_images">Images de %1$s terminées</string>
+    <string name="month_complete_title_videos">Vidéos de %1$s terminées</string>
+    <plurals name="month_complete_missing_items">
+        <item quantity="one">%1$d élément n’était plus disponible et a été retiré de ce mois</item>
+        <item quantity="many">%1$d éléments n’étaient plus disponibles et ont été retirés de ce mois</item>
+        <item quantity="other">%1$d éléments n’étaient plus disponibles et ont été retirés de ce mois</item>
+    </plurals>
+    <string name="month_redo_images">Refaire les images de ce mois</string>
+    <string name="month_redo_videos">Refaire les vidéos de ce mois</string>
+    <string name="month_redo_confirm_message_images">Les images de %1$s qui existent encore seront à nouveau affichées pour revue. Les éléments supprimés restent supprimés et les vidéos et les autres mois ne sont pas concernés.</string>
+    <string name="month_redo_confirm_message_videos">Les vidéos de %1$s qui existent encore seront à nouveau affichées pour revue. Les éléments supprimés restent supprimés et les images et les autres mois ne sont pas concernés.</string>
+</resources>

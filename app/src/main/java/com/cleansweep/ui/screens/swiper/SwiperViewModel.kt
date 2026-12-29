@@ -31,7 +31,6 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import coil3.ImageLoader
-import coil3.request.ImageRequest
 import com.cleansweep.R
 import com.cleansweep.data.disposizione.ConfermaDefinitiva
 import com.cleansweep.data.disposizione.Esito
@@ -52,7 +51,14 @@ import com.cleansweep.domain.bus.FolderDelta
 import com.cleansweep.domain.bus.FolderUpdateEvent
 import com.cleansweep.domain.bus.FolderUpdateEventBus
 import com.cleansweep.domain.repository.MediaRepository
+import com.cleansweep.domain.session.MonthPaging
+import com.cleansweep.domain.session.MonthPendingAction
+import com.cleansweep.domain.session.MonthPendingCodec
+import com.cleansweep.domain.session.MonthPendingPersist
+import com.cleansweep.domain.session.MonthPendingRecord
+import com.cleansweep.domain.session.MonthRedo
 import com.cleansweep.domain.session.MonthSessionStore
+import com.cleansweep.domain.session.MonthSessions
 import com.cleansweep.ui.components.FolderSearchManager
 import com.cleansweep.ui.theme.AppTheme
 import com.cleansweep.util.CoilPreloader
@@ -64,9 +70,11 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -85,7 +93,10 @@ import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.parcelize.Parcelize
 import java.io.File
 import java.io.FileOutputStream
@@ -97,6 +108,9 @@ import javax.inject.Inject
 
 sealed class NavigationEvent {
     data object NavigateUp : NavigationEvent()
+
+    /** Back to the month list, also resetting the home search (R13). */
+    data object NavigateUpAndReset : NavigationEvent()
 }
 
 sealed class FolderMenuState {
@@ -154,10 +168,32 @@ data class SwiperUiState(
     val toDelete: List<PendingChange> = emptyList(),
     val toKeep: List<PendingChange> = emptyList(),
     val toConvert: List<PendingChange> = emptyList(),
-    val groupedMoves: List<Pair<String, List<PendingChange>>> = emptyList()
-)
+    val groupedMoves: List<Pair<String, List<PendingChange>>> = emptyList(),
+
+    // A saved-pending write failed and no later write succeeded yet
+    // (S3): mirrored from MonthPendingPersist so it survives leaving
+    // and re-entering; the screen toasts it without per-swipe spam.
+    val monthPersistFailed: Boolean = false,
+    // Month session (null/0 in folder sessions). monthDecidedCount counts
+    // distinct month items already applied or with a pending decision.
+    val sessionMonth: java.time.YearMonth? = null,
+    val monthTotalCount: Int = 0,
+    val monthDecidedCount: Int = 0,
+    val showRedoMonthConfirm: Boolean = false
+) {
+    val isMonthSession: Boolean get() = sessionMonth != null
+}
 
 // Helper for pre-processing summary lists to avoid code duplication
+private data class MonthInitResult(
+    val items: List<MediaItem>,
+    val scopeIds: Set<String>,
+    val pending: List<PendingChange>,
+    val firstIndex: Int,
+    val windowEnd: Int,
+    val summary: SummaryLists
+)
+
 private data class SummaryLists(
     val toDelete: List<PendingChange>,
     val toKeep: List<PendingChange>,
@@ -242,6 +278,66 @@ class SwiperViewModel @Inject constructor(
 
 
     private var bucketIds: List<String> = emptyList()
+    // Month session source: full chronological month from the hand-off
+    // store; only a prefix window is exposed in allMediaItems.
+    private var monthSourceItems: List<MediaItem> = emptyList()
+    private var monthWindowEnd: Int = 0
+    // Original ids applied away in this session (delete/move/screenshot-
+    // delete): redo must never resurrect them from the store snapshot.
+    private var monthRemovedItemIds: Set<String> = emptySet()
+    // Ids this month session owns (its media-type-filtered items),
+    // captured once at init: the merge scope for every pending write
+    // (R1) and the membership set for decided counting, instead of
+    // rebuilding a HashSet of the whole month on every swipe (R5/R9).
+    // Not shrunk when items are deleted mid-session, so their saved
+    // pending are still cleaned up by the next scoped write.
+    private var monthScopeItemIds: Set<String> = emptySet()
+    // Ids still present in monthSourceItems (scope minus mid-session
+    // deletions): decided counting intersects with this so a deleted
+    // item can never be counted against the shrunk total.
+    private var monthSourceItemIds: Set<String> = emptySet()
+    // Distinct month items decided (applied this session, remembered
+    // processed, or pending), maintained incrementally: full recompute
+    // only at init / apply / reset, ±1 deltas on decide/jump/revert,
+    // so monthDecidedCount is O(1) on the swipe path (R9).
+    private val monthDecidedIds = mutableSetOf<String>()
+    // Cached exposed window: expandMonthWindow returns this same list
+    // instance while the window end does not grow (R9).
+    private var monthExposedItems: List<MediaItem> = emptyList()
+    private var monthExposedEnd: Int = -1
+    // Pending persists run through MonthPendingPersist: an
+    // application-lifetime scope (leaving the swiper destroys the
+    // ViewModel, the last decision must still land, R6) with jobs and
+    // generations keyed by month (S2: one month's session can never
+    // cancel/invalidate another month's flush; only a global reset
+    // invalidates all), one shared write mutex, and a shared
+    // persist-failed flag (S3). Shared across instances and Settings
+    // so a re-entered month serializes with the previous instance's
+    // writes and a Settings reset cannot be undone by a late flush
+    // (F1/R1).
+    // Last global-reset epoch this session has accounted for (RR1):
+    // a reset from Settings while this swiper sits in the back stack
+    // bumps MonthPendingPersist.resetEpoch; observing it (and the
+    // synchronous check on the decision/persist/apply paths) drops
+    // the pre-reset in-memory pending/decided state so it can never
+    // be rewritten or applied after the reset.
+    private var lastSeenResetEpoch = MonthPendingPersist.resetEpoch.value
+    // Anti double-tap guards (R12/R14), like apply. Each is held
+    // until the operation (including its re-init) completes, and
+    // applyChanges refuses to start while any of them is held, so
+    // the two directions cannot race each other (N2).
+    private val redoInProgress = AtomicBoolean(false)
+    private val resetHistoryInProgress = AtomicBoolean(false)
+    private val forgetFolderInProgress = AtomicBoolean(false)
+    private val renameFolderInProgress = AtomicBoolean(false)
+    // Anti double-tap guard for the exit flush (nit N3): a second tap
+    // must not launch a second flush + navigation event.
+    private val exitFlushInProgress = AtomicBoolean(false)
+    // Process-death fail-safe (N8): token/buckets of the expired month
+    // hand-off, so Retry with the same buckets fails safe again instead
+    // of widening to a whole-folder session.
+    private var expiredMonthToken: String? = null
+    private var expiredBucketIds: List<String> = emptyList()
     private var initializeJob: kotlinx.coroutines.Job? = null
     private var _invertSwipe = false
     private var processedMediaIds = emptySet<String>()
@@ -250,6 +346,20 @@ class SwiperViewModel @Inject constructor(
     private var _defaultVideoSpeed = 1.0f
     private var lastUsedTargetPath: String? = null
     private val unindexedFileCounter = AtomicInteger(0)
+    // Folder-session thumbnail prewarm queue (C2): unindexed paths
+    // from every loading batch accumulate here and ONE job drains
+    // them in chunks, instead of one concurrent prewarm job (scan +
+    // MediaStore query) per batch — up to ~78 for a large folder.
+    // Guarded by prewarmQueueLock; the drain job runs on IO.
+    private val prewarmQueueLock = Any()
+    private val prewarmQueue = LinkedHashSet<String>()
+    private var prewarmJob: Job? = null
+    // Exact strip thumbnail size (56dp in px, R7): prewarming at this
+    // size warms the memory-cache entry the strip actually requests,
+    // instead of a 256px decode no consumer uses.
+    private val stripThumbnailPx: Int by lazy {
+        Math.round(56f * context.resources.displayMetrics.density).coerceAtLeast(1)
+    }
     private val _dialogSearchQuery = MutableStateFlow("")
 
     companion object {
@@ -258,9 +368,46 @@ class SwiperViewModel @Inject constructor(
         // Cap copia share/open in cacheDir/shared e TTL pulizia.
         private const val MAX_SHARED_COPY_BYTES = 1024L * 1024L * 1024L
         private const val SHARED_COPY_TTL_MS = 24L * 60L * 60L * 1000L
+        // Pending-persist coalescing window (R5): rapid swipes collapse
+        // into one encode+DataStore write of the whole pending set, so
+        // the window is 1s instead of 200ms — a normal pause to look at
+        // a photo no longer pays the full encode+rewrite. Exit paths
+        // still flush immediately (flushMonthPendingAndNavigate), and
+        // apply/redo/reset invalidate the delayed job before clearing,
+        // so the longer window cannot resurrect or lose decisions on
+        // any in-app exit; only process death inside the window can
+        // lose the last <1s of decisions.
+        private const val MONTH_PERSIST_COALESCE_MS = 1_000L
+        // Max time confirmExit waits for the flush before navigating;
+        // the NonCancellable write still completes afterwards (R6).
+        private const val MONTH_PERSIST_FLUSH_TIMEOUT_MS = 2_000L
+        // How far past the current item prewarm may scan (R9).
+        private const val PREWARM_SCAN_LIMIT = 30
     }
 
     init {
+        // Mirror the shared per-month persist-failed set (S3/RR3)
+        // into UI state: only this session's month (or a global
+        // reset failure) counts in a month session, so another
+        // month's failure neither toasts here nor is cleared by a
+        // successful write here.
+        viewModelScope.launch {
+            MonthPendingPersist.persistFailedMonths.collect {
+                _uiState.update { state ->
+                    state.copy(
+                        monthPersistFailed = MonthPendingPersist.isPersistFailed(
+                            state.sessionMonth?.let { MonthPendingCodec.monthKey(it) }
+                        )
+                    )
+                }
+            }
+        }
+        // Global reset from Settings (or this swiper) while this
+        // session is alive in the back stack (RR1): drop pre-reset
+        // in-memory state as soon as the epoch moves.
+        viewModelScope.launch {
+            MonthPendingPersist.resetEpoch.collect { dropPreResetStateIfNeeded() }
+        }
         loadSettings()
         observeTargetFolders()
         observeFileDeletions()
@@ -345,17 +492,24 @@ class SwiperViewModel @Inject constructor(
         if (currentState.pendingChanges.isNotEmpty()) {
             val validChanges = fileOperationsHelper.filterExistingFiles(currentState.pendingChanges)
             if (validChanges.size != currentState.pendingChanges.size) {
+                refreshMonthDecidedIds(validChanges)
                 _uiState.update { state ->
                     val summary = processSummaryLists(validChanges, state.folderIdToNameMap)
                     state.copy(
                         pendingChanges = validChanges,
+                        monthDecidedCount = if (state.isMonthSession) {
+                            monthDecidedIds.size
+                        } else {
+                            state.monthDecidedCount
+                        },
                         toDelete = summary.toDelete,
                         toKeep = summary.toKeep,
                         toConvert = summary.toConvert,
                         groupedMoves = summary.groupedMoves
                     )
                 }
-                savedStateHandle["pendingChanges"] = ArrayList(validChanges)
+                savePendingToSavedState(validChanges)
+                persistMonthPending(validChanges)
                 if (toastToShow == null) {
                     toastToShow = context.getString(R.string.refreshed_external_changes)
                 }
@@ -473,15 +627,25 @@ class SwiperViewModel @Inject constructor(
             eventBus.events.collect { event ->
                 if (event is FileModificationEvent.FilesDeleted) {
                     val deletedIds = event.paths.toSet()
+                    if (monthSourceItems.isNotEmpty()) {
+                        monthSourceItems = monthSourceItems.filterNot { it.id in deletedIds }
+                        monthSourceItemIds = monthSourceItemIds - deletedIds
+                        monthWindowEnd = monthWindowEnd.coerceAtMost(monthSourceItems.size)
+                        monthExposedEnd = -1 // source changed: rebuild window
+                        monthDecidedIds.removeAll(deletedIds)
+                    }
+                    var pendingToPersist: List<PendingChange>? = null
                     _uiState.update { currentState ->
+                        pendingToPersist = null
                         val newMediaList = currentState.allMediaItems.filterNot { it.id in deletedIds }
                         val newPendingChanges = currentState.pendingChanges.filterNot { it.item.id in deletedIds }
                         val summary = processSummaryLists(newPendingChanges, currentState.folderIdToNameMap)
-                        savedStateHandle["pendingChanges"] = ArrayList(newPendingChanges)
+                        savePendingToSavedState(newPendingChanges)
 
                         var newCurrentIndex = currentState.currentIndex
                         var newCurrentItem = currentState.currentItem
                         var newIsSortingComplete = currentState.isSortingComplete
+                        var newExposedItems = newMediaList
 
                         if (currentState.currentItem?.id in deletedIds) {
                             prewarmNextImages()
@@ -491,20 +655,36 @@ class SwiperViewModel @Inject constructor(
                                     newPendingChanges.map { it.item.id }.toSet() +
                                     currentState.sessionSkippedMediaIds
 
-                            // search from the *new* list at the *old* index
-                            val searchStartIndex = currentState.currentIndex.coerceAtMost(if (newMediaList.isEmpty()) 0 else newMediaList.lastIndex)
-
-                            val nextIndexInList = newMediaList
-                                .drop(searchStartIndex)
-                                .indexOfFirst { it.id !in allProcessedIds }
+                            // Search the *new* list from the *old* index,
+                            // wrapping to earlier undecided items before
+                            // declaring completion (R4); index scan, no
+                            // drop() copy of the tail (R9). In a month
+                            // session the exposed window may not contain
+                            // the wrapped item: search the full source.
+                            val searchList = if (monthSourceItems.isNotEmpty()) {
+                                monthSourceItems
+                            } else {
+                                newMediaList
+                            }
+                            val searchStartIndex = currentState.currentIndex
+                                .coerceAtMost(searchList.size)
+                            val nextIndexInList = MonthPaging.nextUndecidedIndex(
+                                searchList, allProcessedIds, searchStartIndex - 1
+                            )
 
                             if (nextIndexInList != -1) {
-                                newCurrentIndex = searchStartIndex + nextIndexInList
-                                newCurrentItem = newMediaList.getOrNull(newCurrentIndex)
+                                newCurrentIndex = nextIndexInList
+                                newCurrentItem = searchList.getOrNull(newCurrentIndex)
                                 newIsSortingComplete = newCurrentItem == null
+                                if (monthSourceItems.isNotEmpty()) {
+                                    newExposedItems = expandMonthWindow(newCurrentIndex)
+                                }
                             } else {
                                 newCurrentItem = null
                                 newIsSortingComplete = true
+                                if (monthSourceItems.isNotEmpty()) {
+                                    newExposedItems = exposeWholeMonth()
+                                }
                             }
                         } else if (currentState.currentItem != null) {
                             // Current item was not deleted. Adjust index if needed.
@@ -515,9 +695,22 @@ class SwiperViewModel @Inject constructor(
                             newCurrentIndex = currentState.currentIndex - deletedBeforeCount
                         }
 
+                        if (newPendingChanges.size != currentState.pendingChanges.size) {
+                            pendingToPersist = newPendingChanges
+                        }
                         currentState.copy(
-                            allMediaItems = newMediaList,
+                            allMediaItems = newExposedItems,
                             pendingChanges = newPendingChanges,
+                            monthTotalCount = if (currentState.isMonthSession) {
+                                monthSourceItems.size
+                            } else {
+                                currentState.monthTotalCount
+                            },
+                            monthDecidedCount = if (currentState.isMonthSession) {
+                                monthDecidedIds.size
+                            } else {
+                                currentState.monthDecidedCount
+                            },
                             currentItem = newCurrentItem,
                             currentIndex = newCurrentIndex,
                             isSortingComplete = newIsSortingComplete,
@@ -527,9 +720,308 @@ class SwiperViewModel @Inject constructor(
                             groupedMoves = summary.groupedMoves
                         )
                     }
+                    pendingToPersist?.let { persistMonthPending(it) }
                 }
             }
         }
+    }
+
+
+    // ---- Month session helpers ----
+
+    private fun monthKeyOrNull(): String? =
+        _uiState.value.sessionMonth?.let { MonthPendingCodec.monthKey(it) }
+
+    /**
+     * Drops every piece of pre-reset in-memory state after a global
+     * history reset (RR1): pending decisions, processed/decided sets
+     * and skips are forgotten and the session restarts from its first
+     * item, mirroring this swiper's own reset. Without this, a swiper
+     * alive in the back stack under Settings would rewrite its whole
+     * pre-reset pending set on the next decision (fresh token, so the
+     * coordinator cannot tell) or apply it from the review. Applied-
+     * away items stay removed (the reset does not bring files back)
+     * and the month scope is kept, so later decisions persist scoped
+     * as before. Idempotent and safe for the swiper's own reset,
+     * whose manual clearing + re-init then publish the same clean
+     * state. Returns true when a reset was accounted for. Called by
+     * the epoch observer and synchronously at the top of the
+     * decision/persist/apply paths, so ordering against the observer
+     * coroutine can never let a pre-reset set through.
+     */
+    private fun dropPreResetStateIfNeeded(): Boolean {
+        val epoch = MonthPendingPersist.resetEpoch.value
+        if (epoch == lastSeenResetEpoch) return false
+        lastSeenResetEpoch = epoch
+        processedMediaIds = emptySet()
+        sessionProcessedMediaIds.clear()
+        monthDecidedIds.clear()
+        savedStateHandle["pendingChanges"] = null
+        val monthKey = monthKeyOrNull()
+        _uiState.update { current ->
+            val searchList = if (monthSourceItems.isNotEmpty()) {
+                monthSourceItems
+            } else {
+                current.allMediaItems
+            }
+            val first = searchList.firstOrNull()
+            val summary = processSummaryLists(emptyList(), current.folderIdToNameMap)
+            current.copy(
+                pendingChanges = emptyList(),
+                toDelete = summary.toDelete,
+                toKeep = summary.toKeep,
+                toConvert = summary.toConvert,
+                groupedMoves = summary.groupedMoves,
+                sessionSkippedMediaIds = emptySet(),
+                showSummarySheet = false,
+                showRedoMonthConfirm = false,
+                showConfirmExitDialog = false,
+                monthDecidedCount = if (current.isMonthSession) {
+                    0
+                } else {
+                    current.monthDecidedCount
+                },
+                monthPersistFailed = MonthPendingPersist.isPersistFailed(monthKey),
+                // While loading, the init publish step accounts for
+                // the epoch instead of repositioning half-loaded state.
+                allMediaItems = if (!current.isLoading && monthSourceItems.isNotEmpty()) {
+                    expandMonthWindow(0)
+                } else {
+                    current.allMediaItems
+                },
+                currentItem = if (current.isLoading) current.currentItem else first,
+                currentIndex = if (current.isLoading) current.currentIndex else 0,
+                isSortingComplete = if (current.isLoading) {
+                    current.isSortingComplete
+                } else {
+                    first == null
+                },
+                videoPlaybackPosition = 0L
+            )
+        }
+        return true
+    }
+
+    /**
+     * Completion missing validation (RR2): only the unexplained gap
+     * — hand-off items neither decided, skipped nor applied away in
+     * this session — may be newly marked missing, so an item the
+     * user just deleted/moved never bans a future file reusing its
+     * path. Every hand-off item that exists again is un-marked, so a
+     * remounted card self-corrects. Returns how many gap items were
+     * validated missing (the effective-total adjustment).
+     */
+    suspend fun validateCompletionMissing(): Int {
+        val handOffIds = MonthSessionStore.snapshot?.items.orEmpty().map { it.id }
+        if (handOffIds.isEmpty()) return 0
+        val gapIds = handOffIds.filterTo(HashSet()) { id ->
+            id !in monthDecidedIds &&
+                id !in _uiState.value.sessionSkippedMediaIds &&
+                id !in monthRemovedItemIds
+        }
+        val validation = withContext(Dispatchers.IO) {
+            MonthSessionStore.validateMissing(handOffIds, gapIds) { File(it).exists() }
+        }
+        MonthSessionStore.markMissing(validation.missingIds)
+        MonthSessionStore.unmarkMissing(validation.presentIds)
+        return validation.missingIds.size
+    }
+
+    /**
+     * Full recompute of [monthDecidedIds] (init / apply / reset only):
+     * distinct month-scope items applied this session, remembered
+     * processed, or pending. The swipe path maintains the set with
+     * deltas instead of recounting the whole month (R9).
+     */
+    private fun refreshMonthDecidedIds(pendingChanges: List<PendingChange>) {
+        monthDecidedIds.clear()
+        if (monthSourceItemIds.isEmpty()) return
+        for (id in sessionProcessedMediaIds) {
+            if (id in monthSourceItemIds) monthDecidedIds += id
+        }
+        if (_rememberProcessedMediaEnabled) {
+            for (id in processedMediaIds) {
+                if (id in monthSourceItemIds) monthDecidedIds += id
+            }
+        }
+        for (change in pendingChanges) {
+            if (change.item.id in monthSourceItemIds) monthDecidedIds += change.item.id
+        }
+    }
+
+    /** Delta: [itemId] gained a pending decision. Idempotent. */
+    private fun markMonthDecided(itemId: String) {
+        if (itemId in monthScopeItemIds) monthDecidedIds += itemId
+    }
+
+    /**
+     * Delta: the pending decision(s) for [itemId] were removed
+     * (jump/revert). It stays decided only if already applied or
+     * remembered processed. Idempotent.
+     */
+    private fun unmarkMonthDecidedIfNotProcessed(itemId: String) {
+        val stillProcessed = itemId in sessionProcessedMediaIds ||
+            (_rememberProcessedMediaEnabled && itemId in processedMediaIds)
+        if (!stillProcessed) monthDecidedIds -= itemId
+    }
+
+    /**
+     * Persists the current pending decisions for the month so leaving and
+     * re-entering restores them (applicable only from the review, never
+     * automatically). No-op in folder sessions; returns the write job.
+     *
+     * Scoped merge (R1): the write only replaces records of this
+     * session's items, preserving the other media type's decisions.
+     * Coalesced (R5): rapid swipes cancel the previous not-yet-written
+     * persist and collapse into one encode (off the main thread) +
+     * DataStore edit; [flush] skips the coalescing delay for exit.
+     * Guaranteed (R6): runs on MonthPendingPersist's
+     * application-lifetime scope with a NonCancellable write under
+     * its shared mutex, generation-checked inside the lock, so
+     * ViewModel destruction or a racing apply/redo/reset clear can
+     * neither lose nor resurrect decisions. A failed write sets the
+     * shared persist-failed flag instead of failing silently (S3).
+     */
+    private fun persistMonthPending(
+        changes: List<PendingChange>,
+        flush: Boolean = false
+    ): Job? {
+        // A global reset landed while this session was in the back
+        // stack (RR1): the set handed in is pre-reset, never write it.
+        if (dropPreResetStateIfNeeded()) return null
+        val monthKey = monthKeyOrNull() ?: return null
+        val scopeIds = monthScopeItemIds
+        // Keyed by month (S2): coalescing cancels only this month's
+        // previous not-yet-written persist, never another month's.
+        return MonthPendingPersist.launch(monthKey) { token ->
+            try {
+                if (!flush) delay(MONTH_PERSIST_COALESCE_MS)
+                val records = encodeMonthPending(changes, scopeIds)
+                val wrote = MonthPendingPersist.withWriteLock {
+                    if (!MonthPendingPersist.isCurrent(token)) {
+                        false
+                    } else {
+                        preferencesRepository.saveMonthPending(monthKey, records, scopeIds)
+                        true
+                    }
+                }
+                if (wrote) MonthPendingPersist.markPersistSucceeded(monthKey)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Visible, not just logged (S3/RR3): this month's
+                // failure drives a toast now, in home and on re-entry
+                // until a write of THIS month succeeds.
+                MonthPendingPersist.markPersistFailed(monthKey)
+                Log.e(logTag, "Saving month pending failed (${e.javaClass.simpleName})")
+            }
+        }
+    }
+
+    /**
+     * SavedState copy of pending decisions, folder sessions only. Month
+     * sessions restore from DataStore, and a whole month of Parcelable
+     * pending changes can exceed the saved-state Bundle limit (F2).
+     */
+    private fun savePendingToSavedState(changes: List<PendingChange>) {
+        savedStateHandle["pendingChanges"] =
+            if (_uiState.value.isMonthSession || changes.isEmpty()) null
+            else ArrayList(changes)
+    }
+
+    /** Encodes pending decisions of in-scope items; call off-main. */
+    private fun encodeMonthPending(
+        changes: List<PendingChange>,
+        scopeIds: Set<String>
+    ): Set<String> = changes.mapNotNull { change ->
+        val decoded: Triple<MonthPendingAction, String?, Long?> =
+            when (val a = change.action) {
+                is SwiperAction.Keep -> Triple(MonthPendingAction.KEEP, null, null)
+                is SwiperAction.Delete -> Triple(MonthPendingAction.DELETE, null, null)
+                is SwiperAction.Move -> Triple(MonthPendingAction.MOVE, a.targetFolderPath, null)
+                is SwiperAction.Screenshot -> Triple(MonthPendingAction.SCREENSHOT, null, a.timestampMicros)
+                is SwiperAction.ScreenshotAndDelete ->
+                    Triple(MonthPendingAction.SCREENSHOT_DELETE, null, a.timestampMicros)
+            }
+        // Only decisions on items of this session are saved under it.
+        if (change.item.id !in scopeIds) null
+        else MonthPendingCodec.encode(
+            MonthPendingRecord(
+                change.item.id, decoded.first, decoded.second, decoded.third,
+                change.timestamp
+            )
+        )
+    }.toSet()
+
+    /**
+     * Serialized scoped clear of saved pending (apply), invalidating
+     * this month's in-flight persist first so it cannot land after
+     * the clear and resurrect applied decisions.
+     */
+    private suspend fun clearMonthPendingScoped(monthKey: String) {
+        val scopeIds = monthScopeItemIds
+        // Invalidate this month only (S2), then clear under the shared
+        // write lock: an in-flight write of this month either landed
+        // before the clear or is discarded by its generation check;
+        // other months' flushes are untouched.
+        MonthPendingPersist.invalidate(monthKey)
+        try {
+            MonthPendingPersist.withWriteLock {
+                preferencesRepository.clearMonthPending(monthKey, scopeIds)
+            }
+            MonthPendingPersist.markPersistSucceeded(monthKey)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            MonthPendingPersist.markPersistFailed(monthKey)
+            throw e
+        }
+    }
+
+    /** Rebuilds pending changes from saved records, filtered to items
+     *  still in the month. Restored decisions are never applied here. */
+    private fun restoreMonthPending(
+        encodedRecords: Set<String>,
+        monthItems: List<MediaItem>
+    ): List<PendingChange> {
+        val itemsById = monthItems.associateBy { it.id }
+        val records = encodedRecords.mapNotNull { MonthPendingCodec.decode(it) }
+        return MonthPendingCodec.filterToMonth(records, itemsById.keys).mapNotNull { record ->
+            val item = itemsById[record.itemId] ?: return@mapNotNull null
+            val action = when (record.action) {
+                MonthPendingAction.KEEP -> SwiperAction.Keep(item)
+                MonthPendingAction.DELETE -> SwiperAction.Delete(item)
+                MonthPendingAction.MOVE ->
+                    SwiperAction.Move(item, record.targetFolderPath ?: return@mapNotNull null)
+                MonthPendingAction.SCREENSHOT ->
+                    SwiperAction.Screenshot(item, record.screenshotTimestampMicros ?: -1L)
+                MonthPendingAction.SCREENSHOT_DELETE ->
+                    SwiperAction.ScreenshotAndDelete(item, record.screenshotTimestampMicros ?: -1L)
+            }
+            PendingChange(item, action, record.decidedAtMillis)
+        }
+    }
+
+    /**
+     * Grows the exposed month window to cover [focusIndex] with
+     * prefetch. While the window end does not grow, returns the cached
+     * list instance instead of copying the prefix on every decision
+     * (R9); the cache is invalidated whenever the source changes.
+     */
+    private fun expandMonthWindow(focusIndex: Int): List<MediaItem> {
+        monthWindowEnd = MonthPaging.expandedEnd(monthSourceItems.size, monthWindowEnd, focusIndex)
+        if (monthWindowEnd == monthExposedEnd) return monthExposedItems
+        monthExposedItems = MonthPaging.page(monthSourceItems, 0, monthWindowEnd)
+        monthExposedEnd = monthWindowEnd
+        return monthExposedItems
+    }
+
+    /** Exposes the whole month (completion: strip shows everything). */
+    private fun exposeWholeMonth(): List<MediaItem> {
+        monthWindowEnd = monthSourceItems.size
+        monthExposedItems = monthSourceItems
+        monthExposedEnd = monthWindowEnd
+        return monthExposedItems
     }
 
     /** Clears every piece of per-session state; preferences/theme/target
@@ -537,6 +1029,14 @@ class SwiperViewModel @Inject constructor(
     private fun resetSessionState() {
         initializeJob?.cancel()
         initializeJob = null
+        monthSourceItems = emptyList()
+        monthWindowEnd = 0
+        monthScopeItemIds = emptySet()
+        monthSourceItemIds = emptySet()
+        monthDecidedIds.clear()
+        monthExposedItems = emptyList()
+        monthExposedEnd = -1
+        monthRemovedItemIds = emptySet()
         sessionProcessedMediaIds.clear()
         processedMediaIds = emptySet()
         unindexedFileCounter.set(0)
@@ -552,12 +1052,15 @@ class SwiperViewModel @Inject constructor(
                 showRenameDialogForPath = null, showConfirmExitDialog = false,
                 videoPlaybackPosition = 0L, isCurrentItemPendingConversion = false,
                 sessionSkippedMediaIds = emptySet(), toDelete = emptyList(),
-                toKeep = emptyList(), toConvert = emptyList(), groupedMoves = emptyList()
+                toKeep = emptyList(), toConvert = emptyList(), groupedMoves = emptyList(),
+                sessionMonth = null, monthTotalCount = 0, monthDecidedCount = 0,
+                showRedoMonthConfirm = false,
+                monthPersistFailed = MonthPendingPersist.persistFailed.value
             )
         }
     }
 
-    fun initializeMedia(sourceBucketIds: List<String>) {
+    fun initializeMedia(sourceBucketIds: List<String>, forceReload: Boolean = false): Job? {
         // Month hand-off token check FIRST, before the already-loaded
         // early-return: a reused ViewModel handed a NEW month session
         // over the same bucketIds must not keep showing the old session.
@@ -565,11 +1068,18 @@ class SwiperViewModel @Inject constructor(
         // NOT fall back to loading whole folders (broader scope).
         val savedMonthToken: String? = savedStateHandle["monthSessionToken"]
         val storeSnapshot = MonthSessionStore.snapshot
-        val tokenChanged = savedMonthToken != storeSnapshot?.token
         // bucketIds empty = fresh ViewModel restored after process death;
         // non-empty = same instance reused for a folder session, which is
-        // a legitimate token change handled by the reset below.
-        if (savedMonthToken != null && storeSnapshot == null && this.bucketIds.isEmpty()) {
+        // a legitimate token change handled by the reset below. Retry of
+        // the expired hand-off (same token, same buckets) must fail safe
+        // again, not widen to whole folders (N8); different buckets are
+        // a genuinely new session and clear the expired marker.
+        val isExpiredRetry = savedMonthToken != null && storeSnapshot == null &&
+            (this.bucketIds.isEmpty() ||
+                (savedMonthToken == expiredMonthToken && sourceBucketIds == expiredBucketIds))
+        if (isExpiredRetry) {
+            expiredMonthToken = savedMonthToken
+            expiredBucketIds = sourceBucketIds
             resetSessionState()
             this.bucketIds = sourceBucketIds
             _uiState.update {
@@ -577,11 +1087,14 @@ class SwiperViewModel @Inject constructor(
                     allMediaItems = emptyList(),
                     error = context.getString(R.string.failed_load_media_prefix, "session expired"))
             }
-            return
+            return null
         }
-        if (!tokenChanged && this.bucketIds == sourceBucketIds &&
+        expiredMonthToken = null
+        expiredBucketIds = emptyList()
+        val tokenChanged = savedMonthToken != storeSnapshot?.token
+        if (!forceReload && !tokenChanged && this.bucketIds == sourceBucketIds &&
             !_uiState.value.isLoading && _uiState.value.allMediaItems.isNotEmpty()
-        ) return
+        ) return initializeJob
         if (tokenChanged) {
             // New hand-off (or month -> folder): adopt token, full reset
             // so no pending/skip/processed state leaks across sessions.
@@ -592,12 +1105,12 @@ class SwiperViewModel @Inject constructor(
         }
         this.bucketIds = sourceBucketIds
         unindexedFileCounter.set(0)
-        // Capture this session's order once; never re-read the global
-        // store mid-load, where a newer hand-off could contaminate us.
-        val monthOrder = storeSnapshot?.orderedItemIds ?: emptyList()
-        val orderIndex = monthOrder.withIndex().associate { it.value to it.index }
 
         initializeJob = viewModelScope.launch {
+            // Global-reset epoch at init start (RR1): if a reset lands
+            // while this init is reading processed/pending, the month
+            // publish below must not resurrect the pre-reset snapshot.
+            val epochAtInitStart = MonthPendingPersist.resetEpoch.value
             _uiState.update { it.copy(isLoading = true, error = null, allMediaItems = emptyList(), currentIndex = 0, currentItem = null, isSortingComplete = false) }
 
             try {
@@ -612,40 +1125,196 @@ class SwiperViewModel @Inject constructor(
                 }
                 processedMediaIds = latestProcessedPaths
 
+                if (storeSnapshot != null) {
+                    // Month session: items come from the hand-off store
+                    // (already loaded for the home month list). NO folder
+                    // scan, NO getMediaFromBuckets, NO exists() checks:
+                    // the first page is exposed immediately, in strict
+                    // chronological order, starting at the first item
+                    // that is neither processed nor pending nor skipped.
+                    // Sort/restore/summary of a whole month is CPU work:
+                    // compute on Default, publish state back on Main (R9).
+                    val removedIds = monthRemovedItemIds
+                    val sessionProcessedSnapshot = sessionProcessedMediaIds.toSet()
+                    val processedSnapshot = processedMediaIds
+                    val currentPendingSnapshot = _uiState.value.pendingChanges
+                    val skippedSnapshot = _uiState.value.sessionSkippedMediaIds
+                    val folderNamesSnapshot = _uiState.value.folderIdToNameMap
+                    // Wait for this month's in-flight persist from a
+                    // previous instance (discard/exit) before reading,
+                    // so stale records cannot resurrect (F1). Only
+                    // this month's job (S2): another month's slow
+                    // flush must not block or be cancelled by init.
+                    storeSnapshot.month?.let { month ->
+                        MonthPendingPersist.join(MonthPendingCodec.monthKey(month))
+                    }
+                    val init = withContext(Dispatchers.Default) {
+                        val persistedRecords = storeSnapshot.month?.let { month ->
+                            preferencesRepository.monthPendingFlow.first()[
+                                MonthPendingCodec.monthKey(month)
+                            ]
+                        } ?: emptySet()
+                        val monthItems = storeSnapshot.items
+                            .filterNot { it.id in removedIds }
+                            .sortedWith(compareBy({ MonthSessions.effectiveMillis(it) }, { it.id }))
+                        val monthIds = monthItems.mapTo(HashSet()) { it.id }
+                        // A pending record for an already-processed item is
+                        // stale (applied before a crash cleared it): never
+                        // restore it, or an applied decision could re-apply.
+                        val alreadyDecidedIds = sessionProcessedSnapshot + processedSnapshot
+                        val restoredPending = restoreMonthPending(persistedRecords, monthItems)
+                            .filterNot { it.item.id in alreadyDecidedIds }
+                        // Same-session re-init: in-memory pending wins over
+                        // the persisted copy (which is written asynchronously).
+                        val currentPending = currentPendingSnapshot
+                            .filter { it.item.id in monthIds }
+                        val pending = currentPending + restoredPending.filterNot { restored ->
+                            currentPending.any {
+                                it.item.id == restored.item.id &&
+                                    it.action::class == restored.action::class
+                            }
+                        }
+                        val decidedIds = alreadyDecidedIds +
+                            pending.map { it.item.id }.toSet() +
+                            skippedSnapshot
+                        val firstIndex = MonthPaging.firstUndecidedIndex(monthItems, decidedIds)
+                        MonthInitResult(
+                            items = monthItems,
+                            scopeIds = monthIds,
+                            pending = pending,
+                            firstIndex = firstIndex,
+                            windowEnd = MonthPaging.initialEnd(monthItems.size, firstIndex),
+                            summary = processSummaryLists(pending, folderNamesSnapshot)
+                        )
+                    }
+                    // A global reset landed during this init (RR1):
+                    // the snapshot above may hold pre-reset pending/
+                    // processed; publish a clean session instead.
+                    val resetDuringInit =
+                        MonthPendingPersist.resetEpoch.value != epochAtInitStart
+                    if (resetDuringInit) {
+                        lastSeenResetEpoch = MonthPendingPersist.resetEpoch.value
+                        processedMediaIds = emptySet()
+                        sessionProcessedMediaIds.clear()
+                    }
+                    val effectivePending = if (resetDuringInit) {
+                        emptyList()
+                    } else {
+                        init.pending
+                    }
+                    val effectiveFirstIndex = if (resetDuringInit) {
+                        if (init.items.isEmpty()) -1 else 0
+                    } else {
+                        init.firstIndex
+                    }
+                    val effectiveSummary = if (resetDuringInit) {
+                        processSummaryLists(
+                            emptyList(), _uiState.value.folderIdToNameMap
+                        )
+                    } else {
+                        init.summary
+                    }
+                    monthSourceItems = init.items
+                    monthScopeItemIds = init.scopeIds
+                    monthSourceItemIds = init.scopeIds
+                    monthWindowEnd = if (resetDuringInit) {
+                        MonthPaging.initialEnd(init.items.size, effectiveFirstIndex)
+                    } else {
+                        init.windowEnd
+                    }
+                    monthExposedEnd = -1
+                    refreshMonthDecidedIds(effectivePending)
+                    savePendingToSavedState(effectivePending)
+                    val exposedItems = if (effectiveFirstIndex < 0) {
+                        exposeWholeMonth()
+                    } else {
+                        expandMonthWindow(effectiveFirstIndex)
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            allMediaItems = exposedItems,
+                            currentIndex = if (effectiveFirstIndex >= 0) {
+                                effectiveFirstIndex
+                            } else {
+                                0
+                            },
+                            currentItem = init.items.getOrNull(effectiveFirstIndex),
+                            isSortingComplete = effectiveFirstIndex < 0,
+                            pendingChanges = effectivePending,
+                            sessionSkippedMediaIds = if (resetDuringInit) {
+                                emptySet()
+                            } else {
+                                it.sessionSkippedMediaIds
+                            },
+                            toDelete = effectiveSummary.toDelete,
+                            toKeep = effectiveSummary.toKeep,
+                            toConvert = effectiveSummary.toConvert,
+                            groupedMoves = effectiveSummary.groupedMoves,
+                            sessionMonth = storeSnapshot.month,
+                            monthTotalCount = init.items.size,
+                            monthDecidedCount = monthDecidedIds.size,
+                            // Per-month failure (RR3): visible on
+                            // re-entry until this month writes OK.
+                            monthPersistFailed = MonthPendingPersist.isPersistFailed(
+                                storeSnapshot.month?.let {
+                                    MonthPendingCodec.monthKey(it)
+                                }
+                            ),
+                            showRedoMonthConfirm = false,
+                            videoPlaybackPosition = 0L,
+                            videoPlaybackSpeed = _defaultVideoSpeed,
+                            isCurrentItemPendingConversion = false
+                        )
+                    }
+                    if (effectiveFirstIndex >= 0) prewarmNextImages()
+                    return@launch
+                }
+
+                // Folder session: unchanged batched folder loading.
+                monthSourceItems = emptyList()
+                monthWindowEnd = 0
+                monthScopeItemIds = emptySet()
+                monthSourceItemIds = emptySet()
+                monthDecidedIds.clear()
+                monthExposedItems = emptyList()
+                monthExposedEnd = -1
                 var initialItemFound = false
                 val allItems = mutableListOf<MediaItem>()
+                // Throttled UI publishing after the first item (R4):
+                // every batch used to copy the whole accumulated list
+                // into state and recompose the swiper (~78 emissions
+                // for a 1.5k folder). Publish at most every 150ms,
+                // sooner if the user is about to run out of published
+                // items, and always flush the tail when loading ends.
+                var publishedSize = 0
+                var lastPublishMs = 0L
 
                 mediaRepository.getMediaFromBuckets(bucketIds)
                     .onCompletion {
                         if (!initialItemFound) {
                             _uiState.update {
-                                it.copy(isLoading = false, isSortingComplete = true, currentItem = null, allMediaItems = allItems.toList())
+                                it.copy(isLoading = false, isSortingComplete = true, currentItem = null, allMediaItems = allItems.toList(),
+                                    sessionMonth = null, monthTotalCount = 0, monthDecidedCount = 0)
                             }
                         }
                     }
                     .collect { rawBatch ->
-                        val newBatch = if (monthOrder.isEmpty()) rawBatch else {
-                            rawBatch.filter { it.id in orderIndex }
-                        }
-                        val unindexedInBatch = newBatch.filter { it.uri.scheme == "file" }.map { it.id }
+                        val unindexedInBatch = rawBatch.filter { it.uri.scheme == "file" }.map { it.id }
                         if (unindexedInBatch.isNotEmpty()) {
                             unindexedFileCounter.addAndGet(unindexedInBatch.size)
-                            viewModelScope.launch(Dispatchers.IO) {
-                                Log.d(jitlogTag, "Queueing ${unindexedInBatch.size} un-indexed files for background pre-warming.")
-                                thumbnailPrewarmer.prewarm(unindexedInBatch)
-                            }
+                            queueThumbnailPrewarm(unindexedInBatch)
                         }
 
-                        allItems.addAll(newBatch)
-                        if (monthOrder.isNotEmpty()) {
-                            allItems.sortBy { orderIndex[it.id] ?: Int.MAX_VALUE }
-                        }
+                        allItems.addAll(rawBatch)
 
                         if (!initialItemFound) {
                             val allProcessedIds = sessionProcessedMediaIds + processedMediaIds + _uiState.value.sessionSkippedMediaIds
                             val firstUnprocessedIndex = allItems.indexOfFirst { it.id !in allProcessedIds }
                             if (firstUnprocessedIndex != -1) {
                                 initialItemFound = true
+                                publishedSize = allItems.size
+                                lastPublishMs = System.currentTimeMillis()
                                 _uiState.update {
                                     it.copy(
                                         allMediaItems = allItems.toList(),
@@ -654,15 +1323,28 @@ class SwiperViewModel @Inject constructor(
                                         currentItem = allItems[firstUnprocessedIndex],
                                         videoPlaybackPosition = 0L,
                                         videoPlaybackSpeed = _defaultVideoSpeed,
-                                        isCurrentItemPendingConversion = false
+                                        isCurrentItemPendingConversion = false,
+                                        sessionMonth = null, monthTotalCount = 0, monthDecidedCount = 0
                                     )
                                 }
                                 prewarmNextImages()
                             }
                         } else {
-                            _uiState.update { it.copy(allMediaItems = allItems.toList()) }
+                            val nowMs = System.currentTimeMillis()
+                            val runningOut = _uiState.value.currentIndex >= publishedSize - 5
+                            if (runningOut || nowMs - lastPublishMs >= 150L) {
+                                publishedSize = allItems.size
+                                lastPublishMs = nowMs
+                                _uiState.update { it.copy(allMediaItems = allItems.toList()) }
+                            }
                         }
                     }
+
+                // Flush the throttled tail (R4): the last batches may
+                // have been accumulated without publishing.
+                if (initialItemFound && publishedSize != allItems.size) {
+                    _uiState.update { it.copy(allMediaItems = allItems.toList()) }
+                }
 
             } catch (e: CancellationException) {
                 throw e
@@ -671,19 +1353,39 @@ class SwiperViewModel @Inject constructor(
                 _uiState.update { it.copy(isLoading = false, error = errorMessage) }
             }
         }
+        // Returned so redo/reset/forget can hold their anti-double-tap
+        // guard until the re-init actually completes (R14).
+        return initializeJob
     }
 
+    /**
+     * Summary lists in ONE pass over [changes] (R3/R11: was 4 filters
+     * + groupBy). Same membership and order as before, including
+     * ScreenshotAndDelete appearing in both delete and convert, and
+     * move groups sorted by folder name. Callers on the swipe path
+     * no longer call this per decision at all (see processAndAdvance):
+     * the lists are rebuilt when the sheet opens or completes.
+     */
     private fun processSummaryLists(changes: List<PendingChange>, folderIdToNameMap: Map<String, String>): SummaryLists {
-        val toDelete = changes.filter { it.action is SwiperAction.Delete || it.action is SwiperAction.ScreenshotAndDelete }
-        val toKeep = changes.filter { it.action is SwiperAction.Keep }
-        val toConvert = changes.filter {
-            it.action is SwiperAction.Screenshot || it.action is SwiperAction.ScreenshotAndDelete
+        val toDelete = mutableListOf<PendingChange>()
+        val toKeep = mutableListOf<PendingChange>()
+        val toConvert = mutableListOf<PendingChange>()
+        val movesByFolder = LinkedHashMap<String, MutableList<PendingChange>>()
+        for (change in changes) {
+            when (val action = change.action) {
+                is SwiperAction.Delete -> toDelete += change
+                is SwiperAction.Keep -> toKeep += change
+                is SwiperAction.Screenshot -> toConvert += change
+                is SwiperAction.ScreenshotAndDelete -> {
+                    toDelete += change
+                    toConvert += change
+                }
+                is SwiperAction.Move ->
+                    movesByFolder.getOrPut(action.targetFolderPath) { mutableListOf() } += change
+            }
         }
-
-        val movedChanges = changes.filter { it.action is SwiperAction.Move }
-        val groupedMoves = movedChanges
-            .groupBy { (it.action as SwiperAction.Move).targetFolderPath }
-            .toList()
+        val groupedMoves = movesByFolder
+            .map { (folderId, group) -> folderId to group.toList() }
             .sortedBy { (folderId, _) -> folderIdToNameMap[folderId]?.lowercase() ?: folderId }
 
         return SummaryLists(toDelete, toKeep, toConvert, groupedMoves)
@@ -691,15 +1393,24 @@ class SwiperViewModel @Inject constructor(
 
     private fun processAndAdvance(change: PendingChange? = null, skipCurrent: Boolean = false, expectedItemId: String? = null) {
         if (_uiState.value.isApplyingChanges) return
-        change?.let { coilPreloader.preload(listOf(it.item)) }
-        prewarmNextImages()
+        // Global reset while in the back stack (RR1): restart clean
+        // first; a decision aimed at the pre-reset current item then
+        // fails the stale-item check below instead of resurrecting
+        // the pre-reset pending set.
+        dropPreResetStateIfNeeded()
+        // No preload of the item just decided (R7: it was enqueued on
+        // every swipe for a card already decoded at card size), and
+        // prewarm runs AFTER the state update below so it scans from
+        // the new current item with the decided set already updated.
 
         // Synchronous atomic update (was viewModelScope.launch): two rapid
         // swipes captured the same currentItem and both appended a decision,
         // advancing twice and skipping an unseen file. Now the first swipe
         // advances currentItem immediately, so the second swipe's change no
         // longer matches currentItem and is rejected below.
+        var pendingToPersist: List<PendingChange>? = null
         _uiState.update { currentState ->
+                pendingToPersist = null
                 val itemToProcess = currentState.currentItem ?: return@update currentState
                 if (expectedItemId != null && expectedItemId != itemToProcess.id) {
                     return@update currentState
@@ -727,39 +1438,82 @@ class SwiperViewModel @Inject constructor(
                     currentState.sessionSkippedMediaIds
                 }
 
-                savedStateHandle["pendingChanges"] = if (newPendingChanges.isNotEmpty()) ArrayList(newPendingChanges) else null
+                savePendingToSavedState(newPendingChanges)
+                if (change != null) markMonthDecided(change.item.id)
 
-                // Step 2: Find the next item to display
-                val allProcessedIds = sessionProcessedMediaIds +
-                        (if (_rememberProcessedMediaEnabled) processedMediaIds else emptySet()) +
-                        newPendingChanges.map { it.item.id }.toSet() +
-                        newSkippedIds
-
-                val nextIndexInList = currentState.allMediaItems
-                    .drop(currentState.currentIndex + 1)
-                    .indexOfFirst { it.id !in allProcessedIds }
+                // Step 2: Find the next item to display. Month sessions
+                // search the full month source, not just the exposed
+                // window, so paging can never fake completion; the
+                // window then grows to cover the next item + prefetch.
+                // The search wraps around to earlier undecided items
+                // before declaring completion (R4: jump/revert near the
+                // end must not fake a completed month/folder), scans by
+                // index with no drop() copy and no union of the decided
+                // sets (R9: monthDecidedIds is maintained incrementally).
+                val searchList = if (monthSourceItems.isNotEmpty()) {
+                    monthSourceItems
+                } else {
+                    currentState.allMediaItems
+                }
+                val pendingIds = if (monthSourceItems.isNotEmpty()) {
+                    emptySet()
+                } else {
+                    newPendingChanges.mapTo(HashSet()) { it.item.id }
+                }
+                val nextIndexInList = MonthPaging.nextUndecidedIndex(
+                    searchList, currentState.currentIndex
+                ) { id ->
+                    id in newSkippedIds || (if (monthSourceItems.isNotEmpty()) {
+                        id in monthDecidedIds
+                    } else {
+                        id in sessionProcessedMediaIds || id in pendingIds ||
+                            (_rememberProcessedMediaEnabled && id in processedMediaIds)
+                    })
+                }
 
                 val nextItem: MediaItem?
                 val nextIndex: Int
                 val isSortingComplete: Boolean
 
                 if (nextIndexInList != -1) {
-                    val actualIndex = currentState.currentIndex + 1 + nextIndexInList
-                    nextIndex = actualIndex
-                    nextItem = currentState.allMediaItems.getOrNull(actualIndex)
+                    nextIndex = nextIndexInList
+                    nextItem = searchList.getOrNull(nextIndex)
                     isSortingComplete = nextItem == null
                 } else {
                     nextIndex = currentState.currentIndex // Keep index, but item becomes null
                     nextItem = null
                     isSortingComplete = true
                 }
+                val exposedItems = if (monthSourceItems.isNotEmpty()) {
+                    // At completion expose the whole month for the strip.
+                    if (isSortingComplete) exposeWholeMonth()
+                    else expandMonthWindow(nextIndex)
+                } else {
+                    currentState.allMediaItems
+                }
+                if (change != null) pendingToPersist = newPendingChanges
 
-                // Step 3: Recalculate summary lists
-                val summary = processSummaryLists(newPendingChanges, currentState.folderIdToNameMap)
+                // Step 3: Summary lists only when the sheet is about
+                // to show (completion) or is already open (R3/R11):
+                // rebuilding them on every swipe was O(pending) work
+                // on the main thread for lists nobody was looking at.
+                // showSummarySheet() rebuilds them on open, so the
+                // stale lists kept here are never displayed.
+                val summary = if (isSortingComplete || currentState.showSummarySheet) {
+                    processSummaryLists(newPendingChanges, currentState.folderIdToNameMap)
+                } else {
+                    null
+                }
 
                 // Step 4: Return the new, fully-formed state
                 currentState.copy(
+                    allMediaItems = exposedItems,
                     pendingChanges = newPendingChanges,
+                    monthDecidedCount = if (currentState.isMonthSession) {
+                        monthDecidedIds.size
+                    } else {
+                        currentState.monthDecidedCount
+                    },
                     sessionSkippedMediaIds = newSkippedIds,
                     currentIndex = nextIndex,
                     currentItem = nextItem,
@@ -769,12 +1523,14 @@ class SwiperViewModel @Inject constructor(
                     videoPlaybackSpeed = _defaultVideoSpeed,
                     isVideoMuted = true,
                     isCurrentItemPendingConversion = false,
-                    toDelete = summary.toDelete,
-                    toKeep = summary.toKeep,
-                    toConvert = summary.toConvert,
-                    groupedMoves = summary.groupedMoves
+                    toDelete = summary?.toDelete ?: currentState.toDelete,
+                    toKeep = summary?.toKeep ?: currentState.toKeep,
+                    toConvert = summary?.toConvert ?: currentState.toConvert,
+                    groupedMoves = summary?.groupedMoves ?: currentState.groupedMoves
                 )
         }
+        pendingToPersist?.let { persistMonthPending(it) }
+        prewarmNextImages()
     }
 
     fun handleSwipeLeft() {
@@ -816,7 +1572,9 @@ class SwiperViewModel @Inject constructor(
     fun jumpToIndex(index: Int) {
         val state = _uiState.value
         if (state.isApplyingChanges || index !in state.allMediaItems.indices) return
+        var pendingToPersist: List<PendingChange>? = null
         _uiState.update { currentState ->
+            pendingToPersist = null
             // Re-check inside the atomic update: state may have moved on
             // between the guard above and here.
             if (currentState.isApplyingChanges || index !in currentState.allMediaItems.indices) {
@@ -832,11 +1590,24 @@ class SwiperViewModel @Inject constructor(
                 return@update currentState
             }
             val newPendingChanges = currentState.pendingChanges.filterNot { it.item.id == targetItem.id }
-            savedStateHandle["pendingChanges"] =
-                if (newPendingChanges.isNotEmpty()) ArrayList(newPendingChanges) else null
-            val summary = processSummaryLists(newPendingChanges, currentState.folderIdToNameMap)
+            savePendingToSavedState(newPendingChanges)
+            if (hasPendingForTarget) unmarkMonthDecidedIfNotProcessed(targetItem.id)
+            // Summary lists stay stale until the sheet reopens (R3).
+            if (newPendingChanges.size != currentState.pendingChanges.size) {
+                pendingToPersist = newPendingChanges
+            }
             currentState.copy(
+                allMediaItems = if (monthSourceItems.isNotEmpty()) {
+                    expandMonthWindow(index)
+                } else {
+                    currentState.allMediaItems
+                },
                 pendingChanges = newPendingChanges,
+                monthDecidedCount = if (currentState.isMonthSession) {
+                    monthDecidedIds.size
+                } else {
+                    currentState.monthDecidedCount
+                },
                 sessionSkippedMediaIds = currentState.sessionSkippedMediaIds - targetItem.id,
                 currentIndex = index,
                 currentItem = targetItem,
@@ -846,26 +1617,36 @@ class SwiperViewModel @Inject constructor(
                 videoPlaybackPosition = 0L,
                 videoPlaybackSpeed = _defaultVideoSpeed,
                 isVideoMuted = true,
-                isCurrentItemPendingConversion = false,
-                toDelete = summary.toDelete,
-                toKeep = summary.toKeep,
-                toConvert = summary.toConvert,
-                groupedMoves = summary.groupedMoves
+                isCurrentItemPendingConversion = false
             )
         }
+        pendingToPersist?.let { persistMonthPending(it) }
         prewarmNextImages()
     }
 
     fun handleSwipeDown() {
-        val currentItem = _uiState.value.currentItem ?: return
+        // Capture the swiped item NOW (R3): resolving the configured
+        // action is asynchronous and the card springs back immediately,
+        // so the user may already have decided the next item when the
+        // action runs. Move/skip are discarded if the item changed;
+        // share/open act on the captured item, never the new current.
+        val swipedItem = _uiState.value.currentItem ?: return
         viewModelScope.launch {
-            when(swipeDownAction.first()) {
+            when (swipeDownAction.first()) {
                 SwipeDownAction.NONE -> { /* Do nothing */ }
-                SwipeDownAction.MOVE_TO_EDIT -> moveToEditFolder()
-                SwipeDownAction.SKIP_ITEM -> handleSkip()
-                SwipeDownAction.ADD_TARGET_FOLDER -> showAddTargetFolderDialog()
-                SwipeDownAction.SHARE -> shareCurrentItem()
-                SwipeDownAction.OPEN_WITH -> openCurrentItem()
+                SwipeDownAction.MOVE_TO_EDIT -> moveToEditFolderFor(swipedItem)
+                SwipeDownAction.SKIP_ITEM ->
+                    processAndAdvance(skipCurrent = true, expectedItemId = swipedItem.id)
+                SwipeDownAction.ADD_TARGET_FOLDER -> {
+                    // The dialog is modal, so the item cannot change
+                    // while it is open; only refuse to open it for an
+                    // item that is no longer current.
+                    if (_uiState.value.currentItem?.id == swipedItem.id) {
+                        showAddTargetFolderDialog()
+                    }
+                }
+                SwipeDownAction.SHARE -> shareItem(swipedItem)
+                SwipeDownAction.OPEN_WITH -> openItem(swipedItem)
             }
         }
     }
@@ -877,11 +1658,17 @@ class SwiperViewModel @Inject constructor(
 
     fun moveToFolder(folderPath: String) {
         val currentItem = _uiState.value.currentItem ?: return
-        val change = PendingChange(currentItem, SwiperAction.Move(currentItem, folderPath))
-        processAndAdvance(change)
+        moveToFolderFor(currentItem, folderPath)
+    }
+
+    /** Move decision for a captured item; discarded if it is no longer current. */
+    private fun moveToFolderFor(item: MediaItem, folderPath: String) {
+        val change = PendingChange(item, SwiperAction.Move(item, folderPath))
+        processAndAdvance(change, expectedItemId = item.id)
     }
 
     fun addScreenshotChange(timestampMicros: Long) {
+        if (_uiState.value.isApplyingChanges) return
         viewModelScope.launch {
             val currentItem = _uiState.value.currentItem ?: return@launch
             if (!currentItem.isVideo || _uiState.value.isCurrentItemPendingConversion) return@launch
@@ -903,22 +1690,25 @@ class SwiperViewModel @Inject constructor(
                 processAndAdvance(change)
             } else {
                 // Just add the change without advancing
+                markMonthDecided(change.item.id)
                 _uiState.update { currentState ->
                     val newChanges = currentState.pendingChanges + change
-                    val summary = processSummaryLists(newChanges, currentState.folderIdToNameMap)
+                    // Summary lists rebuilt on sheet open (R3); no
+                    // preload of the just-decided item either (R7).
                     currentState.copy(
                         pendingChanges = newChanges,
+                        monthDecidedCount = if (currentState.isMonthSession) {
+                            monthDecidedIds.size
+                        } else {
+                            currentState.monthDecidedCount
+                        },
                         isCurrentItemPendingConversion = true,
-                        toastMessage = context.getString(R.string.added_screenshot_toast),
-                        toDelete = summary.toDelete,
-                        toKeep = summary.toKeep,
-                        toConvert = summary.toConvert,
-                        groupedMoves = summary.groupedMoves
+                        toastMessage = context.getString(R.string.added_screenshot_toast)
                     ).also {
-                        savedStateHandle["pendingChanges"] = ArrayList(newChanges)
-                        coilPreloader.preload(listOf(change.item))
+                        savePendingToSavedState(newChanges)
                     }
                 }
+                persistMonthPending(_uiState.value.pendingChanges)
             }
             dismissMediaItemMenu()
         }
@@ -926,6 +1716,10 @@ class SwiperViewModel @Inject constructor(
 
     fun moveToEditFolder() {
         val currentItem = _uiState.value.currentItem ?: return
+        moveToEditFolderFor(currentItem)
+    }
+
+    private fun moveToEditFolderFor(currentItem: MediaItem) {
         viewModelScope.launch {
             val parentPath = withContext(Dispatchers.IO) {
                 try {
@@ -951,7 +1745,10 @@ class SwiperViewModel @Inject constructor(
                     }
                 }
 
-                moveToFolder(toEditPath)
+                // Captured item + expectedItemId guard: if the user
+                // already decided another item during the IO above,
+                // the move is discarded instead of landing on it (R3).
+                moveToFolderFor(currentItem, toEditPath)
             } else {
                 _uiState.update { it.copy(toastMessage = context.getString(R.string.could_not_find_parent)) }
             }
@@ -968,8 +1765,21 @@ class SwiperViewModel @Inject constructor(
      * always go to the trash, even with [permanentDelete].
      */
     fun applyChanges(permanentDelete: Boolean = false) {
+        // Global reset while in the back stack (RR1): the pending set
+        // is pre-reset and must never be applied.
+        if (dropPreResetStateIfNeeded()) return
         if (!applyInProgress.compareAndSet(false, true)) {
             Log.w(logTag, "applyChanges ignored: already in progress")
+            return
+        }
+        // Never apply while a reset/forget/rename/redo is mid-flight
+        // (N2): those refuse to start during an apply, and this closes
+        // the reverse race (apply starting during one of them).
+        if (redoInProgress.get() || resetHistoryInProgress.get() ||
+            forgetFolderInProgress.get() || renameFolderInProgress.get()
+        ) {
+            Log.w(logTag, "applyChanges ignored: another operation in progress")
+            applyInProgress.set(false)
             return
         }
         _uiState.update { it.copy(isApplyingChanges = true) }
@@ -999,7 +1809,7 @@ class SwiperViewModel @Inject constructor(
                         groupedMoves = summary.groupedMoves
                     )
                 }
-                savedStateHandle["pendingChanges"] = ArrayList(validatedChanges)
+                savePendingToSavedState(validatedChanges)
             }
 
             if (validatedChanges.isEmpty()) {
@@ -1026,8 +1836,16 @@ class SwiperViewModel @Inject constructor(
                     val newItem: MediaItem?,
                     val trashOutcome: Esito?
                 )
+                // Bounded parallelism (C1): each conversion holds a
+                // full-resolution frame (~33MB for 4K) plus retriever
+                // buffers; unbounded async on Dispatchers.IO meant
+                // 10-20 screenshot decisions could peak at hundreds
+                // of MB and OOM mid-apply. Two at a time keeps the
+                // peak bounded while still overlapping encode/IO.
+                val conversionSemaphore = Semaphore(2)
                 val conversionJobs = conversionActions.map { change ->
                     async {
+                      conversionSemaphore.withPermit {
                         when (val action = change.action) {
                             is SwiperAction.Screenshot -> ConversionOutcome(
                                 itemId = change.item.id,
@@ -1052,6 +1870,7 @@ class SwiperViewModel @Inject constructor(
                             }
                             else -> ConversionOutcome(change.item.id, null, null)
                         }
+                      }
                     }
                 }
                 conversionJobs.awaitAll().forEach { outcome ->
@@ -1261,6 +2080,25 @@ class SwiperViewModel @Inject constructor(
                     withContext(NonCancellable) { preferencesRepository.addProcessedMediaPaths(permanentPathsToStore) }
                 }
 
+                // Applied month decisions are no longer pending: clear
+                // the saved set so re-entering never restores them.
+                // Scoped (R1): a filtered session's apply must not erase
+                // the other media type's still-pending decisions.
+                // Originals that left their path (delete/move/screenshot-
+                // delete) are remembered so redo cannot resurrect them.
+                if (_uiState.value.isMonthSession) {
+                    monthRemovedItemIds = monthRemovedItemIds + originalChanges
+                        .filter {
+                            it.action is SwiperAction.Delete ||
+                                it.action is SwiperAction.Move ||
+                                it.action is SwiperAction.ScreenshotAndDelete
+                        }
+                        .map { it.item.id }.toSet()
+                    monthKeyOrNull()?.let { monthKey ->
+                        clearMonthPendingScoped(monthKey)
+                    }
+                }
+
                 // Informational widget only: aggregate counters, recorded
                 // solely after the whole apply succeeded.
                 val reviewedItems = originalChanges.distinctBy { it.item.id }
@@ -1289,9 +2127,15 @@ class SwiperViewModel @Inject constructor(
                 )
 
                 val emptyChanges = emptyList<PendingChange>()
+                refreshMonthDecidedIds(emptyChanges)
                 val summary = processSummaryLists(emptyChanges, _uiState.value.folderIdToNameMap)
                 _uiState.update { it.copy(
                     pendingChanges = emptyChanges,
+                    monthDecidedCount = if (it.isMonthSession) {
+                        monthDecidedIds.size
+                    } else {
+                        it.monthDecidedCount
+                    },
                     showSummarySheet = false,
                     isApplyingChanges = false,
                     toastMessage = context.getString(R.string.changes_applied_success),
@@ -1356,7 +2200,17 @@ class SwiperViewModel @Inject constructor(
     }
 
     fun forgetSortedMediaInFolder(folderPath: String) {
+        // Guarded like decide/redo (N2/R14): starting during an apply
+        // would re-init the session (clearing isApplyingChanges)
+        // while the apply is still running.
+        if (_uiState.value.isApplyingChanges || applyInProgress.get()) return
+        if (!forgetFolderInProgress.compareAndSet(false, true)) return
         viewModelScope.launch {
+          try {
+            // Scoped forget: processed marks of this folder only.
+            // Pending decisions are deliberately kept (they are not
+            // applied history; discarding them is resetPendingChanges),
+            // unlike the global reset which clears all pending (R12).
             // Remove from persistent storage
             preferencesRepository.removeProcessedMediaPathsInFolder(folderPath)
             preferencesRepository.removePermanentlySortedFolder(folderPath)
@@ -1376,8 +2230,12 @@ class SwiperViewModel @Inject constructor(
             }
 
             _uiState.update { it.copy(toastMessage = context.getString(R.string.forget_success_toast, File(folderPath).name)) }
-            // Re-initialize media to reflect the changes immediately
-            initializeMedia(bucketIds)
+            // Re-initialize media to reflect the changes immediately;
+            // hold the guard until that init completes (R14).
+            initializeMedia(bucketIds, forceReload = true)?.join()
+          } finally {
+            forgetFolderInProgress.set(false)
+          }
         }
     }
 
@@ -1388,7 +2246,7 @@ class SwiperViewModel @Inject constructor(
         if (newFolderName.isNotBlank()) {
             val parentPath = searchState.browsePath ?: searchState.searchQuery
             if (parentPath.isNotBlank()) {
-                createAndAddTargetFolder(newFolderName, parentPath, addToFavorites, alsoMove)
+                createAndAddTargetFolder(newFolderName, parentPath, addToFavorites, alsoMove, _uiState.value.currentItem)
             } else {
                 _uiState.update { it.copy(toastMessage = context.getString(R.string.select_parent_location_toast)) }
             }
@@ -1396,7 +2254,7 @@ class SwiperViewModel @Inject constructor(
         else {
             val importPath = searchState.browsePath
             if (importPath != null) {
-                importTargetFolder(importPath, addToFavorites, alsoMove)
+                importTargetFolder(importPath, addToFavorites, alsoMove, _uiState.value.currentItem)
             } else {
                 _uiState.update { it.copy(toastMessage = context.getString(R.string.select_folder_import_toast)) }
             }
@@ -1408,7 +2266,7 @@ class SwiperViewModel @Inject constructor(
         folderSearchManager.selectPath(defaultPath)
     }
 
-    private fun createAndAddTargetFolder(newFolderName: String, parentPath: String, addToFavorites: Boolean, alsoMove: Boolean) {
+    private fun createAndAddTargetFolder(newFolderName: String, parentPath: String, addToFavorites: Boolean, alsoMove: Boolean, itemToMove: MediaItem?) {
         viewModelScope.launch {
             mediaRepository.createNewFolder(newFolderName, parentPath).onSuccess { newFolderPath ->
                 lastUsedTargetPath = parentPath
@@ -1419,8 +2277,10 @@ class SwiperViewModel @Inject constructor(
                 if (addToFavorites) {
                     preferencesRepository.addTargetFavoriteFolder(newFolderPath)
                 }
-                if (alsoMove) {
-                    moveToFolder(newFolderPath)
+                if (alsoMove && itemToMove != null) {
+                    // Captured at confirm time; discarded if the user
+                    // has since decided another item (R3).
+                    moveToFolderFor(itemToMove, newFolderPath)
                 }
                 dismissAddTargetFolderDialog()
             }.onFailure { exception ->
@@ -1430,7 +2290,7 @@ class SwiperViewModel @Inject constructor(
         }
     }
 
-    private fun importTargetFolder(path: String, addToFavorites: Boolean, alsoMove: Boolean) {
+    private fun importTargetFolder(path: String, addToFavorites: Boolean, alsoMove: Boolean, itemToMove: MediaItem?) {
         viewModelScope.launch {
             lastUsedTargetPath = path
             val name = mediaRepository.getFolderNames(setOf(path))[path] ?: path.substringAfterLast('/')
@@ -1441,8 +2301,8 @@ class SwiperViewModel @Inject constructor(
             if (addToFavorites) {
                 preferencesRepository.addTargetFavoriteFolder(path)
             }
-            if (alsoMove) {
-                moveToFolder(path)
+            if (alsoMove && itemToMove != null) {
+                moveToFolderFor(itemToMove, path)
             }
             dismissAddTargetFolderDialog()
         }
@@ -1466,13 +2326,20 @@ class SwiperViewModel @Inject constructor(
     }
 
     fun renameTargetFolder(oldPath: String, newName: String) {
+        // Guarded like decide/redo (N2/R14): renaming a MOVE target
+        // mid-apply would rewrite pending the apply is executing.
+        if (_uiState.value.isApplyingChanges || applyInProgress.get()) return
+        if (!renameFolderInProgress.compareAndSet(false, true)) return
         viewModelScope.launch {
+          try {
             fileOperationsHelper.renameFolder(oldPath, newName).onSuccess { newPath ->
                 preferencesRepository.updateFolderPath(oldPath, newPath)
                 if (newlyAddedTargetFolders.value.containsKey(oldPath)) {
                     newlyAddedTargetFolders.update { (it - oldPath) + (newPath to newName) }
                 }
+                var pendingToPersist: List<PendingChange>? = null
                 _uiState.update { currentState ->
+                    pendingToPersist = null
                     val currentChanges = currentState.pendingChanges
                     val updatedChanges = currentChanges.map { change ->
                         if (change.action is SwiperAction.Move && change.action.targetFolderPath == oldPath) {
@@ -1482,6 +2349,7 @@ class SwiperViewModel @Inject constructor(
                         }
                     }
                     val summary = processSummaryLists(updatedChanges, currentState.folderIdToNameMap)
+                    if (updatedChanges != currentChanges) pendingToPersist = updatedChanges
                     currentState.copy(
                         pendingChanges = updatedChanges,
                         toastMessage = context.getString(R.string.folder_renamed_success),
@@ -1492,6 +2360,7 @@ class SwiperViewModel @Inject constructor(
                         groupedMoves = summary.groupedMoves
                     )
                 }
+                pendingToPersist?.let { persistMonthPending(it) }
             }.onFailure { error ->
                 val errorMessage = context.getString(R.string.error_prefix, error.message)
                 _uiState.update { it.copy(
@@ -1499,6 +2368,9 @@ class SwiperViewModel @Inject constructor(
                     showRenameDialogForPath = null
                 )}
             }
+          } finally {
+            renameFolderInProgress.set(false)
+          }
         }
     }
 
@@ -1513,6 +2385,10 @@ class SwiperViewModel @Inject constructor(
 
     fun shareCurrentItem() {
         val currentItem = _uiState.value.currentItem ?: return
+        shareItem(currentItem)
+    }
+
+    private fun shareItem(currentItem: MediaItem) {
         dismissMediaItemMenu()
         viewModelScope.launch {
             val shareUri = withContext(Dispatchers.IO) { preparaUriCondivisibile(currentItem) }
@@ -1540,6 +2416,10 @@ class SwiperViewModel @Inject constructor(
 
     fun openCurrentItem() {
         val currentItem = _uiState.value.currentItem ?: return
+        openItem(currentItem)
+    }
+
+    private fun openItem(currentItem: MediaItem) {
         dismissMediaItemMenu()
         viewModelScope.launch {
             val viewUri = withContext(Dispatchers.IO) { preparaUriCondivisibile(currentItem) }
@@ -1701,23 +2581,70 @@ class SwiperViewModel @Inject constructor(
     }
 
     fun onNavigateUp() {
+        if (_uiState.value.isApplyingChanges) return
         logJitSummary()
         if (_uiState.value.pendingChanges.isNotEmpty()) {
             _uiState.update { it.copy(showConfirmExitDialog = true) }
         } else {
-            sessionHiddenTargetFolders.value = emptySet()
-            viewModelScope.launch {
-                _navigationEvent.tryEmit(NavigationEvent.NavigateUp)
-            }
+            // No pending in memory, but a coalesced persist (e.g. the
+            // revert/reset that emptied the list) may not have landed:
+            // flush the scoped empty set before leaving so discarded
+            // decisions cannot resurrect on re-entry (R6).
+            flushMonthPendingAndNavigate()
         }
     }
 
+    /**
+     * Leaves the swiper. In a month session pending decisions stay saved
+     * for the month and are restored on re-entry (review-only apply);
+     * discarding them is the explicit resetPendingChanges() action.
+     * Folder sessions keep the previous behaviour.
+     */
     fun confirmExit() {
+        if (_uiState.value.isApplyingChanges) return
+        flushMonthPendingAndNavigate()
+    }
+
+    /**
+     * "Back to months" from the completion screen (R13): goes through
+     * the same pending flush as back/top-bar instead of navigating
+     * immediately, so a just-cleared pending set cannot resurrect if
+     * the process dies right after the tap. The home search reset is
+     * preserved via [NavigationEvent.NavigateUpAndReset].
+     */
+    fun onBackToMonths() {
+        if (_uiState.value.isApplyingChanges || applyInProgress.get()) return
+        flushMonthPendingAndNavigate(resetSearch = true)
+    }
+
+    /**
+     * Flushes pending decisions (no coalescing delay) and navigates up
+     * once the write landed, waiting at most
+     * [MONTH_PERSIST_FLUSH_TIMEOUT_MS] so the UI never blocks long; the
+     * NonCancellable write on the application scope still completes
+     * after a timeout, and re-entry reads it once landed (R6).
+     */
+    private fun flushMonthPendingAndNavigate(resetSearch: Boolean = false) {
+        if (!exitFlushInProgress.compareAndSet(false, true)) return
+        val flushJob = if (_uiState.value.isMonthSession) {
+            persistMonthPending(_uiState.value.pendingChanges, flush = true)
+        } else {
+            null
+        }
         viewModelScope.launch {
+            if (flushJob != null) {
+                withTimeoutOrNull(MONTH_PERSIST_FLUSH_TIMEOUT_MS) { flushJob.join() }
+            }
             logJitSummary()
             sessionHiddenTargetFolders.value = emptySet()
             _uiState.update { it.copy(showConfirmExitDialog = false) }
-            _navigationEvent.tryEmit(NavigationEvent.NavigateUp)
+            _navigationEvent.tryEmit(
+                if (resetSearch) NavigationEvent.NavigateUpAndReset
+                else NavigationEvent.NavigateUp
+            )
+            // Released after navigating so re-entering this session
+            // can flush again; the double tap in between is ignored.
+            exitFlushInProgress.set(false)
         }
     }
 
@@ -1726,7 +2653,17 @@ class SwiperViewModel @Inject constructor(
     }
 
     fun cancelExitAndShowSummary() {
-        _uiState.update { it.copy(showConfirmExitDialog = false, showSummarySheet = true) }
+        _uiState.update { currentState ->
+            val summary = processSummaryLists(currentState.pendingChanges, currentState.folderIdToNameMap)
+            currentState.copy(
+                showConfirmExitDialog = false,
+                showSummarySheet = true,
+                toDelete = summary.toDelete,
+                toKeep = summary.toKeep,
+                toConvert = summary.toConvert,
+                groupedMoves = summary.groupedMoves
+            )
+        }
     }
 
     fun toggleFolderBarExpansion() {
@@ -1745,8 +2682,25 @@ class SwiperViewModel @Inject constructor(
         }
     }
 
-    fun showSummarySheet() { _uiState.update { it.copy(showSummarySheet = true) } }
-    fun dismissSummarySheet() { _uiState.update { it.copy(showSummarySheet = false) } }
+    fun showSummarySheet() {
+        // Summary lists are rebuilt here, on open (R3/R11): the swipe
+        // path no longer maintains them per decision.
+        _uiState.update { currentState ->
+            val summary = processSummaryLists(currentState.pendingChanges, currentState.folderIdToNameMap)
+            currentState.copy(
+                showSummarySheet = true,
+                toDelete = summary.toDelete,
+                toKeep = summary.toKeep,
+                toConvert = summary.toConvert,
+                groupedMoves = summary.groupedMoves
+            )
+        }
+    }
+    fun dismissSummarySheet() {
+        // Not dismissible mid-apply (R14), whatever the caller.
+        if (_uiState.value.isApplyingChanges || applyInProgress.get()) return
+        _uiState.update { it.copy(showSummarySheet = false) }
+    }
 
     fun revertLastChange() {
         val lastChange = _uiState.value.pendingChanges.maxByOrNull { it.timestamp }
@@ -1757,18 +2711,44 @@ class SwiperViewModel @Inject constructor(
 
     fun revertChange(changeToRevert: PendingChange) {
         if (_uiState.value.isApplyingChanges) return
+        var pendingToPersist: List<PendingChange>? = null
         _uiState.update { currentState ->
-            val updatedPendingChanges = currentState.pendingChanges.filterNot { it.timestamp == changeToRevert.timestamp }
-            savedStateHandle["pendingChanges"] = ArrayList(updatedPendingChanges)
+            pendingToPersist = null
+            // Timestamp alone can collide for restored decisions decided
+            // in the same millisecond: match item + action too.
+            val updatedPendingChanges = currentState.pendingChanges.filterNot {
+                it.timestamp == changeToRevert.timestamp &&
+                    it.item.id == changeToRevert.item.id &&
+                    it.action::class == changeToRevert.action::class
+            }
+            if (updatedPendingChanges.size != currentState.pendingChanges.size) {
+                pendingToPersist = updatedPendingChanges
+                if (updatedPendingChanges.none { it.item.id == changeToRevert.item.id }) {
+                    unmarkMonthDecidedIfNotProcessed(changeToRevert.item.id)
+                }
+            }
+            savePendingToSavedState(updatedPendingChanges)
             val summary = processSummaryLists(updatedPendingChanges, currentState.folderIdToNameMap)
 
             val originalItemToRestoreId = changeToRevert.item.id
-            val restoredItemIndex = currentState.allMediaItems.indexOfFirst { it.id == originalItemToRestoreId }
+            // Month: the reverted item may sit beyond the exposed window
+            // (restored pending); search the full source and expand.
+            val searchList = if (monthSourceItems.isNotEmpty()) {
+                monthSourceItems
+            } else {
+                currentState.allMediaItems
+            }
+            val restoredItemIndex = searchList.indexOfFirst { it.id == originalItemToRestoreId }
             val currentSwiperIndex = currentState.currentIndex
             val shouldKeepSheetOpen = currentState.showSummarySheet && updatedPendingChanges.isNotEmpty()
 
             var finalState = currentState.copy(
                 pendingChanges = updatedPendingChanges,
+                monthDecidedCount = if (currentState.isMonthSession) {
+                    monthDecidedIds.size
+                } else {
+                    currentState.monthDecidedCount
+                },
                 showSummarySheet = shouldKeepSheetOpen,
                 toDelete = summary.toDelete,
                 toKeep = summary.toKeep,
@@ -1787,7 +2767,12 @@ class SwiperViewModel @Inject constructor(
             // Case 2: The reverted item is a previous item in the swiper list.
             if (restoredItemIndex != -1 && (restoredItemIndex < currentSwiperIndex || currentState.isSortingComplete)) {
                 finalState = finalState.copy(
-                    currentItem = finalState.allMediaItems[restoredItemIndex],
+                    allMediaItems = if (monthSourceItems.isNotEmpty()) {
+                        expandMonthWindow(restoredItemIndex)
+                    } else {
+                        currentState.allMediaItems
+                    },
+                    currentItem = searchList[restoredItemIndex],
                     currentIndex = restoredItemIndex,
                     isSortingComplete = false,
                     error = null,
@@ -1798,11 +2783,24 @@ class SwiperViewModel @Inject constructor(
             }
             finalState
         }
+        pendingToPersist?.let { persistMonthPending(it) }
     }
 
 
+    /**
+     * Explicit discard of all pending decisions. In a month session this
+     * also clears the saved pending set for this session's scope only
+     * (R1: the other media type's saved decisions survive), bumps the
+     * persist generation so a late coalesced write cannot resurrect
+     * the discarded decisions (R6), and flushes immediately.
+     */
     fun resetPendingChanges() {
-        if (_uiState.value.isApplyingChanges) return
+        if (_uiState.value.isApplyingChanges || applyInProgress.get()) return
+        // Invalidate this month's in-flight persist (S2) so it cannot
+        // resurrect the discarded decisions; the flush below then
+        // writes the empty set under the new generation.
+        monthKeyOrNull()?.let { MonthPendingPersist.invalidate(it) }
+        refreshMonthDecidedIds(emptyList())
         _uiState.update { currentState ->
             val emptyChanges = emptyList<PendingChange>()
             val summary = processSummaryLists(emptyChanges, currentState.folderIdToNameMap)
@@ -1810,16 +2808,35 @@ class SwiperViewModel @Inject constructor(
 
             val allProcessedIds = sessionProcessedMediaIds +
                     (if (_rememberProcessedMediaEnabled) processedMediaIds else emptySet())
-            val firstUnprocessedIndex = currentState.allMediaItems.indexOfFirst { it.id !in allProcessedIds }
+            val searchList = if (monthSourceItems.isNotEmpty()) {
+                monthSourceItems
+            } else {
+                currentState.allMediaItems
+            }
+            val firstUnprocessedIndex = searchList.indexOfFirst { it.id !in allProcessedIds }
 
             val (newCurrentItem, newCurrentIndex, newIsSortingComplete) = if (firstUnprocessedIndex != -1) {
-                Triple(currentState.allMediaItems[firstUnprocessedIndex], firstUnprocessedIndex, false)
+                Triple(searchList[firstUnprocessedIndex], firstUnprocessedIndex, false)
             } else {
                 Triple(null, currentState.currentIndex, true)
             }
 
             currentState.copy(
+                allMediaItems = if (monthSourceItems.isNotEmpty()) {
+                    if (firstUnprocessedIndex >= 0) {
+                        expandMonthWindow(firstUnprocessedIndex)
+                    } else {
+                        exposeWholeMonth()
+                    }
+                } else {
+                    currentState.allMediaItems
+                },
                 pendingChanges = emptyChanges,
+                monthDecidedCount = if (currentState.isMonthSession) {
+                    monthDecidedIds.size
+                } else {
+                    currentState.monthDecidedCount
+                },
                 sessionSkippedMediaIds = emptySet(),
                 showSummarySheet = false,
                 isCurrentItemPendingConversion = false,
@@ -1833,17 +2850,30 @@ class SwiperViewModel @Inject constructor(
                 groupedMoves = summary.groupedMoves
             )
         }
+        // Explicit discard: saved month pending are cleared too
+        // (scoped merge with an empty replacement, flushed now).
+        persistMonthPending(emptyList(), flush = true)
     }
 
     fun reviewSkippedItems() {
         _uiState.update { currentState ->
             if (currentState.sessionSkippedMediaIds.isEmpty()) return@update currentState
 
-            val firstSkippedIndex = currentState.allMediaItems.indexOfFirst { it.id in currentState.sessionSkippedMediaIds }
+            val searchList = if (monthSourceItems.isNotEmpty()) {
+                monthSourceItems
+            } else {
+                currentState.allMediaItems
+            }
+            val firstSkippedIndex = searchList.indexOfFirst { it.id in currentState.sessionSkippedMediaIds }
 
             if (firstSkippedIndex != -1) {
                 currentState.copy(
-                    currentItem = currentState.allMediaItems[firstSkippedIndex],
+                    allMediaItems = if (monthSourceItems.isNotEmpty()) {
+                        expandMonthWindow(firstSkippedIndex)
+                    } else {
+                        currentState.allMediaItems
+                    },
+                    currentItem = searchList[firstSkippedIndex],
                     currentIndex = firstSkippedIndex,
                     isSortingComplete = false,
                     sessionSkippedMediaIds = emptySet(),
@@ -1858,16 +2888,125 @@ class SwiperViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Global history reset (R12): forgets every processed mark and,
+     * via [PreferencesRepository.clearProcessedMediaPaths], every
+     * saved month pending decision of all months — a reset must not
+     * leave pending decisions to resurrect on re-entry. In-memory
+     * pending are dropped too, every month's persist generation is
+     * invalidated and the clear runs under the shared write lock, so
+     * no late write can undo the reset.
+     */
     fun resetProcessedMedia() {
+        // Guarded (N2/R14): no reset during an apply, no double-tap
+        // launching two clears + two re-inits in race. The guard is
+        // held until the re-init completes.
+        if (_uiState.value.isApplyingChanges || applyInProgress.get()) return
+        if (!resetHistoryInProgress.compareAndSet(false, true)) return
         viewModelScope.launch {
-            preferencesRepository.clearProcessedMediaPaths()
-            preferencesRepository.clearPermanentlySortedFolders()
+          try {
+            // Global reset invalidates EVERY month's in-flight persist
+            // (S2), then clears under the shared write lock (R1): a
+            // late flush either landed before the clear or is
+            // discarded, never resurrects cleared pending.
+            MonthPendingPersist.invalidateAll()
+            MonthPendingPersist.withWriteLock {
+                preferencesRepository.clearProcessedMediaPaths()
+                preferencesRepository.clearPermanentlySortedFolders()
+            }
+            MonthPendingPersist.markPersistSucceeded()
             sessionProcessedMediaIds.clear()
+            processedMediaIds = emptySet()
+            monthDecidedIds.clear()
+            savedStateHandle["pendingChanges"] = null
             _uiState.update { it.copy(
                 toastMessage = context.getString(R.string.sorted_media_reset_toast),
-                sessionSkippedMediaIds = emptySet()
+                sessionSkippedMediaIds = emptySet(),
+                pendingChanges = emptyList(),
+                monthDecidedCount = 0,
+                showSummarySheet = false,
+                toDelete = emptyList(),
+                toKeep = emptyList(),
+                toConvert = emptyList(),
+                groupedMoves = emptyList()
             ) }
-            initializeMedia(bucketIds)
+            initializeMedia(bucketIds, forceReload = true)?.join()
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            MonthPendingPersist.markPersistFailed()
+            Log.e(logTag, "Reset history failed (${e.javaClass.simpleName})")
+            _uiState.update {
+                it.copy(toastMessage = context.getString(R.string.history_reset_failed))
+            }
+          } finally {
+            resetHistoryInProgress.set(false)
+          }
+        }
+    }
+
+    // ---- Redo this month ----
+
+    fun requestRedoMonth() {
+        if (!_uiState.value.isMonthSession || _uiState.value.isApplyingChanges ||
+            redoInProgress.get()
+        ) return
+        _uiState.update { it.copy(showRedoMonthConfirm = true) }
+    }
+
+    fun dismissRedoMonthConfirm() {
+        _uiState.update { it.copy(showRedoMonthConfirm = false) }
+    }
+
+    /**
+     * Forgets processed marks of exactly the still-existing items of the
+     * current month, clears its saved pending decisions, and restarts the
+     * month session from the hand-off store. Items applied away in this
+     * session (deleted/moved) are excluded from the new hand-off, so
+     * nothing is resurrected; other months and folders are untouched.
+     */
+    fun confirmRedoMonth() {
+        val month = _uiState.value.sessionMonth ?: return
+        if (_uiState.value.isApplyingChanges || applyInProgress.get()) return
+        // Anti double-tap (R12): a second confirm must not reset the
+        // session the first redo just restarted.
+        if (!redoInProgress.compareAndSet(false, true)) return
+        _uiState.update { it.copy(showRedoMonthConfirm = false) }
+        val monthKey = MonthPendingCodec.monthKey(month)
+        viewModelScope.launch {
+            try {
+                val remainingItems = monthSourceItems
+                    .filterNot { it.id in monthRemovedItemIds }
+                val processed = preferencesRepository.processedMediaPathsFlow.first()
+                val forgetIds = MonthRedo.forgetIds(remainingItems.map { it.id }, processed)
+                // Invalidate this month only (S2): another month's
+                // flush must survive a redo here.
+                MonthPendingPersist.invalidate(monthKey)
+                // Scoped clear (R1): redoing a filtered session forgets
+                // only its own items; the other type's pending survive.
+                MonthPendingPersist.withWriteLock {
+                    preferencesRepository.removeProcessedMediaPaths(forgetIds)
+                    preferencesRepository.clearMonthPending(monthKey, monthScopeItemIds)
+                }
+                MonthPendingPersist.markPersistSucceeded(monthKey)
+                processedMediaIds = processedMediaIds - forgetIds
+                // New hand-off token: initializeMedia resets the session
+                // and re-reads processed/pending (now forgotten/cleared).
+                MonthSessionStore.set(remainingItems, month)
+                // Hold redoInProgress until the re-init completes
+                // (R14): releasing it right after the launch let a
+                // second redo re-run forget+clear on the restarting
+                // session.
+                initializeMedia(bucketIds)?.join()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                MonthPendingPersist.markPersistFailed(monthKey)
+                Log.e(logTag, "Redo month failed (${e.javaClass.simpleName})")
+                _uiState.update { it.copy(error = context.getString(R.string.failed_apply_changes)) }
+            } finally {
+                redoInProgress.set(false)
+            }
         }
     }
 
@@ -1911,26 +3050,66 @@ class SwiperViewModel @Inject constructor(
         }
     }
 
-    private fun prewarmNextImages() {
-        viewModelScope.launch {
-            val state = _uiState.value
-            if (state.allMediaItems.isEmpty() || state.isSortingComplete) return@launch
-
-            val allProcessedIds = sessionProcessedMediaIds +
-                    (if (_rememberProcessedMediaEnabled) processedMediaIds else emptySet()) +
-                    state.pendingChanges.map { it.item.id }.toSet() +
-                    state.sessionSkippedMediaIds
-
-            val nextItems = state.allMediaItems
-                .drop(state.currentIndex + 1)
-                .filterNot { it.id in allProcessedIds || it.isVideo }
-                .take(3)
-
-            if (nextItems.isNotEmpty()) {
-                val requests = nextItems.map { ImageRequest.Builder(context).data(it.uri).build() }
-                requests.forEach { imageLoader.enqueue(it) }
+    /**
+     * Coalesced folder-session prewarm (C2): paths from every loading
+     * batch accumulate in one queue drained by a single IO job in
+     * chunks, instead of one concurrent scan+query job per batch.
+     * Paths queued while a chunk runs are picked up by the same job;
+     * a new job starts only when the queue had fully drained.
+     */
+    private fun queueThumbnailPrewarm(paths: List<String>) {
+        synchronized(prewarmQueueLock) {
+            prewarmQueue.addAll(paths)
+            if (prewarmJob?.isActive == true) return
+            prewarmJob = viewModelScope.launch(Dispatchers.IO) {
+                while (true) {
+                    val chunk = synchronized(prewarmQueueLock) {
+                        if (prewarmQueue.isEmpty()) {
+                            prewarmJob = null
+                            return@launch
+                        }
+                        val next = prewarmQueue.take(ThumbnailPrewarmer.MAX_ITEMS_PER_CALL)
+                        prewarmQueue.removeAll(next.toSet())
+                        next
+                    }
+                    Log.d(jitlogTag, "Pre-warming ${chunk.size} un-indexed files (coalesced queue).")
+                    thumbnailPrewarmer.prewarm(chunk)
+                }
             }
         }
+    }
+
+    private fun prewarmNextImages() {
+        val state = _uiState.value
+        if (state.allMediaItems.isEmpty() || state.isSortingComplete) return
+        // Bounded scan (R9): look at most PREWARM_SCAN_LIMIT items past
+        // the current one, stop at 3 candidates, no drop()/filter copy
+        // of the window and no union of the decided sets. Month
+        // sessions reuse the incrementally maintained monthDecidedIds
+        // instead of rebuilding a pending-id HashSet on every swipe
+        // (R3); folder sessions have no such set, so they build one.
+        // Requests go through CoilPreloader at the strip's exact
+        // thumbnail size (R7), deduped across calls there, instead of
+        // a 256px decode no consumer requests.
+        val pendingIds = if (monthSourceItems.isNotEmpty()) {
+            emptySet()
+        } else {
+            state.pendingChanges.mapTo(HashSet()) { it.item.id }
+        }
+        val nextItems = mutableListOf<MediaItem>()
+        val scanEnd = minOf(state.allMediaItems.size, state.currentIndex + 1 + PREWARM_SCAN_LIMIT)
+        for (index in (state.currentIndex + 1) until scanEnd) {
+            if (nextItems.size >= 3) break
+            val item = state.allMediaItems[index]
+            if (item.isVideo) continue
+            val decided = item.id in state.sessionSkippedMediaIds ||
+                item.id in pendingIds ||
+                item.id in monthDecidedIds ||
+                item.id in sessionProcessedMediaIds ||
+                (_rememberProcessedMediaEnabled && item.id in processedMediaIds)
+            if (!decided) nextItems += item
+        }
+        if (nextItems.isNotEmpty()) coilPreloader.preload(nextItems, stripThumbnailPx)
     }
 }
 

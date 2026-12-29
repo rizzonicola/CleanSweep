@@ -50,13 +50,13 @@
     <string name="filename_copied">Filename copied!</string>
     <string name="folder_renamed_success">Folder renamed successfully.</string>
     <plurals name="files_deleted_success">
-        <item quantity="one">1 file moved to trash.</item>
+        <item quantity="one">%1$d file moved to trash.</item>
         <item quantity="other">%1$d files moved to trash.</item>
     </plurals>
     <string name="could_not_delete_all">Error: Could not move all selected files to trash.</string>
     <string name="no_files_found_on_disk">No selected files were found on disk. They may have been deleted externally.</string>
     <plurals name="files_not_found_deleting_remaining">
-        <item quantity="one">1 file was not found and will be skipped.</item>
+        <item quantity="one">%1$d file was not found and will be skipped.</item>
         <item quantity="other">%1$d files were not found and will be skipped.</item>
     </plurals>
     <string name="no_files_selected_delete">No files selected for deletion.</string>
@@ -67,7 +67,6 @@
     <string name="export_filename_default">target_favorites.json</string>
 
     <!-- Session Setup Screen -->
-    <string name="select_folders_title">Select Folders</string>
     <string name="start_session">Start Session</string>
     <string name="search_hint">Search</string>
     <string name="clear_search">Clear search</string>
@@ -87,7 +86,7 @@
     <string name="sort_count_most">Item Count (Most first)</string>
     <string name="sort_count_fewest">Item Count (Fewest first)</string>
     <plurals name="context_selected_count">
-        <item quantity="one">1 Selected</item>
+        <item quantity="one">%1$d Selected</item>
         <item quantity="other">%1$d Selected</item>
     </plurals>
     <string name="close_selection_mode">Close selection mode</string>
@@ -99,18 +98,18 @@
     <string name="mark_sorted_body_single">Are you sure you want to permanently hide \'%1$s\' from this list? This folder won\'t show up here even if you add new media to it. You can reset this in the settings.</string>
     <string name="mark_sorted_body_recursive">Are you sure you want to permanently hide \'%1$s\' and its subfolders from this list? These folders won\'t show up here even if you add new media to them. You can reset this in the settings.</string>
     <plurals name="mark_sorted_title_multiple">
-        <item quantity="one">Mark 1 Folder as Sorted?</item>
+        <item quantity="one">Mark %1$d Folder as Sorted?</item>
         <item quantity="other">Mark %1$d Folders as Sorted?</item>
     </plurals>
     <plurals name="mark_sorted_body_multiple">
-        <item quantity="one">Are you sure you want to permanently hide this folder (including any selected subfolders) from this list? You can reset this in the settings.</item>
+        <item quantity="one">Are you sure you want to permanently hide %1$d folder (including any selected subfolders) from this list? You can reset this in the settings.</item>
         <item quantity="other">Are you sure you want to permanently hide these %1$d folders (including any selected subfolders) from this list? You can reset this in the settings.</item>
     </plurals>
     <string name="move_to_ellipsis">Move to…</string>
     <string name="search_destination_label">Search or select destination</string>
     <string name="move_action">Move</string>
     <plurals name="folder_item_desc">
-        <item quantity="one">1 item · %2$s</item>
+        <item quantity="one">%1$d item · %2$s</item>
         <item quantity="other">%1$d items · %2$s</item>
     </plurals>
     <string name="includes_subfolders">Includes sub-folders.</string>
@@ -155,12 +154,12 @@
     <string name="could_not_find_parent">Could not find parent folder.</string>
     <string name="refreshed_external_changes">Refreshed to account for external file changes.</string>
     <plurals name="target_favorite_removed_toast">
-        <item quantity="one">1 target favorite was removed as it no longer exists.</item>
+        <item quantity="one">%1$d target favorite was removed as it no longer exists.</item>
         <item quantity="other">%1$d target favorites were removed as they no longer exist.</item>
     </plurals>
     <string name="target_favorite_removed_single_toast" tools:ignore="UnusedResources">1 target favorite was removed as it no longer exists.</string>
     <plurals name="files_skipped_missing_toast">
-        <item quantity="one">1 file was not found and will be skipped.</item>
+        <item quantity="one">%1$d file was not found and will be skipped.</item>
         <item quantity="other">%1$d files were not found and will be skipped.</item>
     </plurals>
     <string name="select_parent_location_toast">Please select a parent folder location.</string>
@@ -180,16 +179,16 @@
 
     <!-- Plurals -->
     <plurals name="skipped_session_items_plurals">
-        <item quantity="one">You skipped 1 item during this session.</item>
-        <item quantity="other">You skipped %d items during this session.</item>
+        <item quantity="one">You skipped %1$d item during this session.</item>
+        <item quantity="other">You skipped %1$d items during this session.</item>
     </plurals>
     <plurals name="files_selected_count_plurals">
-        <item quantity="one">1 file</item>
-        <item quantity="other">%d files</item>
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
     </plurals>
     <plurals name="unreadable_files_count_plurals">
-        <item quantity="one">1 file could not be read</item>
-        <item quantity="other">%d files could not be read</item>
+        <item quantity="one">%1$d file could not be read</item>
+        <item quantity="other">%1$d files could not be read</item>
     </plurals>
 
     <!-- Duplicates Screen -->
@@ -198,7 +197,7 @@
     <string name="scanning_preparing_phase">Preparing…</string>
     <string name="scanning_cancelling_phase">Cancelling…</string>
     <plurals name="scan_result_title">
-        <item quantity="one">Scan Result (1 group)</item>
+        <item quantity="one">Scan Result (%1$d group)</item>
         <item quantity="other">Scan Result (%1$d groups)</item>
     </plurals>
     <string name="delete_all_exact_duplicates">Move Exact Duplicates to Trash</string>
@@ -212,7 +211,7 @@
     <string name="delete_all">Move to Trash</string>
     <string name="view_group_title">View Group</string>
     <plurals name="view_group_items_title">
-        <item quantity="one">View Group (1 item)</item>
+        <item quantity="one">View Group (%1$d item)</item>
         <item quantity="other">View Group (%1$d items)</item>
     </plurals>
     <string name="change_layout_columns">Change layout columns</string>
@@ -228,18 +227,18 @@
     <string name="start_scan">Start Scan</string>
     <string name="view_last_scan_results">View Last Scan Results</string>
     <plurals name="scan_limited_to_folders">
-        <item quantity="one">Scan is limited to 1 folder.</item>
+        <item quantity="one">Scan is limited to %1$d folder.</item>
         <item quantity="other">Scan is limited to %1$d folders.</item>
     </plurals>
     <plurals name="scan_ignores_folders">
-        <item quantity="one">Scan will ignore 1 folder.</item>
+        <item quantity="one">Scan will ignore %1$d folder.</item>
         <item quantity="other">Scan will ignore %1$d folders.</item>
     </plurals>
     <string name="scan_filter_active">Scan Filter Active</string>
     <string name="manage">Manage</string>
     <string name="no_folders_in_list">No folders are in this list. Tap Manage to add some.</string>
     <plurals name="list_more_items_suffix">
-        <item quantity="one">• …and 1 more</item>
+        <item quantity="one">• …and %1$d more</item>
         <item quantity="other">• …and %1$d more</item>
     </plurals>
     <string name="cancel_scan">Cancel Scan</string>
@@ -257,21 +256,21 @@
     <string name="show_hidden_temp_files">Show hidden/temporary files</string>
     <string name="unknown_location">Unknown Location</string>
     <plurals name="duplicates_found_count">
-        <item quantity="one">1 Duplicate Found</item>
+        <item quantity="one">%1$d Duplicate Found</item>
         <item quantity="other">%1$d Duplicates Found</item>
     </plurals>
     <plurals name="similar_media_found_count">
-        <item quantity="one">1 Similar Media Found</item>
+        <item quantity="one">%1$d Similar Media Found</item>
         <item quantity="other">%1$d Similar Media Found</item>
     </plurals>
     <string name="size_per_file">Size per file: %1$s</string>
     <string name="total_group_size">Total group size: %1$s</string>
     <plurals name="copies_count_suffix">
-        <item quantity="one">+ 1 copy</item>
+        <item quantity="one">+ %1$d copy</item>
         <item quantity="other">+ %1$d copies</item>
     </plurals>
     <plurals name="similar_count_suffix">
-        <item quantity="one">+ 1 similar</item>
+        <item quantity="one">+ %1$d similar</item>
         <item quantity="other">+ %1$d similar</item>
     </plurals>
     <string name="selection_state">Selection State</string>
@@ -297,26 +296,26 @@
     <string name="failed_refresh_folders">Failed to refresh media folders: %1$s</string>
     <string name="folder_renamed">Folder renamed successfully</string>
     <plurals name="moved_files_success_msg">
-        <item quantity="one">Moved 1 file.</item>
+        <item quantity="one">Moved %1$d file.</item>
         <item quantity="other">Moved %1$d files.</item>
     </plurals>
     <plurals name="moved_files_failed_suffix">
-        <item quantity="one"> 1 failed.</item>
+        <item quantity="one"> %1$d failed.</item>
         <item quantity="other"> %1$d failed.</item>
     </plurals>
     <string name="favorites_added_removed_msg" tools:ignore="PluralsCandidate">%1$d folders favorited, %2$d unfavorited.</string>
     <plurals name="favorites_added_msg">
-        <item quantity="one">1 folder added to favorites.</item>
+        <item quantity="one">%1$d folder added to favorites.</item>
         <item quantity="other">%1$d folders added to favorites.</item>
     </plurals>
     <plurals name="favorites_removed_msg">
-        <item quantity="one">1 folder removed from favorites.</item>
+        <item quantity="one">%1$d folder removed from favorites.</item>
         <item quantity="other">%1$d folders removed from favorites.</item>
     </plurals>
     <string name="no_changes_system_folders">No changes applied. System folders cannot be favorited.</string>
     <string name="folder_hidden_toast">Folder hidden.</string>
     <plurals name="folders_hidden_toast">
-        <item quantity="one">1 folder hidden.</item>
+        <item quantity="one">%1$d folder hidden.</item>
         <item quantity="other">%1$d folders hidden.</item>
     </plurals>
     <string name="favorite_folders_category">Favorite Folders</string>
@@ -371,6 +370,22 @@
 
     <!-- Theme Settings -->
     <string name="theme_title">Theme</string>
+    <string name="theme_mode_title">Brightness</string>
+    <string name="theme_palette_desc">Choose a color theme. Brightness and dynamic colors stay separate.</string>
+    <string name="theme_palette_classic">Classic</string>
+    <string name="theme_palette_classic_desc">The original CleanSweep colors, as before the redesign.</string>
+    <string name="theme_palette_current">Current</string>
+    <string name="theme_palette_current_desc">The redesign look, following your system colors.</string>
+    <string name="theme_palette_graphite_teal">Graphite Teal</string>
+    <string name="theme_palette_graphite_teal_desc">Neutral graphite surfaces with a teal accent.</string>
+    <string name="theme_palette_ocean">Ocean</string>
+    <string name="theme_palette_ocean_desc">Deep blues with a calm cyan accent.</string>
+    <string name="theme_palette_forest">Forest</string>
+    <string name="theme_palette_forest_desc">Moss and leaf greens on earthy surfaces.</string>
+    <string name="theme_palette_night_violet">Night Violet</string>
+    <string name="theme_palette_night_violet_desc">Violet nights with a soft lavender accent.</string>
+    <string name="theme_palette_warm_amber">Warm Amber</string>
+    <string name="theme_palette_warm_amber_desc">Warm browns with an amber accent.</string>
     <string name="theme_system_display">Follow System</string>
     <string name="theme_light_display">Light</string>
     <string name="theme_dark_display">Dark</string>
@@ -382,7 +397,7 @@
     <string name="theme_darker_desc">A darker theme following Material Design standards</string>
     <string name="theme_amoled_desc">A pure black theme optimized for AMOLED displays</string>
     <string name="dynamic_colors_title">Use Dynamic Colors</string>
-    <string name="dynamic_colors_desc">Use colors from your system theme</string>
+    <string name="dynamic_colors_desc">System accent colors over the selected theme</string>
     <string name="dynamic_colors_req_android_12">Requires Android 12 or newer</string>
     <string name="accent_color_title">Accent Color</string>
     <string name="customize_colors_title">Customize colors</string>
@@ -489,11 +504,11 @@
     <string name="scan_scope_exclude">Exclude Specific Folders</string>
     <string name="scan_scope_all_desc">Scan all media on your device.</string>
     <plurals name="scan_scope_include_desc">
-        <item quantity="one">Only scan media within the 1 selected folder.</item>
+        <item quantity="one">Only scan media within the %1$d selected folder.</item>
         <item quantity="other">Only scan media within the %1$d selected folders.</item>
     </plurals>
     <plurals name="scan_scope_exclude_desc">
-        <item quantity="one">Scan all media except for the 1 selected folder.</item>
+        <item quantity="one">Scan all media except for the %1$d selected folder.</item>
         <item quantity="other">Scan all media except for the %1$d selected folders.</item>
     </plurals>
     <string name="manage_include_list">Manage Include List</string>
@@ -533,30 +548,32 @@
     <string name="no_target_favs_export">No target favorites to export.</string>
     <string name="no_existing_favs_export">No existing favorite folders found to export.</string>
     <plurals name="exported_favs_toast">
-        <item quantity="one">Exported 1 favorite.</item>
+        <item quantity="one">Exported %1$d favorite.</item>
         <item quantity="other">Exported %1$d favorites.</item>
     </plurals>
     <plurals name="exported_favs_skipped_suffix">
-        <item quantity="one"> 1 non-existent favorite was skipped.</item>
+        <item quantity="one"> %1$d non-existent favorite was skipped.</item>
         <item quantity="other"> %1$d non-existent favorites were skipped.</item>
     </plurals>
     <string name="import_no_paths_found">No valid folder paths found in the selected file.</string>
     <plurals name="imported_favs_success">
-        <item quantity="one">Imported 1 favorite successfully.</item>
+        <item quantity="one">Imported %1$d favorite successfully.</item>
         <item quantity="other">Imported %1$d favorites successfully.</item>
     </plurals>
     <plurals name="imported_favs_missing">
-        <item quantity="one">Imported 1 folder. The folder was not found on disk.</item>
+        <item quantity="one">Imported %1$d folder. The folder was not found on disk.</item>
         <item quantity="other">Imported %1$d folders. Some folders were not found.</item>
     </plurals>
     <string name="import_invalid_format">Import failed: Invalid file format.</string>
     <plurals name="created_missing_folders_toast">
-        <item quantity="one">Created and imported 1 missing folder.</item>
+        <item quantity="one">Created and imported %1$d missing folder.</item>
         <item quantity="other">Created and imported %1$d missing folders.</item>
     </plurals>
     <string name="could_not_create_folders">Could not create the missing folders.</string>
     <string name="folder_list_refreshed_toast">Folder list refreshed, please reopen the dialog.</string>
     <string name="no_history_to_reset">No sorted media history to reset.</string>
+    <string name="month_pending_persist_failed">Your pending decisions could not be saved and may not be restored. Keep the app open and try again.</string>
+    <string name="history_reset_failed">The history could not be reset. Please try again.</string>
     <string name="all_dialog_warnings_reset">All dialog warnings have been reset.</string>
     <string name="sorted_history_reset_success">Sorted media history has been reset.</string>
     <string name="folder_history_forgotten">Sorted history for \'%1$s\' has been forgotten.</string>
@@ -590,7 +607,7 @@
     <string name="indexing_status_initial">Press the refresh icon to check status.</string>
     <string name="indexing_status_format">Indexed Media: %1$s of %2$s files (%3$s)</string>
     <plurals name="indexing_status_unindexed_count">
-        <item quantity="one">1 file is not in the MediaStore index.</item>
+        <item quantity="one">%1$d file is not in the MediaStore index.</item>
         <item quantity="other">%1$d files are not in the MediaStore index.</item>
     </plurals>
     <string name="indexing_status_breakdown" tools:ignore="PluralsCandidate">(%1$d user files, %2$d hidden/system files)</string>
@@ -601,5 +618,12 @@
     <string name="address_copied">Address copied</string>
     <string name="copy_address_icon_desc">Copy Address</string>
     <string name="funding_dialog_footer">Feel free to include your GitHub username in the transaction description!</string>
+
+    <!-- Home month-first hierarchy -->
+    <string name="home_months_loading">Loading months…</string>
+    <plurals name="home_month_items">
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d items</item>
+    </plurals>
 
 </resources>

@@ -1,0 +1,663 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ~ CleanSweep
+  ~ Copyright (c) 2025 LoopOtto
+  ~
+  ~ This program is free software: you can redistribute it and/or modify
+  ~ it under the terms of the GNU General Public License as published by
+  ~ the Free Software Foundation, either version 3 of the License, or any later version.
+  ~
+  ~ This program is distributed in the hope that it will be useful,
+  ~ but WITHOUT ANY WARRANTY; without even the implied warranty of
+  ~ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+  ~ GNU General Public License for more details.
+  ~
+  ~ You should have received a copy of the GNU General Public License
+  ~ along with this program. If not, see <https://www.gnu.org/licenses/>.
+  -->
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="app_name">CleanSweep</string>
+
+    <!-- Général / Commun -->
+    <string name="confirm">Confirmer</string>
+    <string name="cancel">Annuler</string>
+    <string name="delete">Supprimer</string>
+    <string name="keep">Conserver</string>
+    <string name="retry">Réessayer</string>
+    <string name="close">Fermer</string>
+    <string name="back">Retour</string>
+    <string name="settings">Paramètres</string>
+    <string name="more_options">Plus d’options</string>
+    <string name="navigate_back">Retour en arrière</string>
+    <string name="unknown_error">Une erreur inconnue s’est produite</string>
+    <string name="error_prefix">Erreur : %1$s</string>
+    <string name="warning">Avertissement</string>
+    <string name="done">Terminé</string>
+    <string name="open">Ouvrir</string>
+    <string name="open_with">Ouvrir avec</string>
+    <string name="open_full_screen">Ouvrir en plein écran</string>
+    <string name="share">Partager</string>
+    <string name="rename">Renommer</string>
+    <string name="select_all">Tout sélectionner</string>
+    <string name="unselect_all">Tout désélectionner</string>
+    <string name="loading">Chargement…</string>
+    <string name="ok">OK</string>
+    <string name="create">Créer</string>
+    <string name="skip">Passer</string>
+    <string name="reset">Réinitialiser</string>
+
+    <!-- Opérations sur les fichiers -->
+    <string name="filename_copied">Nom du fichier copié !</string>
+    <string name="folder_renamed_success">Dossier renommé avec succès.</string>
+    <plurals name="files_deleted_success">
+        <item quantity="one">%1$d fichier mis à la corbeille.</item>
+        <item quantity="many">%1$d fichiers mis à la corbeille.</item>
+        <item quantity="other">%1$d fichiers mis à la corbeille.</item>
+    </plurals>
+    <string name="could_not_delete_all">Erreur : impossible de mettre tous les fichiers sélectionnés à la corbeille.</string>
+    <string name="no_files_found_on_disk">Aucun des fichiers sélectionnés n’a été trouvé sur le disque. Ils ont peut-être été supprimés de l’extérieur.</string>
+    <plurals name="files_not_found_deleting_remaining">
+        <item quantity="one">%1$d fichier introuvable sera ignoré.</item>
+        <item quantity="many">%1$d fichiers introuvables seront ignorés.</item>
+        <item quantity="other">%1$d fichiers introuvables seront ignorés.</item>
+    </plurals>
+    <string name="no_files_selected_delete">Aucun fichier sélectionné pour suppression.</string>
+    <string name="no_app_to_share">Aucune application pour partager ce fichier.</string>
+    <string name="no_app_to_open">Aucune application ne peut ouvrir ce fichier.</string>
+    <string name="error_creating_uri">Erreur lors de la préparation du fichier pour le partage.</string>
+    <string name="file_size_label">Taille : %1$s</string>
+    <string name="export_filename_default">target_favorites.json</string>
+
+    <!-- Écran de configuration de session -->
+    <string name="start_session">Démarrer la session</string>
+    <string name="search_hint">Rechercher</string>
+    <string name="clear_search">Effacer la recherche</string>
+    <string name="scanning_device_message">Recherche des dossiers de médias sur l’appareil…</string>
+    <string name="no_media_folders_found">Aucun dossier de médias trouvé</string>
+    <string name="no_media_folders_desc">Cela peut arriver sur un nouvel appareil. Essaie d’ajouter des photos ou des vidéos, ou tire vers le bas pour relancer l’analyse.</string>
+    <string name="no_results_found">Aucun résultat trouvé</string>
+    <string name="no_search_results_desc">Ta recherche « %1$s » ne correspond à aucun nom de dossier.</string>
+    <string name="find_duplicates">Trouver les doublons</string>
+    <string name="scanning_progress_title">Recherche de doublons</string>
+    <string name="scan_complete_title">Analyse terminée</string>
+    <string name="sort">Trier</string>
+    <string name="sort_name_az">Nom (A-Z)</string>
+    <string name="sort_name_za">Nom (Z-A)</string>
+    <string name="sort_size_largest">Taille (plus grands d’abord)</string>
+    <string name="sort_size_smallest">Taille (plus petits d’abord)</string>
+    <string name="sort_count_most">Nombre d’éléments (plus d’abord)</string>
+    <string name="sort_count_fewest">Nombre d’éléments (moins d’abord)</string>
+    <plurals name="context_selected_count">
+        <item quantity="one">%1$d sélectionné</item>
+        <item quantity="many">%1$d sélectionnés</item>
+        <item quantity="other">%1$d sélectionnés</item>
+    </plurals>
+    <string name="close_selection_mode">Fermer le mode sélection</string>
+    <string name="add_to_favorites">Ajouter aux favoris</string>
+    <string name="remove_from_favorites">Retirer des favoris</string>
+    <string name="mark_as_sorted">Marquer comme trié</string>
+    <string name="mark_permanently_as_sorted">Marquer définitivement comme trié</string>
+    <string name="mark_sorted_title_single">Marquer comme trié ?</string>
+    <string name="mark_sorted_body_single">Masquer définitivement « %1$s » de cette liste ? Ce dossier n’y apparaîtra plus, même si tu y ajoutes de nouveaux médias. Tu peux réinitialiser cela dans les paramètres.</string>
+    <string name="mark_sorted_body_recursive">Masquer définitivement « %1$s » et ses sous-dossiers de cette liste ? Ces dossiers n’y apparaîtront plus, même si tu y ajoutes de nouveaux médias. Tu peux réinitialiser cela dans les paramètres.</string>
+    <plurals name="mark_sorted_title_multiple">
+        <item quantity="one">Marquer %1$d dossier comme trié ?</item>
+        <item quantity="many">Marquer %1$d dossiers comme triés ?</item>
+        <item quantity="other">Marquer %1$d dossiers comme triés ?</item>
+    </plurals>
+    <plurals name="mark_sorted_body_multiple">
+        <item quantity="one">Masquer définitivement %1$d dossier (y compris les sous-dossiers sélectionnés) de cette liste ? Tu peux réinitialiser cela dans les paramètres.</item>
+        <item quantity="many">Masquer définitivement ces %1$d dossiers (y compris les sous-dossiers sélectionnés) de cette liste ? Tu peux réinitialiser cela dans les paramètres.</item>
+        <item quantity="other">Masquer définitivement ces %1$d dossiers (y compris les sous-dossiers sélectionnés) de cette liste ? Tu peux réinitialiser cela dans les paramètres.</item>
+    </plurals>
+    <string name="move_to_ellipsis">Déplacer vers…</string>
+    <string name="search_destination_label">Rechercher ou sélectionner une destination</string>
+    <string name="move_action">Déplacer</string>
+    <plurals name="folder_item_desc">
+        <item quantity="one">%1$d élément · %2$s</item>
+        <item quantity="many">%1$d éléments · %2$s</item>
+        <item quantity="other">%1$d éléments · %2$s</item>
+    </plurals>
+    <string name="includes_subfolders">Inclut les sous-dossiers.</string>
+    <string name="select_folder_and_subfolders">Sélectionner le dossier et ses sous-dossiers</string>
+    <string name="deselect_subfolders">Désélectionner les sous-dossiers</string>
+    <string name="favorite">Favori</string>
+    <string name="unfavorite">Retirer des favoris</string>
+
+    <!-- Écran swiper -->
+    <string name="unsaved_changes_title">Modifications non enregistrées</string>
+    <string name="unsaved_changes_message">Tu as des modifications non enregistrées. Veux-tu vraiment quitter ?</string>
+    <string name="exit_anyway">Quitter quand même</string>
+    <string name="review_changes">Passer en revue les modifications</string>
+    <string name="no_more_items">Plus aucun élément à trier !</string>
+    <string name="all_organized_title">Tous les médias ont été organisés. Beau travail !</string>
+    <string name="review_skipped_items">Passer en revue les éléments passés</string>
+    <string name="select_different_folders">Sélectionner d’autres dossiers</string>
+    <string name="reset_single_folder">Réinitialiser un seul dossier</string>
+    <string name="reset_all_sorted_media">Réinitialiser tous les médias triés</string>
+    <string name="close_app">Fermer l’application</string>
+    <string name="add_target_folder">Ajouter un dossier de destination</string>
+    <string name="skip_item">Passer l’élément</string>
+    <string name="undo_last_action">Annuler la dernière action</string>
+    <string name="expand">Développer</string>
+    <string name="collapse">Réduire</string>
+    <string name="remove_from_bar">Retirer de la barre</string>
+    <string name="move_to_to_edit">Déplacer vers « À modifier »</string>
+    <string name="screenshot">Capture d’écran</string>
+    <string name="mute_video">Couper le son de la vidéo</string>
+    <string name="unmute_video">Rétablir le son de la vidéo</string>
+    <string name="pending_conversion_desc">Conversion en image en attente</string>
+    <string name="forget_sorted_media_title">Oublier les médias triés</string>
+    <string name="search_folder_reset_label">Rechercher un dossier à réinitialiser…</string>
+    <string name="forget_action">Oublier</string>
+    <string name="forget_confirm_title">Confirmer l’action</string>
+    <string name="forget_confirm_body">Oublier tout l’historique des médias triés pour le dossier « %1$s » ? Ce dossier réapparaîtra pour le tri s’il contient encore des médias.</string>
+    <string name="forget_success_toast">L’historique de « %1$s » a été réinitialisé.</string>
+    <string name="no_sorted_history_toast">Aucun historique de médias triés trouvé.</string>
+    <string name="changes_applied_success">Modifications appliquées avec succès !</string>
+    <string name="failed_apply_changes">Échec de l’application d’une ou plusieurs modifications.</string>
+    <string name="added_screenshot_toast">Capture d’écran ajoutée aux modifications en attente</string>
+    <string name="could_not_find_parent">Dossier parent introuvable.</string>
+    <string name="refreshed_external_changes">Actualisé pour tenir compte des modifications externes de fichiers.</string>
+    <plurals name="target_favorite_removed_toast">
+        <item quantity="one">%1$d favori de destination a été retiré car il n’existe plus.</item>
+        <item quantity="many">%1$d favoris de destination ont été retirés car ils n’existent plus.</item>
+        <item quantity="other">%1$d favoris de destination ont été retirés car ils n’existent plus.</item>
+    </plurals>
+    <string name="target_favorite_removed_single_toast" tools:ignore="UnusedResources">1 favori de destination a été retiré car il n’existe plus.</string>
+    <plurals name="files_skipped_missing_toast">
+        <item quantity="one">%1$d fichier introuvable sera ignoré.</item>
+        <item quantity="many">%1$d fichiers introuvables seront ignorés.</item>
+        <item quantity="other">%1$d fichiers introuvables seront ignorés.</item>
+    </plurals>
+    <string name="select_parent_location_toast">Sélectionne l’emplacement du dossier parent.</string>
+    <string name="select_folder_import_toast">Sélectionne un dossier à importer.</string>
+    <string name="video_no_audio_toast">La vidéo n’a pas de piste audio.</string>
+    <string name="failed_load_media_prefix">Échec du chargement du média : %1$s</string>
+    <string name="apply_changes_button">Appliquer les modifications</string>
+    <string name="folder_name_to_edit">À modifier</string>
+    <string name="cancel_all_changes">Tout annuler</string>
+    <string name="summary_title_format">Revue des modifications (%1$d)</string>
+    <string name="move_to_folder_header">Déplacer vers : %1$s (%2$d)</string>
+    <string name="convert_to_image_header">À convertir en image (%1$d)</string>
+    <string name="delete_header">À mettre à la corbeille (%1$d)</string>
+    <string name="keep_header">À conserver (%1$d)</string>
+    <string name="confirm_changes_title">Confirmer les modifications</string>
+    <string name="confirm_changes_body">Appliquer ces modifications ? Les fichiers marqués pour suppression seront mis à la corbeille, où ils pourront être restaurés jusqu’à ce qu’elle soit vidée.</string>
+
+    <!-- Pluriels -->
+    <plurals name="skipped_session_items_plurals">
+        <item quantity="one">Tu as passé %1$d élément pendant cette session.</item>
+        <item quantity="many">Tu as passé %1$d éléments pendant cette session.</item>
+        <item quantity="other">Tu as passé %1$d éléments pendant cette session.</item>
+    </plurals>
+    <plurals name="files_selected_count_plurals">
+        <item quantity="one">%1$d fichier</item>
+        <item quantity="many">%1$d fichiers</item>
+        <item quantity="other">%1$d fichiers</item>
+    </plurals>
+    <plurals name="unreadable_files_count_plurals">
+        <item quantity="one">%1$d fichier illisible</item>
+        <item quantity="many">%1$d fichiers illisibles</item>
+        <item quantity="other">%1$d fichiers illisibles</item>
+    </plurals>
+
+    <!-- Écran des doublons -->
+    <string name="duplicate_finder_title">Détecteur de doublons</string>
+    <string name="scanning_phase">Analyse…</string>
+    <string name="scanning_preparing_phase">Préparation…</string>
+    <string name="scanning_cancelling_phase">Annulation…</string>
+    <plurals name="scan_result_title">
+        <item quantity="one">Résultat de l’analyse (%1$d groupe)</item>
+        <item quantity="many">Résultat de l’analyse (%1$d groupes)</item>
+        <item quantity="other">Résultat de l’analyse (%1$d groupes)</item>
+    </plurals>
+    <string name="delete_all_exact_duplicates">Mettre les doublons exacts à la corbeille</string>
+    <string name="new_scan">Nouvelle analyse</string>
+    <string name="change_grid_columns">Modifier les colonnes de la grille</string>
+    <string name="toggle_view_mode">Changer de mode d’affichage</string>
+    <string name="confirm_deletion_title">Mettre à la corbeille ?</string>
+    <string name="confirm_deletion_body">Mettre les fichiers sélectionnés à la corbeille ? Ils pourront être restaurés jusqu’à ce qu’elle soit vidée.</string>
+    <string name="delete_all_exact_title">Mettre les doublons exacts à la corbeille ?</string>
+    <string name="delete_all_exact_body">Cela conserve le fichier le plus ancien de chaque groupe de doublons exacts vérifié et met les autres copies à la corbeille, où elles pourront être restaurées jusqu’à ce qu’elle soit vidée.\n\nLes groupes exacts sont vérifiés par un hachage SHA-256 du contenu complet et revérifiés avant le retrait. Il reste recommandé de passer d’abord les groupes en revue.</string>
+    <string name="delete_all">Mettre à la corbeille</string>
+    <string name="view_group_title">Voir le groupe</string>
+    <plurals name="view_group_items_title">
+        <item quantity="one">Voir le groupe (%1$d élément)</item>
+        <item quantity="many">Voir le groupe (%1$d éléments)</item>
+        <item quantity="other">Voir le groupe (%1$d éléments)</item>
+    </plurals>
+    <string name="change_layout_columns">Modifier les colonnes de la disposition</string>
+    <string name="keep_oldest">Conserver le plus ancien</string>
+    <string name="keep_newest">Conserver le plus récent</string>
+    <string name="flag_as_incorrect">Signaler comme incorrect</string>
+    <string name="hide_group">Masquer le groupe</string>
+    <string name="scan_exact_duplicates_title">Doublons exacts</string>
+    <string name="scan_exact_duplicates_desc">Trouve les fichiers identiques octet par octet, vérifiés par un hachage SHA-256 du contenu complet. Passe chaque groupe en revue avant de mettre les copies à la corbeille.</string>
+    <string name="scan_similar_media_title">Médias similaires</string>
+    <string name="scan_similar_media_desc">Trouve les médias qui se ressemblent (par ex. photos en rafale, vidéos similaires).</string>
+    <string name="scan_first_time_note">Remarque : la première analyse peut prendre un certain temps. Le processus continuera en arrière-plan si tu quittes l’application.</string>
+    <string name="start_scan">Démarrer l’analyse</string>
+    <string name="view_last_scan_results">Voir les résultats de la dernière analyse</string>
+    <plurals name="scan_limited_to_folders">
+        <item quantity="one">L’analyse est limitée à %1$d dossier.</item>
+        <item quantity="many">L’analyse est limitée à %1$d dossiers.</item>
+        <item quantity="other">L’analyse est limitée à %1$d dossiers.</item>
+    </plurals>
+    <plurals name="scan_ignores_folders">
+        <item quantity="one">L’analyse ignorera %1$d dossier.</item>
+        <item quantity="many">L’analyse ignorera %1$d dossiers.</item>
+        <item quantity="other">L’analyse ignorera %1$d dossiers.</item>
+    </plurals>
+    <string name="scan_filter_active">Filtre d’analyse actif</string>
+    <string name="manage">Gérer</string>
+    <string name="no_folders_in_list">Aucun dossier dans cette liste. Touche Gérer pour en ajouter.</string>
+    <plurals name="list_more_items_suffix">
+        <item quantity="one">• …et %1$d de plus</item>
+        <item quantity="many">• …et %1$d de plus</item>
+        <item quantity="other">• …et %1$d de plus</item>
+    </plurals>
+    <string name="cancel_scan">Annuler l’analyse</string>
+    <string name="no_exact_or_similar_found">Aucun doublon exact ni média similaire trouvé. Beau travail !</string>
+    <string name="no_exact_found">Aucun doublon exact trouvé. Beau travail !</string>
+    <string name="no_similar_found">Aucun média similaire trouvé. Beau travail !</string>
+    <string name="stale_results_warning">Affichage des résultats du %1$s</string>
+    <string name="run_new_scan_hint">Lance une nouvelle analyse pour les résultats les plus récents.</string>
+    <string name="dismiss_warning">Masquer l’avertissement</string>
+    <string name="rescan">Réanalyser</string>
+    <string name="unreadable_files_hint">Ils sont peut-être corrompus ou inaccessibles. Touche pour les détails.</string>
+    <string name="unreadable_files_dialog_title">Fichiers illisibles</string>
+    <string name="no_unreadable_user_files">Aucun fichier utilisateur illisible trouvé. C’est l’état idéal. Les fichiers restants sont probablement des fichiers système ou temporaires cachés, visibles avec l’interrupteur ci-dessous.</string>
+    <string name="no_unreadable_files_device">Aucun fichier illisible trouvé sur ton appareil.</string>
+    <string name="show_hidden_temp_files">Afficher les fichiers cachés/temporaires</string>
+    <string name="unknown_location">Emplacement inconnu</string>
+    <plurals name="duplicates_found_count">
+        <item quantity="one">%1$d doublon trouvé</item>
+        <item quantity="many">%1$d doublons trouvés</item>
+        <item quantity="other">%1$d doublons trouvés</item>
+    </plurals>
+    <plurals name="similar_media_found_count">
+        <item quantity="one">%1$d média similaire trouvé</item>
+        <item quantity="many">%1$d médias similaires trouvés</item>
+        <item quantity="other">%1$d médias similaires trouvés</item>
+    </plurals>
+    <string name="size_per_file">Taille par fichier : %1$s</string>
+    <string name="total_group_size">Taille totale du groupe : %1$s</string>
+    <plurals name="copies_count_suffix">
+        <item quantity="one">+ %1$d copie</item>
+        <item quantity="many">+ %1$d copies</item>
+        <item quantity="other">+ %1$d copies</item>
+    </plurals>
+    <plurals name="similar_count_suffix">
+        <item quantity="one">+ %1$d similaire</item>
+        <item quantity="many">+ %1$d similaires</item>
+        <item quantity="other">+ %1$d similaires</item>
+    </plurals>
+    <string name="selection_state">État de la sélection</string>
+    <string name="primary_image_desc">Image principale du groupe</string>
+    <string name="video">Vidéo</string>
+    <string name="reclaim_space_format">Espace à récupérer : %1$s</string>
+    <string name="files_selected_format">%1$s sélectionnés</string>
+    <string name="algorithm_corrected_toast">Algorithme corrigé. Ces éléments ne seront plus regroupés.</string>
+    <string name="group_hidden_toast">Groupe masqué. Il ne réapparaîtra que si sa composition change.</string>
+    <string name="notification_permission_required">L’autorisation de notification est requise pour afficher la progression de l’analyse en arrière-plan.</string>
+    <string name="scan_already_in_progress">Une analyse est déjà en cours.</string>
+    <string name="select_one_scan_type">Sélectionne au moins un type d’analyse.</string>
+    <string name="scan_cancelled_toast">Analyse annulée</string>
+    <string name="scan_complete_selection_cleared">Analyse terminée. Les sélections ont été effacées.</string>
+    <string name="no_valid_cache_toast">Aucun résultat en cache valide trouvé.</string>
+    <string name="no_exact_duplicates_toast">Aucun doublon exact trouvé.</string>
+    <string name="no_duplicates_to_delete_toast">Aucun doublon à supprimer trouvé.</string>
+    <string name="sorted_media_reset_toast">L’historique des médias triés a été réinitialisé.</string>
+    <string name="info_icon_desc">Informations</string>
+
+    <!-- Session Setup ViewModel -->
+    <string name="failed_load_folders">Échec du chargement des dossiers de médias : %1$s</string>
+    <string name="failed_refresh_folders">Échec de l’actualisation des dossiers de médias : %1$s</string>
+    <string name="folder_renamed">Dossier renommé avec succès</string>
+    <plurals name="moved_files_success_msg">
+        <item quantity="one">%1$d fichier déplacé.</item>
+        <item quantity="many">%1$d fichiers déplacés.</item>
+        <item quantity="other">%1$d fichiers déplacés.</item>
+    </plurals>
+    <plurals name="moved_files_failed_suffix">
+        <item quantity="one"> %1$d en échec.</item>
+        <item quantity="many"> %1$d en échec.</item>
+        <item quantity="other"> %1$d en échec.</item>
+    </plurals>
+    <string name="favorites_added_removed_msg" tools:ignore="PluralsCandidate">%1$d dossiers ajoutés aux favoris, %2$d retirés des favoris.</string>
+    <plurals name="favorites_added_msg">
+        <item quantity="one">%1$d dossier ajouté aux favoris.</item>
+        <item quantity="many">%1$d dossiers ajoutés aux favoris.</item>
+        <item quantity="other">%1$d dossiers ajoutés aux favoris.</item>
+    </plurals>
+    <plurals name="favorites_removed_msg">
+        <item quantity="one">%1$d dossier retiré des favoris.</item>
+        <item quantity="many">%1$d dossiers retirés des favoris.</item>
+        <item quantity="other">%1$d dossiers retirés des favoris.</item>
+    </plurals>
+    <string name="no_changes_system_folders">Aucune modification appliquée. Les dossiers système ne peuvent pas être mis en favoris.</string>
+    <string name="folder_hidden_toast">Dossier masqué.</string>
+    <plurals name="folders_hidden_toast">
+        <item quantity="one">%1$d dossier masqué.</item>
+        <item quantity="many">%1$d dossiers masqués.</item>
+        <item quantity="other">%1$d dossiers masqués.</item>
+    </plurals>
+    <string name="favorite_folders_category">Dossiers favoris</string>
+    <string name="system_folders_category">Dossiers système</string>
+    <string name="user_folders_category">Dossiers utilisateur</string>
+
+    <!-- Écran d’introduction -->
+    <string name="onboarding_skip">Passer</string>
+    <string name="onboarding_previous">Précédent</string>
+    <string name="onboarding_next">Suivant</string>
+    <string name="onboarding_grant_permission">Accorder l’accès à tous les fichiers</string>
+    <string name="onboarding_get_started">Commencer</string>
+    <string name="onboarding_close_dialog_title">Fermer CleanSweep</string>
+    <string name="onboarding_close_dialog_body">CleanSweep ne peut pas fonctionner sans l’autorisation d’accès à tous les fichiers. Nous avons essayé, mais elle s’est avérée nécessaire pour que CleanSweep fonctionne correctement pour la plupart des utilisateurs.</string>
+    <string name="permission_screen_title">Accès à tous les fichiers requis</string>
+    <string name="permission_screen_desc">CleanSweep fonctionne entièrement sur ton appareil et n’a pas accès à Internet. Il a besoin de l’autorisation d’accès à tous les fichiers pour organiser tes photos et vidéos dans tous les dossiers de ton appareil.</string>
+    <string name="permission_screen_instruction">Accorde l’autorisation dans les paramètres de ton appareil pour utiliser CleanSweep.</string>
+    <string name="open_settings">Ouvrir les paramètres</string>
+
+    <!-- Pages d’introduction -->
+    <string name="onboarding_p1_title">Bienvenue dans CleanSweep</string>
+    <string name="onboarding_p1_desc">Prends le contrôle de ta galerie. Un moyen simple et puissant de trier des milliers de photos et de vidéos.\nRécupère ton temps et ton espace de stockage.</string>
+    <string name="onboarding_p2_title">Balayage simple</string>
+    <string name="onboarding_p2_desc">Balaye vers la droite pour conserver, vers la gauche pour supprimer. Une erreur ? L’annulation fonctionne jusqu’à l’application des modifications ; les suppressions appliquées vont à la corbeille et peuvent être restaurées jusqu’à ce qu’elle soit vidée. Tu hésites ? Utilise le bouton Passer pour décider plus tard.</string>
+    <string name="onboarding_p3_title">Tri puissant</string>
+    <string name="onboarding_p3_desc">Touche des dossiers pour déplacer instantanément des fichiers. Appuie longuement sur un élément pour l’envoyer rapidement dans un dossier « À modifier » ou accéder à d’autres raccourcis.</string>
+    <string name="onboarding_p4_title">Trouver des photos similaires</string>
+    <string name="onboarding_p4_desc">Notre détecteur de doublons va au-delà des copies exactes pour trouver aussi des photos et vidéos visuellement similaires. Tu peux même régler la sensibilité dans les paramètres !</string>
+    <string name="onboarding_p5_title">Super-pouvoirs vidéo</string>
+    <string name="onboarding_p5_desc">Parcours les vidéos à toute vitesse grâce aux contrôles de vitesse de lecture. Tu peux même capturer un moment parfait en enregistrant une seule image comme nouvelle photo.</string>
+    <string name="onboarding_p6_title">C’est toi qui décides</string>
+    <string name="onboarding_p6_desc">Tu as appris les bases. À toi d’organiser tes médias plus vite que jamais.</string>
+
+    <!-- Écran des paramètres -->
+    <string name="search_settings_placeholder">Rechercher dans les paramètres…</string>
+    <string name="close_search">Fermer la recherche</string>
+    <string name="search_settings_icon_desc">Rechercher dans les paramètres</string>
+    <string name="appearance_section_title">Apparence</string>
+    <string name="behavior_section_title">Comportement</string>
+    <string name="duplicate_finder_section_title">Détecteur de doublons</string>
+    <string name="advanced_section_title">Avancé</string>
+    <string name="help_support_section_title">Aide et assistance</string>
+    <string name="about_section_title">À propos</string>
+    <string name="no_settings_found">Aucun paramètre trouvé pour « %1$s »</string>
+
+    <!-- Paramètres de langue -->
+    <string name="language_title">Langue</string>
+    <string name="language_desc">Choisis ta langue préférée.</string>
+    <string name="language_system">Par défaut du système</string>
+    <string name="language_english">English</string>
+    <string name="language_italian">Italiano</string>
+
+    <!-- Paramètres de thème -->
+    <string name="theme_title">Thème</string>
+    <string name="theme_mode_title">Luminosité</string>
+    <string name="theme_palette_desc">Choisis un thème de couleurs. La luminosité et les couleurs dynamiques restent séparées.</string>
+    <string name="theme_palette_classic">Classique</string>
+    <string name="theme_palette_classic_desc">Les couleurs originales de CleanSweep, comme avant la refonte.</string>
+    <string name="theme_palette_current">Actuel</string>
+    <string name="theme_palette_current_desc">Le look de la refonte, avec les couleurs de ton système.</string>
+    <string name="theme_palette_graphite_teal">Graphite sarcelle</string>
+    <string name="theme_palette_graphite_teal_desc">Surfaces graphite neutres avec un accent sarcelle.</string>
+    <string name="theme_palette_ocean">Océan</string>
+    <string name="theme_palette_ocean_desc">Bleus profonds avec un accent cyan apaisant.</string>
+    <string name="theme_palette_forest">Forêt</string>
+    <string name="theme_palette_forest_desc">Verts mousse et feuille sur des surfaces terreuses.</string>
+    <string name="theme_palette_night_violet">Violet nuit</string>
+    <string name="theme_palette_night_violet_desc">Nuits violettes avec un accent lavande doux.</string>
+    <string name="theme_palette_warm_amber">Ambre chaud</string>
+    <string name="theme_palette_warm_amber_desc">Bruns chauds avec un accent ambre.</string>
+    <string name="theme_system_display">Suivre le système</string>
+    <string name="theme_light_display">Clair</string>
+    <string name="theme_dark_display">Sombre</string>
+    <string name="theme_darker_display">Plus sombre</string>
+    <string name="theme_amoled_display">AMOLED</string>
+    <string name="theme_system_desc">Changer automatiquement de thème selon les paramètres du système</string>
+    <string name="theme_light_desc">Un thème lumineux aux couleurs claires</string>
+    <string name="theme_dark_desc">Un thème sombre pour les environnements peu éclairés</string>
+    <string name="theme_darker_desc">Un thème plus sombre suivant les standards Material Design</string>
+    <string name="theme_amoled_desc">Un thème noir pur optimisé pour les écrans AMOLED</string>
+    <string name="dynamic_colors_title">Utiliser les couleurs dynamiques</string>
+    <string name="dynamic_colors_desc">Couleurs d’accentuation du système sur le thème choisi</string>
+    <string name="dynamic_colors_req_android_12">Requiert Android 12 ou plus récent</string>
+    <string name="accent_color_title">Couleur d’accentuation</string>
+    <string name="customize_colors_title">Personnaliser les couleurs</string>
+
+    <!-- Paramètres de disposition de l’interface -->
+    <string name="folder_name_position_title">Position du nom du dossier</string>
+    <string name="folder_name_position_desc">Choisis où afficher le nom du dossier actuel sur l’écran de tri.</string>
+    <string name="folder_name_layout_above">Au-dessus de la carte média</string>
+    <string name="folder_name_layout_below">En dessous de la carte média</string>
+    <string name="folder_name_layout_hidden">Masqué</string>
+    <string name="compact_folder_view_title">Vue compacte des dossiers</string>
+    <string name="compact_folder_view_desc">Afficher les dossiers dans une liste plus compacte</string>
+    <string name="legacy_folder_icons_title">Utiliser des icônes de dossier basées sur l’initiale</string>
+    <string name="legacy_folder_icons_desc">Utiliser la première lettre du nom d’un dossier comme icône</string>
+    <string name="hide_media_filename_title">Masquer le nom du fichier média</string>
+    <string name="hide_media_filename_desc">Masquer le nom du fichier en superposition sur les cartes média</string>
+    <string name="folder_bar_layout_title">Disposition de la barre des dossiers</string>
+    <string name="folder_bar_layout_desc">Choisis le sens de défilement de la barre « Déplacer vers ».</string>
+    <string name="layout_horizontal">Horizontale</string>
+    <string name="layout_vertical">Verticale</string>
+    <string name="skip_partial_expansion_title">Passer l’expansion partielle</string>
+    <string name="skip_partial_expansion_desc">Le panneau récapitulatif s’ouvrira directement à sa taille maximale.</string>
+    <string name="use_full_screen_summary_title">Utiliser le récapitulatif plein écran</string>
+    <string name="use_full_screen_summary_desc">Si activé, la hauteur maximale du panneau remplira l’écran si nécessaire.</string>
+
+    <!-- Paramètres de balayage et gestes -->
+    <string name="swipe_sensitivity_title">Sensibilité du balayage</string>
+    <string name="swipe_sensitivity_desc">Règle la distance de balayage nécessaire pour déclencher une action.</string>
+    <string name="sensitivity_low">Faible</string>
+    <string name="sensitivity_medium">Moyenne</string>
+    <string name="sensitivity_high">Élevée</string>
+    <string name="swipe_down_action_title">Action de balayage vers le bas</string>
+    <string name="swipe_down_action_desc">Assigne un raccourci au geste de balayage vers le bas sur une carte média.</string>
+    <string name="action_none">Aucune</string>
+    <string name="full_screen_swipe_title">Balayage plein écran</string>
+    <string name="full_screen_swipe_desc">Permettre le balayage sur la zone d’arrière-plan, pas seulement sur l’image elle-même.</string>
+
+    <!-- Paramètres vidéo et médias -->
+    <string name="default_video_speed_title">Vitesse vidéo par défaut</string>
+    <string name="default_video_speed_desc">Définis la vitesse de lecture par défaut des vidéos.</string>
+    <string name="screenshot_deletes_video_title">La capture d’écran supprime aussi la vidéo d’origine</string>
+    <string name="screenshot_deletes_video_desc">Lors d’une capture d’écran depuis une vidéo, mettre automatiquement la vidéo d’origine en file pour la corbeille à l’application des modifications.</string>
+    <string name="screenshot_quality_title">Qualité de la capture d’écran (JPEG)</string>
+    <string name="screenshot_quality_desc">Une qualité supérieure donne des fichiers plus volumineux. Valeur par défaut : 90.</string>
+    <string name="quality_high">Élevée (95)</string>
+    <string name="quality_good">Bonne (90)</string>
+    <string name="quality_balanced">Équilibrée (85)</string>
+    <string name="quality_low">Faible (75)</string>
+
+    <!-- Paramètres de sélection des dossiers -->
+    <string name="folder_selection_mode_title">Mode de sélection des dossiers</string>
+    <string name="mode_all_folders">Tous les dossiers</string>
+    <string name="mode_remember_previous">Mémoriser les précédents</string>
+    <string name="mode_none">Aucun</string>
+    <string name="desc_mode_all">Sélectionner tous les dossiers par défaut</string>
+    <string name="desc_mode_remember">Mémoriser et sélectionner les dossiers choisis précédemment</string>
+    <string name="desc_mode_none">Ne sélectionner aucun dossier par défaut</string>
+    <string name="invert_swipe_title">Inverser les actions de balayage</string>
+    <string name="invert_swipe_desc">Inverser les actions de balayage : gauche pour conserver, droite pour supprimer</string>
+    <string name="hide_skip_button_title">Masquer le bouton Passer</string>
+    <string name="hide_skip_button_desc">Si activé, le bouton « Passer » sera masqué de la barre inférieure.</string>
+    <string name="add_fav_by_default_title">Ajouter aux favoris par défaut</string>
+    <string name="add_fav_by_default_desc">Pré-sélectionner l’option « Ajouter aux favoris » lors de l’ajout d’un nouveau dossier de destination.</string>
+    <string name="unfav_removes_from_bar_title">Retirer des favoris masque aussi</string>
+    <string name="unfav_removes_from_bar_desc">Si activé, retirer un dossier des favoris le masque aussi pour la session.</string>
+    <string name="hint_on_existing_folder_title">Indice sur un nom de dossier existant</string>
+    <string name="hint_on_existing_folder_desc">Afficher un indice si un dossier portant le même nom existe pendant la saisie.</string>
+    <string name="initial_dialog_focus_title">Focus initial de la boîte de dialogue</string>
+    <string name="initial_dialog_focus_desc">Lors de l’ajout d’un dossier, choisis quel champ reçoit le focus en premier.</string>
+    <string name="focus_search_path">Chemin de recherche</string>
+    <string name="focus_folder_name">Nom du nouveau dossier</string>
+    <string name="show_favorites_setup_title">Afficher les favoris dans la configuration</string>
+    <string name="show_favorites_setup_desc">Afficher les dossiers favoris pendant la configuration</string>
+    <string name="default_album_location_title">Emplacement d’album par défaut</string>
+    <string name="default_album_location_desc">Choisis le dossier par défaut où les nouveaux albums sont créés.</string>
+    <string name="search_custom_folder">Rechercher un dossier personnalisé</string>
+    <string name="no_default_folder_selected">Aucun dossier par défaut sélectionné</string>
+    <string name="current_path_prefix">Actuel : %1$s</string>
+    <string name="remember_organized_media_title">Mémoriser les médias organisés</string>
+    <string name="remember_organized_media_desc">Ne plus afficher les médias déjà déplacés lors des sessions suivantes</string>
+    <string name="reset_organized_media_history">Réinitialiser tout l’historique des médias triés</string>
+    <string name="forget_sorted_media_folder_title">Oublier les médias triés d’un dossier</string>
+    <string name="forget_sorted_media_folder_desc">Choisis un dossier pour que ses médias réapparaissent pour le tri.</string>
+    <string name="select_folder_to_forget">Sélectionner le dossier à oublier</string>
+    <string name="search_autofocus_title">Focus automatique de la recherche</string>
+    <string name="search_autofocus_desc">Focus automatique sur la barre de recherche à l’ouverture de l’application</string>
+    <string name="unselect_all_behavior_title">Comportement de « Tout désélectionner » dans la recherche</string>
+    <string name="unselect_everything">Tout désélectionner</string>
+    <string name="unselect_visible_only">Désélectionner uniquement les visibles</string>
+    <string name="desc_unselect_global">Efface toute la sélection, même les éléments masqués par le filtre de recherche actuel.</string>
+    <string name="desc_unselect_visible">Désélectionne uniquement les éléments actuellement visibles dans les résultats de recherche. Les sélections masquées restent sélectionnées.</string>
+
+    <!-- Paramètres du détecteur de doublons -->
+    <string name="similarity_level_title">Niveau de similarité</string>
+    <string name="similarity_level_strict">Strict</string>
+    <string name="similarity_level_balanced">Équilibré</string>
+    <string name="similarity_level_loose">Large</string>
+    <string name="similarity_level_strict_desc">Moins de correspondances, très faible risque de faux positifs.</string>
+    <string name="similarity_level_balanced_desc">Un bon équilibre entre précision et nombre de correspondances.</string>
+    <string name="similarity_level_loose_desc">Plus de correspondances, mais peut inclure des médias sans rapport.</string>
+    <string name="scan_scope_title">Portée de l’analyse</string>
+    <string name="scan_scope_all">Analyser tous les fichiers</string>
+    <string name="scan_scope_include">Inclure des dossiers précis</string>
+    <string name="scan_scope_exclude">Exclure des dossiers précis</string>
+    <string name="scan_scope_all_desc">Analyser tous les médias de ton appareil.</string>
+    <plurals name="scan_scope_include_desc">
+        <item quantity="one">Analyser uniquement les médias de %1$d dossier sélectionné.</item>
+        <item quantity="many">Analyser uniquement les médias des %1$d dossiers sélectionnés.</item>
+        <item quantity="other">Analyser uniquement les médias des %1$d dossiers sélectionnés.</item>
+    </plurals>
+    <plurals name="scan_scope_exclude_desc">
+        <item quantity="one">Analyser tous les médias sauf ceux de %1$d dossier sélectionné.</item>
+        <item quantity="many">Analyser tous les médias sauf ceux des %1$d dossiers sélectionnés.</item>
+        <item quantity="other">Analyser tous les médias sauf ceux des %1$d dossiers sélectionnés.</item>
+    </plurals>
+    <string name="manage_include_list">Gérer la liste d’inclusion</string>
+    <string name="manage_exclude_list">Gérer la liste d’exclusion</string>
+    <string name="manage_list_format">%1$s (%2$d)</string>
+
+    <!-- Paramètres avancés -->
+    <string name="media_indexing_status_title">État d’indexation des médias</string>
+    <string name="export_target_favorites_title">Exporter les favoris de destination</string>
+    <string name="export_target_favorites_desc">Enregistrer tes dossiers de destination favoris dans un fichier.</string>
+    <string name="import_target_favorites_title">Importer les favoris de destination</string>
+    <string name="import_target_favorites_desc">Charger des dossiers de destination favoris depuis un fichier.</string>
+    <string name="reset_dialog_warnings_title">Réinitialiser les avertissements des boîtes de dialogue</string>
+    <string name="reset_dialog_warnings_desc">Réafficher toutes les boîtes de dialogue de confirmation.</string>
+
+    <!-- Paramètres aide et assistance -->
+    <string name="onboarding_tutorial_title">Tutoriel d’introduction</string>
+    <string name="onboarding_tutorial_desc">Rejouer l’introduction pour découvrir les fonctionnalités de l’application.</string>
+    <string name="replay_tutorial_button">Rejouer le tutoriel</string>
+
+    <!-- Paramètres à propos -->
+    <string name="support_development_title">Soutenir le développement</string>
+    <string name="support_development_desc">Soutenir le projet</string>
+    <string name="version_title">Version</string>
+    <string name="app_version_copied">Version de l’application copiée : %1$s</string>
+    <string name="about_cleansweep_title">À propos de CleanSweep</string>
+    <string name="about_cleansweep_desc">En savoir plus sur CleanSweep</string>
+    <string name="github_title">GitHub</string>
+    <string name="github_summary">github.com/LoopOtto/CleanSweep</string>
+    <string name="gitlab_title">GitLab</string>
+    <string name="gitlab_summary">gitlab.com/LoopOtto/CleanSweep (miroir en lecture seule)</string>
+    <string name="open_source_licenses_title">Licences open source</string>
+    <string name="open_source_licenses_desc">Voir les licences open source</string>
+
+    <!-- Boîtes de dialogue et toasts des paramètres -->
+    <string name="onboarding_replay_toast">Le tutoriel d’introduction s’affichera au prochain lancement de l’application.</string>
+    <string name="no_target_favs_export">Aucun favori de destination à exporter.</string>
+    <string name="no_existing_favs_export">Aucun dossier favori existant trouvé à exporter.</string>
+    <plurals name="exported_favs_toast">
+        <item quantity="one">%1$d favori exporté.</item>
+        <item quantity="many">%1$d favoris exportés.</item>
+        <item quantity="other">%1$d favoris exportés.</item>
+    </plurals>
+    <plurals name="exported_favs_skipped_suffix">
+        <item quantity="one"> %1$d favori inexistant a été ignoré.</item>
+        <item quantity="many"> %1$d favoris inexistants ont été ignorés.</item>
+        <item quantity="other"> %1$d favoris inexistants ont été ignorés.</item>
+    </plurals>
+    <string name="import_no_paths_found">Aucun chemin de dossier valide trouvé dans le fichier sélectionné.</string>
+    <plurals name="imported_favs_success">
+        <item quantity="one">%1$d favori importé avec succès.</item>
+        <item quantity="many">%1$d favoris importés avec succès.</item>
+        <item quantity="other">%1$d favoris importés avec succès.</item>
+    </plurals>
+    <plurals name="imported_favs_missing">
+        <item quantity="one">%1$d dossier importé. Le dossier n’a pas été trouvé sur le disque.</item>
+        <item quantity="many">%1$d dossiers importés. Certains dossiers n’ont pas été trouvés.</item>
+        <item quantity="other">%1$d dossiers importés. Certains dossiers n’ont pas été trouvés.</item>
+    </plurals>
+    <string name="import_invalid_format">Échec de l’importation : format de fichier invalide.</string>
+    <plurals name="created_missing_folders_toast">
+        <item quantity="one">%1$d dossier manquant créé et importé.</item>
+        <item quantity="many">%1$d dossiers manquants créés et importés.</item>
+        <item quantity="other">%1$d dossiers manquants créés et importés.</item>
+    </plurals>
+    <string name="could_not_create_folders">Impossible de créer les dossiers manquants.</string>
+    <string name="folder_list_refreshed_toast">Liste des dossiers actualisée, rouvre la boîte de dialogue.</string>
+    <string name="no_history_to_reset">Aucun historique de médias triés à réinitialiser.</string>
+    <string name="month_pending_persist_failed">Impossible d’enregistrer vos décisions en attente : elles risquent de ne pas être restaurées. Gardez l’application ouverte et réessayez.</string>
+    <string name="history_reset_failed">Impossible de réinitialiser l’historique. Veuillez réessayer.</string>
+    <string name="all_dialog_warnings_reset">Tous les avertissements des boîtes de dialogue ont été réinitialisés.</string>
+    <string name="sorted_history_reset_success">L’historique des médias triés a été réinitialisé.</string>
+    <string name="folder_history_forgotten">L’historique trié de « %1$s » a été oublié.</string>
+    <string name="no_source_favs_to_reset">Aucun favori source à réinitialiser.</string>
+    <string name="source_favs_cleared">Favoris des dossiers sources effacés.</string>
+    <string name="no_target_favs_to_reset">Aucun favori de destination à réinitialiser.</string>
+    <string name="target_favs_cleared">Favoris des dossiers de destination effacés.</string>
+    <string name="full_device_scan_complete">Analyse complète de l’appareil terminée.</string>
+    <string name="scan_failed_interrupted">L’analyse a échoué ou a été interrompue.</string>
+
+    <!-- Boîtes de dialogue avancées -->
+    <string name="some_folders_not_found_title">Certains dossiers introuvables</string>
+    <string name="some_folders_not_found_body">Les dossiers suivants de ton fichier de sauvegarde n’existent pas. Veux-tu les créer ?</string>
+    <string name="reset_all_warnings_title">Réinitialiser tous les avertissements des boîtes de dialogue ?</string>
+    <string name="reset_all_warnings_body">Cela restaurera les préférences par défaut des boîtes de dialogue de confirmation.</string>
+    <string name="reset_history_title">Réinitialiser l’historique des médias triés ?</string>
+    <string name="reset_history_body">Cela effacera l’enregistrement de tous les médias que tu as triés. Les éléments triés précédemment réapparaîtront dans les nouvelles sessions. Cette action est irréversible.</string>
+    <string name="reset_source_favs_title">Réinitialiser les favoris sources ?</string>
+    <string name="reset_source_favs_body">Effacer tous les favoris des dossiers sources ? Cette action est irréversible.</string>
+    <string name="reset_target_favs_title">Réinitialiser les favoris de destination ?</string>
+    <string name="reset_target_favs_body">Effacer tous les favoris des dossiers de destination ? Cette action est irréversible.</string>
+    <string name="no_folders_added_to_list">Aucun dossier n’a été ajouté à cette liste. L’analyse se déroulera comme si ce paramètre était désactivé.</string>
+    <string name="add_folder">Ajouter un dossier</string>
+    <string name="unindexed_files_dialog_title">Fichiers médias non indexés</string>
+    <string name="unindexed_files_ideal_state">Aucun fichier utilisateur non indexé trouvé. C’est l’état idéal. Les fichiers restants sont probablement des fichiers système ou temporaires cachés, visibles avec l’interrupteur ci-dessous.</string>
+    <string name="no_unindexed_files_found">Aucun fichier non indexé trouvé sur ton appareil.</string>
+    <string name="unindexed_files_system_desc">Ces fichiers sont sur ton appareil mais ne sont pas connus du MediaStore. Ils ne seront jamais indexés par le MediaStore, par conception.</string>
+    <string name="unindexed_files_user_desc">Ces fichiers sont sur ton appareil mais ne sont pas connus du MediaStore. Une analyse pourrait les indexer.</string>
+    <string name="indexing_status_scanning">Recherche de médias non indexés…</string>
+    <string name="indexing_status_loading">Chargement de l’état…</string>
+    <string name="indexing_status_initial">Appuie sur l’icône d’actualisation pour vérifier l’état.</string>
+    <string name="indexing_status_format">Médias indexés : %1$s fichiers sur %2$s (%3$s)</string>
+    <plurals name="indexing_status_unindexed_count">
+        <item quantity="one">%1$d fichier n’est pas dans l’index du MediaStore.</item>
+        <item quantity="many">%1$d fichiers ne sont pas dans l’index du MediaStore.</item>
+        <item quantity="other">%1$d fichiers ne sont pas dans l’index du MediaStore.</item>
+    </plurals>
+    <string name="indexing_status_breakdown" tools:ignore="PluralsCandidate">(%1$d fichiers utilisateur, %2$d fichiers cachés/système)</string>
+    <string name="indexing_status_all_indexed">Tous les fichiers médias sont connus du MediaStore.</string>
+    <string name="refresh_scan_icon_desc">Actualiser l’état / Analyser maintenant</string>
+    <string name="funding_dialog_title">Soutenir le développement</string>
+    <string name="funding_dialog_body">CleanSweep est gratuit et open source. Si tu le trouves utile, envisage de soutenir son développement.</string>
+    <string name="address_copied">Adresse copiée</string>
+    <string name="copy_address_icon_desc">Copier l’adresse</string>
+    <string name="funding_dialog_footer">N’hésite pas à inclure ton nom d’utilisateur GitHub dans la description de la transaction !</string>
+
+    <!-- Hiérarchie accueil mois d’abord -->
+    <string name="home_months_loading">Chargement des mois…</string>
+    <plurals name="home_month_items">
+        <item quantity="one">%1$d élément</item>
+        <item quantity="many">%1$d éléments</item>
+        <item quantity="other">%1$d éléments</item>
+    </plurals>
+
+</resources>

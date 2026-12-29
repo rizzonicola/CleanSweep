@@ -24,4 +24,26 @@
     <string name="swiper_action_proceed">Proceed to review</string>
     <string name="swiper_action_proceed_description">Proceed to review pending changes</string>
     <string name="swiper_action_proceed_no_changes">No pending changes to review</string>
+    <!-- Month session completion. month_complete_summary: %1$d decided, %2$d total. -->
+    <string name="month_complete_title">%1$s completed</string>
+    <string name="month_complete_summary">%1$d of %2$d items reviewed</string>
+    <string name="month_back_to_months">Back to months</string>
+    <string name="month_redo">Redo this month</string>
+    <string name="month_redo_confirm_title">Redo this month?</string>
+    <string name="month_redo_confirm_message">Items from %1$s that still exist will be shown again for review. Deleted items stay deleted, and other months are not affected.</string>
+    <string name="month_redo_confirm_action">Redo month</string>
+    <string name="month_review_skipped">Review skipped items</string>
+    <string name="month_exit_title">Leave this month?</string>
+    <string name="month_exit_message">Your pending decisions for this month are saved and will be restored when you come back. Nothing is applied until you review them.</string>
+    <string name="month_exit_save_action">Save and leave</string>
+    <string name="month_complete_title_images">Images of %1$s completed</string>
+    <string name="month_complete_title_videos">Videos of %1$s completed</string>
+    <plurals name="month_complete_missing_items">
+        <item quantity="one">%1$d item was no longer available and was removed from this month</item>
+        <item quantity="other">%1$d items were no longer available and were removed from this month</item>
+    </plurals>
+    <string name="month_redo_images">Redo images of this month</string>
+    <string name="month_redo_videos">Redo videos of this month</string>
+    <string name="month_redo_confirm_message_images">Images from %1$s that still exist will be shown again for review. Deleted items stay deleted, and videos and other months are not affected.</string>
+    <string name="month_redo_confirm_message_videos">Videos from %1$s that still exist will be shown again for review. Deleted items stay deleted, and images and other months are not affected.</string>
 </resources>

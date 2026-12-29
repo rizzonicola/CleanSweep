@@ -59,6 +59,7 @@ import java.io.File
 import java.util.*
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.resume
@@ -86,9 +87,29 @@ class DirectMediaRepositoryImpl @Inject constructor(
     private val _isPerformingBackgroundRefresh = MutableStateFlow(false)
     override val isPerformingBackgroundRefresh: StateFlow<Boolean> = _isPerformingBackgroundRefresh.asStateFlow()
     private val isBackgroundRefreshRunning = AtomicBoolean(false)
+    // Last completed on-resume folder check: the check walks the whole
+    // external storage twice, so rapid foreground/background cycles must
+    // not repeat it (month-first home does not need folder data at all).
+    // External changes are still picked up within the throttle window,
+    // on folder events, pull-to-refresh and process restart.
+    private val lastFolderCheckAtMillis = AtomicLong(0L)
 
     // Translated folder name used for exclusion filters
     private val localizedToEditFolderName: String by lazy { context.getString(R.string.folder_name_to_edit) }
+
+    // Hoisted (R8): was re-created for every MediaItem built from a
+    // MediaStore row (30k Uri allocations on a large library load).
+    private val externalFilesUri = MediaStore.Files.getContentUri("external")
+
+    private val mediaStoreProjection = arrayOf(
+        MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.DATA,
+        MediaStore.Files.FileColumns.DISPLAY_NAME, MediaStore.Files.FileColumns.MIME_TYPE,
+        MediaStore.Files.FileColumns.DATE_ADDED, MediaStore.Files.FileColumns.DATE_MODIFIED,
+        MediaStore.Files.FileColumns.SIZE, MediaStore.Files.FileColumns.BUCKET_ID,
+        MediaStore.Files.FileColumns.BUCKET_DISPLAY_NAME, MediaStore.Files.FileColumns.MEDIA_TYPE,
+        MediaStore.Files.FileColumns.WIDTH, MediaStore.Files.FileColumns.HEIGHT,
+        MediaStore.MediaColumns.ORIENTATION
+    )
 
 
     init {
@@ -176,7 +197,38 @@ class DirectMediaRepositoryImpl @Inject constructor(
         val orientation: Int
     )
 
+    /**
+     * Reusable cursor row (R8): streaming consumers build their
+     * MediaItem straight from this holder instead of retaining a
+     * whole-library map of [MediaStoreCache] until the load ends.
+     * Consumers must copy anything they keep: fields are overwritten
+     * by the next row.
+     */
+    private class MediaStoreRow {
+        var id: Long = 0
+        var displayName: String? = null
+        var mimeType: String? = null
+        var dateAdded: Long = 0
+        var dateModified: Long = 0
+        var size: Long = 0
+        var bucketId: String? = null
+        var bucketName: String? = null
+        var isVideo: Boolean = false
+        var width: Int = 0
+        var height: Int = 0
+        var orientation: Int = 0
+
+        fun toCache() = MediaStoreCache(
+            id, displayName, mimeType, dateAdded, dateModified, size,
+            bucketId, bucketName, isVideo, width, height, orientation
+        )
+    }
+
     override suspend fun checkForChangesAndInvalidate(): Boolean = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        if (now - lastFolderCheckAtMillis.get() < FOLDER_CHECK_THROTTLE_MS) {
+            return@withContext false
+        }
         if (isBackgroundRefreshRunning.compareAndSet(false, true)) {
             Log.d("CacheDebug", "Starting background folder refresh check.")
             var changesFound = false
@@ -219,6 +271,7 @@ class DirectMediaRepositoryImpl @Inject constructor(
                 Log.e("CacheDebug", "Error during background folder refresh (${e.javaClass.simpleName})")
                 changesFound = false // Don't signal a change if an error occurred
             } finally {
+                lastFolderCheckAtMillis.set(System.currentTimeMillis())
                 _isPerformingBackgroundRefresh.value = false
                 isBackgroundRefreshRunning.set(false)
                 Log.d("CacheDebug", "Background folder refresh check finished.")
@@ -283,18 +336,37 @@ class DirectMediaRepositoryImpl @Inject constructor(
 
 
         // Step 3: Combine and sort the list of File objects to establish the processing order.
+        // lastModified is read ONCE per file into a pair and the pairs
+        // are sorted (R4): sortedByDescending { it.lastModified() }
+        // re-stat'ed both operands on every comparison (~32k stats
+        // for a 1.5k folder). exists() is only paid for MediaStore-only
+        // paths (a stale row for an externally deleted file); paths
+        // just returned by listFiles were seen a moment ago. A
+        // MediaStore-only path with lastModified 0 is re-checked with
+        // exists() so a genuine epoch timestamp is not dropped.
         val sortedFileIndex = withContext(Dispatchers.Default) {
-            val allFilePaths = fileSystemFiles.map { it.absolutePath } + mediaStoreDataMap.keys
-            allFilePaths.distinct()
-                .mapNotNull { path -> try { File(path) } catch (e: CancellationException) { throw e } catch (e: Exception) { null } }
-                .filter { it.exists() }
-                .sortedByDescending { it.lastModified() }
+            val fileSystemPaths = fileSystemFiles.mapTo(LinkedHashSet()) { it.absolutePath }
+            (fileSystemPaths + mediaStoreDataMap.keys)
+                .mapNotNull { path ->
+                    val file = File(path)
+                    val lastModified = file.lastModified()
+                    if (path !in fileSystemPaths && lastModified == 0L && !file.exists()) {
+                        null
+                    } else {
+                        file to lastModified
+                    }
+                }
+                .sortedByDescending { it.second }
+                .map { it.first }
         }
         Log.d(logTag, "Discovered and sorted ${sortedFileIndex.size} unique files.")
 
         // Step 4: Process the sorted list, stream results, and track un-indexed files.
+        // First batch stays tiny so the first card renders fast; later
+        // batches are larger (R4): 20-item batches meant ~78 state
+        // emissions with cumulative list copies for a 1.5k folder.
         val initialBatchSize = 5
-        val subsequentBatchSize = 20
+        val subsequentBatchSize = 50
         val batch = mutableListOf<MediaItem>()
         val unindexedPathsToScan = mutableListOf<String>()
         var isFirstBatch = true
@@ -335,27 +407,41 @@ class DirectMediaRepositoryImpl @Inject constructor(
 
 
     override suspend fun getAllMediaItems(): List<MediaItem> = withContext(Dispatchers.IO) {
-        getMediaStoreDataForBuckets(null).entries
-            .mapNotNull { (path, cache) -> File(path).takeIf { it.exists() }?.let { createMediaItemFromMediaStore(it, cache) } }
-            .sortedBy { it.dateAdded }
+        // Month home load: MediaStore only, NO File.exists() per item on
+        // this critical path (was one stat per library item before the
+        // first month could render). Trade-off: a stale MediaStore row
+        // for an externally deleted file can appear until the next
+        // MediaStore scan; it is never applied blindly (apply
+        // re-validates existence) and folder flow is untouched.
+        // No global sort here (N7): the only caller groups by month, and
+        // MonthSessions.group sorts each month chronologically itself.
+        // Streamed straight from the cursor into the result list (R8):
+        // no intermediate whole-library map of MediaStoreCache retained
+        // until the end of the load. Duplicate DATA rows (not expected:
+        // DATA is an absolute path) keep the first row.
+        val items = mutableListOf<MediaItem>()
+        val seenPaths = HashSet<String>()
+        queryMediaStoreRows(
+            selection = "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?)",
+            selectionArgs = arrayOf(
+                MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
+                MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()
+            )
+        ) { path, row ->
+            if (seenPaths.add(path)) {
+                items += mediaItemFromRow(path, row)
+            }
+        }
+        items
     }
 
-    private suspend fun getMediaStoreDataForBuckets(bucketPaths: List<String>?): Map<String, MediaStoreCache> = withContext(Dispatchers.IO) {
-        val cacheMap = mutableMapOf<String, MediaStoreCache>()
-        val projection = arrayOf(
-            MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.DATA,
-            MediaStore.Files.FileColumns.DISPLAY_NAME, MediaStore.Files.FileColumns.MIME_TYPE,
-            MediaStore.Files.FileColumns.DATE_ADDED, MediaStore.Files.FileColumns.DATE_MODIFIED,
-            MediaStore.Files.FileColumns.SIZE, MediaStore.Files.FileColumns.BUCKET_ID,
-            MediaStore.Files.FileColumns.BUCKET_DISPLAY_NAME, MediaStore.Files.FileColumns.MEDIA_TYPE,
-            MediaStore.Files.FileColumns.WIDTH, MediaStore.Files.FileColumns.HEIGHT,
-            MediaStore.MediaColumns.ORIENTATION
-        )
-
-        val selection: String?
-        val selectionArgs: Array<String>?
-
-        if (bucketPaths != null) {
+    /**
+     * MediaStore rows for the given bucket folders, keyed by path.
+     * Folder sessions only: the map is the lookup that lets the
+     * filesystem walk merge indexed and unindexed files.
+     */
+    private suspend fun getMediaStoreDataForBuckets(bucketPaths: List<String>): Map<String, MediaStoreCache> =
+        withContext(Dispatchers.IO) {
             // CORRECT WAY: Use BUCKET_ID for non-recursive folder selection.
             // BUCKET_ID is a hash of the lowercase folder path.
             val calculatedBucketIds = bucketPaths.map { it.lowercase(Locale.ROOT).hashCode().toString() }
@@ -365,27 +451,72 @@ class DirectMediaRepositoryImpl @Inject constructor(
 
             // Create a WHERE clause with placeholders: "BUCKET_ID IN (?,?,?)"
             val placeholders = calculatedBucketIds.joinToString(separator = ",") { "?" }
-            selection = "${MediaStore.Files.FileColumns.BUCKET_ID} IN ($placeholders)" +
-                    " AND ${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?)"
-
-            selectionArgs = (calculatedBucketIds +
+            val cacheMap = mutableMapOf<String, MediaStoreCache>()
+            queryMediaStoreRows(
+                selection = "${MediaStore.Files.FileColumns.BUCKET_ID} IN ($placeholders)" +
+                    " AND ${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?)",
+                selectionArgs = (calculatedBucketIds +
                     arrayOf(
                         MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
                         MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()
                     )).toTypedArray()
-        } else {
-            // Original behavior for full scans (no specific buckets).
-            selection = "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?)"
-            selectionArgs = arrayOf(
-                MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
-                MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()
-            )
+            ) { path, row ->
+                cacheMap[path] = row.toCache()
+            }
+            cacheMap
         }
 
-        val queryUri = MediaStore.Files.getContentUri("external")
+    /**
+     * MediaStore rows for exactly [paths] (C2): a targeted
+     * `DATA IN (...)` query per chunk instead of scanning the whole
+     * library to resolve a handful of paths (the thumbnail prewarm
+     * called this per folder batch: ~78 full-library queries for one
+     * large folder). Chunked well under SQLite's bound-variable limit
+     * on old Android versions. Same media-type filter as the full
+     * scan it replaces, so non-media paths still miss and fall back
+     * to filesystem creation in the caller.
+     */
+    private suspend fun getMediaStoreDataForPaths(paths: Collection<String>): Map<String, MediaStoreCache> =
+        withContext(Dispatchers.IO) {
+            val cacheMap = mutableMapOf<String, MediaStoreCache>()
+            for (chunk in paths.chunked(MEDIASTORE_PATH_CHUNK)) {
+                val placeholders = chunk.joinToString(separator = ",") { "?" }
+                queryMediaStoreRows(
+                    selection = "${MediaStore.Files.FileColumns.DATA} IN ($placeholders)" +
+                        " AND ${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?)",
+                    selectionArgs = (chunk +
+                        arrayOf(
+                            MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
+                            MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()
+                        )).toTypedArray()
+                ) { path, row ->
+                    cacheMap[path] = row.toCache()
+                }
+            }
+            cacheMap
+        }
 
+    /**
+     * Runs one MediaStore query, handing each row to [onRow] as
+     * (path, reusable row holder). Bucket id/name and mime type are
+     * interned through a per-query map (R8): the cursor otherwise
+     * allocates a fresh copy of the same few strings for every one of
+     * tens of thousands of rows, all retained in the resulting items.
+     * Query failures keep the previous behaviour: log and return what
+     * was read so far (empty on an early failure).
+     */
+    private fun queryMediaStoreRows(
+        selection: String,
+        selectionArgs: Array<String>,
+        onRow: (String, MediaStoreRow) -> Unit
+    ) {
+        val interned = HashMap<String, String>()
+        fun intern(value: String?): String? =
+            value?.let { interned.getOrPut(it) { it } }
         try {
-            context.contentResolver.query(queryUri, projection, selection, selectionArgs, null)?.use { cursor ->
+            context.contentResolver.query(
+                externalFilesUri, mediaStoreProjection, selection, selectionArgs, null
+            )?.use { cursor ->
                 val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
                 val dataColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATA)
                 val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DISPLAY_NAME)
@@ -400,54 +531,106 @@ class DirectMediaRepositoryImpl @Inject constructor(
                 val heightColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.HEIGHT)
                 val orientationColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.ORIENTATION)
 
+                val row = MediaStoreRow()
                 while (cursor.moveToNext()) {
                     val path = cursor.getString(dataColumn)
                     if (!path.isNullOrBlank()) {
-                        cacheMap[path] = MediaStoreCache(
-                            id = cursor.getLong(idColumn),
-                            displayName = cursor.getString(nameColumn),
-                            mimeType = cursor.getString(mimeColumn),
-                            dateAdded = cursor.getLong(dateAddedColumn),
-                            dateModified = cursor.getLong(dateModifiedColumn),
-                            size = cursor.getLong(sizeColumn),
-                            bucketId = cursor.getString(bucketIdColumn),
-                            bucketName = cursor.getString(bucketNameColumn),
-                            isVideo = cursor.getInt(mediaTypeColumn) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO,
-                            width = cursor.getInt(widthColumn),
-                            height = cursor.getInt(heightColumn),
-                            orientation = cursor.getInt(orientationColumn)
-                        )
+                        row.id = cursor.getLong(idColumn)
+                        row.displayName = cursor.getString(nameColumn)
+                        row.mimeType = intern(cursor.getString(mimeColumn))
+                        row.dateAdded = cursor.getLong(dateAddedColumn)
+                        row.dateModified = cursor.getLong(dateModifiedColumn)
+                        row.size = cursor.getLong(sizeColumn)
+                        row.bucketId = intern(cursor.getString(bucketIdColumn))
+                        row.bucketName = intern(cursor.getString(bucketNameColumn))
+                        row.isVideo = cursor.getInt(mediaTypeColumn) ==
+                            MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
+                        row.width = cursor.getInt(widthColumn)
+                        row.height = cursor.getInt(heightColumn)
+                        row.orientation = cursor.getInt(orientationColumn)
+                        onRow(path, row)
                     }
                 }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(logTag, "Failed to pre-fetch MediaStore data (${e.javaClass.simpleName})")
+            Log.e(logTag, "Failed to query MediaStore data (${e.javaClass.simpleName})")
         }
-        return@withContext cacheMap
     }
 
-    private fun createMediaItemFromMediaStore(file: File, cache: MediaStoreCache): MediaItem {
-        val queryUri = MediaStore.Files.getContentUri("external")
-
-        val needsSwap = cache.orientation == 90 || cache.orientation == 270
-        val finalWidth = if (needsSwap) cache.height else cache.width
-        val finalHeight = if (needsSwap) cache.width else cache.height
-
-        return MediaItem(
-            id = file.absolutePath,
-            uri = ContentUris.withAppendedId(queryUri, cache.id),
-            displayName = cache.displayName ?: file.name,
-            mimeType = cache.mimeType ?: "application/octet-stream",
-            dateAdded = cache.dateAdded * 1000, // MediaStore dates are in seconds
-            dateModified = cache.dateModified * 1000,
+    private fun createMediaItemFromMediaStore(file: File, cache: MediaStoreCache): MediaItem =
+        mediaItemFromMediaStore(
+            path = file.absolutePath,
+            id = cache.id,
+            displayName = cache.displayName,
+            mimeType = cache.mimeType,
+            dateAdded = cache.dateAdded,
+            dateModified = cache.dateModified,
             size = cache.size,
-            bucketId = cache.bucketId ?: file.parent ?: "",
-            bucketName = cache.bucketName ?: file.parentFile?.name ?: "",
+            bucketId = cache.bucketId,
+            bucketName = cache.bucketName,
             isVideo = cache.isVideo,
-            width = finalWidth,
-            height = finalHeight
+            width = cache.width,
+            height = cache.height,
+            orientation = cache.orientation
+        )
+
+    private fun mediaItemFromRow(path: String, row: MediaStoreRow): MediaItem =
+        mediaItemFromMediaStore(
+            path = path,
+            id = row.id,
+            displayName = row.displayName,
+            mimeType = row.mimeType,
+            dateAdded = row.dateAdded,
+            dateModified = row.dateModified,
+            size = row.size,
+            bucketId = row.bucketId,
+            bucketName = row.bucketName,
+            isVideo = row.isVideo,
+            width = row.width,
+            height = row.height,
+            orientation = row.orientation
+        )
+
+    private fun mediaItemFromMediaStore(
+        path: String,
+        id: Long,
+        displayName: String?,
+        mimeType: String?,
+        dateAdded: Long,
+        dateModified: Long,
+        size: Long,
+        bucketId: String?,
+        bucketName: String?,
+        isVideo: Boolean,
+        width: Int,
+        height: Int,
+        orientation: Int
+    ): MediaItem {
+        val needsSwap = orientation == 90 || orientation == 270
+        // String-derived fallbacks matching File(path).name/.parent for
+        // the absolute paths MediaStore stores, without allocating a
+        // File per item on the library load (R8).
+        val slash = path.lastIndexOf('/')
+        val parentPath = when {
+            slash > 0 -> path.substring(0, slash)
+            slash == 0 -> "/"
+            else -> null
+        }
+        return MediaItem(
+            id = path,
+            uri = ContentUris.withAppendedId(externalFilesUri, id),
+            displayName = displayName ?: path.substring(slash + 1),
+            mimeType = mimeType ?: "application/octet-stream",
+            dateAdded = dateAdded * 1000, // MediaStore dates are in seconds
+            dateModified = dateModified * 1000,
+            size = size,
+            bucketId = bucketId ?: parentPath ?: "",
+            bucketName = bucketName ?: parentPath?.substringAfterLast('/') ?: "",
+            isVideo = isVideo,
+            width = if (needsSwap) height else width,
+            height = if (needsSwap) width else height
         )
     }
 
@@ -520,13 +703,14 @@ class DirectMediaRepositoryImpl @Inject constructor(
                 }
             }
 
+            val lastModified = file.lastModified()
             MediaItem(
                 id = file.absolutePath,
                 uri = uri,
                 displayName = file.name,
                 mimeType = mimeType,
-                dateAdded = file.lastModified(),
-                dateModified = file.lastModified(),
+                dateAdded = lastModified,
+                dateModified = lastModified,
                 size = file.length(),
                 bucketId = file.parent ?: "",
                 bucketName = file.parentFile?.name ?: "",
@@ -1238,10 +1422,8 @@ class DirectMediaRepositoryImpl @Inject constructor(
             MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
             MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()
         )
-        val queryUri = MediaStore.Files.getContentUri("external")
-
         try {
-            context.contentResolver.query(queryUri, projection, selection, selectionArgs, null)?.use { cursor ->
+            context.contentResolver.query(externalFilesUri, projection, selection, selectionArgs, null)?.use { cursor ->
                 val dataColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATA)
                 while (cursor.moveToNext()) {
                     cursor.getString(dataColumn)?.let { path ->
@@ -1366,7 +1548,10 @@ class DirectMediaRepositoryImpl @Inject constructor(
         val mediaItems = mutableListOf<MediaItem>()
         if (paths.isEmpty()) return@withContext emptyList()
 
-        val mediaStoreData = getMediaStoreDataForBuckets(null)
+        // Targeted DATA IN query (C2), not a whole-library scan.
+        // Distinct for the query only: the loop below still walks the
+        // caller's list as given, duplicates included, as before.
+        val mediaStoreData = getMediaStoreDataForPaths(paths.distinct())
 
         paths.forEach { path ->
             val file = File(path)
@@ -1413,5 +1598,11 @@ class DirectMediaRepositoryImpl @Inject constructor(
         }
         Log.d(logTag, "Triggering full scan for ${unindexedPaths.size} items.")
         return@withContext scanPathsAndWait(unindexedPaths)
+    }
+
+    private companion object {
+        /** Paths per `DATA IN (...)` chunk (C2), under SQLite limits. */
+        const val MEDIASTORE_PATH_CHUNK = 400
+        const val FOLDER_CHECK_THROTTLE_MS = 5 * 60 * 1000L
     }
 }

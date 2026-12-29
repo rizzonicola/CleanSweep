@@ -24,4 +24,27 @@
     <string name="swiper_action_proceed">Procedi alla revisione</string>
     <string name="swiper_action_proceed_description">Procedi alla revisione delle modifiche in attesa</string>
     <string name="swiper_action_proceed_no_changes">Nessuna modifica in attesa da revisionare</string>
+    <!-- Completamento sessione mese. month_complete_summary: %1$d decisi, %2$d totale. -->
+    <string name="month_complete_title">%1$s completato</string>
+    <string name="month_complete_summary">%1$d elementi su %2$d revisionati</string>
+    <string name="month_back_to_months">Torna ai mesi</string>
+    <string name="month_redo">Rifai questo mese</string>
+    <string name="month_redo_confirm_title">Rifare questo mese?</string>
+    <string name="month_redo_confirm_message">Gli elementi di %1$s ancora esistenti verranno mostrati di nuovo per la revisione. Gli elementi cancellati restano cancellati e gli altri mesi non vengono toccati.</string>
+    <string name="month_redo_confirm_action">Rifai il mese</string>
+    <string name="month_review_skipped">Revisiona gli elementi saltati</string>
+    <string name="month_exit_title">Uscire da questo mese?</string>
+    <string name="month_exit_message">Le decisioni in attesa per questo mese vengono salvate e ripristinate al rientro. Niente viene applicato finché non le revisioni.</string>
+    <string name="month_exit_save_action">Salva ed esci</string>
+    <string name="month_complete_title_images">Immagini di %1$s completate</string>
+    <string name="month_complete_title_videos">Video di %1$s completati</string>
+    <plurals name="month_complete_missing_items">
+        <item quantity="one">%1$d elemento non era più disponibile ed è stato rimosso da questo mese</item>
+        <item quantity="many">%1$d elementi non erano più disponibili e sono stati rimossi da questo mese</item>
+        <item quantity="other">%1$d elementi non erano più disponibili e sono stati rimossi da questo mese</item>
+    </plurals>
+    <string name="month_redo_images">Rifai le immagini di questo mese</string>
+    <string name="month_redo_videos">Rifai i video di questo mese</string>
+    <string name="month_redo_confirm_message_images">Le immagini di %1$s ancora esistenti verranno mostrate di nuovo per la revisione. Gli elementi cancellati restano cancellati e video e altri mesi non vengono toccati.</string>
+    <string name="month_redo_confirm_message_videos">I video di %1$s ancora esistenti verranno mostrati di nuovo per la revisione. Gli elementi cancellati restano cancellati e immagini e altri mesi non vengono toccati.</string>
 </resources>

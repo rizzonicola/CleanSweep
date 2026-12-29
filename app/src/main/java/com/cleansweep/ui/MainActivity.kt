@@ -85,12 +85,14 @@ class MainActivity : BaseActivity() {
 
         setContent {
             val currentTheme by mainViewModel.currentTheme.collectAsStateWithLifecycle()
+            val colorTheme by mainViewModel.colorTheme.collectAsStateWithLifecycle()
             val useDynamicColors by mainViewModel.useDynamicColors.collectAsStateWithLifecycle()
             val accentColorKey by mainViewModel.accentColorKey.collectAsStateWithLifecycle()
             val windowSizeClass = calculateWindowSizeClass(this)
 
             CleanSweepTheme(
                 theme = currentTheme,
+                colorTheme = colorTheme,
                 useDynamicColors = useDynamicColors,
                 accentColorKey = accentColorKey
             ) {

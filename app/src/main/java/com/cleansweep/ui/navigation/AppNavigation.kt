@@ -186,6 +186,16 @@ fun AppNavigation(
                 }
             }
 
+            // Returning from the swiper (or settings) recomposes this
+            // destination: refresh month counts/state so applied and
+            // pending decisions show immediately, without a mode switch.
+            // Cheap in the ViewModel (R7): regroup from cache, rescan
+            // MediaStore only if the cache is absent, stale after an
+            // apply, or older than its TTL; rotation is a no-op regroup.
+            LaunchedEffect(Unit) {
+                viewModel.refreshMonthSessions()
+            }
+
             SessionSetupScreen(
                 windowSizeClass = windowSizeClass,
                 onStartSession = { bucketIds ->

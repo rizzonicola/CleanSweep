@@ -10,4 +10,29 @@
     <string name="select_mode_oldest_first">Oldest month first</string>
     <string name="select_mode_months_empty">No months to review yet.</string>
     <string name="select_mode_month_a11y">%1$s, %2$d of %3$d reviewed. Open month session.</string>
+    <!-- Month-first home -->
+    <string name="home_title_months">Months</string>
+    <string name="home_title_folders">Folders</string>
+    <string name="month_status_not_started">Not started</string>
+    <string name="month_status_in_progress">In progress %1$d/%2$d</string>
+    <string name="month_status_complete">Completed</string>
+    <plurals name="month_remaining">
+        <item quantity="one">%1$d remaining</item>
+        <item quantity="other">%1$d remaining</item>
+    </plurals>
+    <plurals name="month_pending_review">
+        <item quantity="one">%1$d pending review</item>
+        <item quantity="other">%1$d pending review</item>
+    </plurals>
+    <string name="month_search_hint">Search months</string>
+    <string name="folder_search_hint">Search folders</string>
+    <string name="month_status_complete_images">Images completed</string>
+    <string name="month_status_complete_videos">Videos completed</string>
+    <string name="month_empty_search">No months match your search.</string>
+    <string name="month_empty_filter_images">No months with images to review.</string>
+    <string name="month_empty_filter_videos">No months with videos to review.</string>
+    <string name="month_empty_clear_search">Clear search</string>
+    <string name="month_empty_clear_filter">Show all media</string>
+    <string name="month_empty_clear_search_filter">Clear search and filter</string>
+    <string name="month_session_unavailable">This month cannot be opened: its items have no folder.</string>
 </resources>

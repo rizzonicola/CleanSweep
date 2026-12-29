@@ -32,7 +32,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -52,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -65,6 +68,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.res.pluralStringResource
@@ -75,6 +79,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.cleansweep.R
 import com.cleansweep.data.repository.AddFolderFocusTarget
@@ -88,8 +93,13 @@ import com.cleansweep.data.repository.SwipeDownAction
 import com.cleansweep.data.repository.SwipeSensitivity
 import com.cleansweep.data.repository.UnselectScanScope
 import com.cleansweep.ui.components.AppDialog
+import com.cleansweep.ui.screens.session.rememberAppLocale
 import com.cleansweep.ui.components.FolderSearchDialog
+import com.cleansweep.ui.theme.AppColorTheme
 import com.cleansweep.ui.theme.AppTheme
+import com.cleansweep.ui.theme.colorThemeScheme
+import com.cleansweep.ui.theme.withDynamicAccents
+import com.cleansweep.ui.theme.isDark
 import com.cleansweep.ui.theme.predefinedAccentColors
 import com.cleansweep.util.rememberIsUsingGestureNavigation
 import kotlinx.coroutines.launch
@@ -98,6 +108,13 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalResources
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
+/**
+ * Base settings row: title over a secondary description, at least 48dp
+ * tall. Clickable rows get button semantics and a ripple; the long-press
+ * only variant (copy version) keeps the plain gesture so it does not
+ * advertise a click it does not have.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SettingsItem(
     title: AnnotatedString,
@@ -105,16 +122,25 @@ private fun SettingsItem(
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null
 ) {
-    val modifier = if (onClick != null || onLongClick != null) {
-        Modifier.pointerInput(Unit) {
-            detectTapGestures(
-                onTap = { onClick?.invoke() },
-                onLongPress = { onLongClick?.invoke() }
-            )
+    val baseModifier = Modifier
+        .fillMaxWidth()
+        .heightIn(min = 48.dp)
+    val modifier = when {
+        onClick != null -> baseModifier.combinedClickable(
+            role = Role.Button,
+            onClick = onClick,
+            onLongClick = onLongClick
+        )
+        onLongClick != null -> baseModifier.pointerInput(Unit) {
+            detectTapGestures(onLongPress = { onLongClick() })
         }
-    } else Modifier
+        else -> baseModifier
+    }
 
-    Column(modifier = modifier.fillMaxWidth()) {
+    Column(
+        modifier = modifier.padding(vertical = 6.dp),
+        verticalArrangement = Arrangement.Center
+    ) {
         Text(text = title, style = MaterialTheme.typography.titleMedium)
         Spacer(modifier = Modifier.height(2.dp))
         Text(
@@ -229,6 +255,7 @@ fun SettingsScreen(
     val folderSearchState by viewModel.folderSearchManager.state.collectAsStateWithLifecycle()
     val displayedUnindexedFiles by viewModel.displayedUnindexedFiles.collectAsStateWithLifecycle()
     val currentTheme by viewModel.currentTheme.collectAsStateWithLifecycle()
+    val colorTheme by viewModel.colorTheme.collectAsStateWithLifecycle()
     val currentLocale by viewModel.currentLocale.collectAsStateWithLifecycle()
     val useDynamicColors by viewModel.useDynamicColors.collectAsStateWithLifecycle()
     val accentColorKey by viewModel.accentColorKey.collectAsStateWithLifecycle()
@@ -267,6 +294,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
     val configuration = LocalConfiguration.current
+    val appLocale = rememberAppLocale()
 
     LaunchedEffect(uiState.toastMessage) {
         uiState.toastMessage?.let { message ->
@@ -295,6 +323,7 @@ fun SettingsScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusRequester = remember { FocusRequester() }
 
+    var settingsSearchFocused by remember { mutableStateOf(false) }
     var showAboutSortMediaDialog by remember { mutableStateOf(false) }
     var showFundingDialog by remember { mutableStateOf(false) }
 
@@ -312,23 +341,51 @@ fun SettingsScreen(
             TopAppBar(
                 title = {
                     if (uiState.isSearchActive) {
-                        TextField(
+                        OutlinedTextField(
                             value = uiState.searchQuery,
                             onValueChange = viewModel::onSearchQueryChanged,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .focusRequester(focusRequester),
-                            placeholder = { Text(stringResource(R.string.search_settings_placeholder)) },
+                                .heightIn(min = 48.dp)
+                                .focusRequester(focusRequester)
+                                .onFocusChanged { settingsSearchFocused = it.isFocused },
+                            placeholder = {
+                                Text(
+                                    text = stringResource(R.string.search_settings_placeholder),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
                             singleLine = true,
+                            shape = CircleShape,
+                            leadingIcon = {
+                                Icon(
+                                    AppIcons.Filled.Search,
+                                    contentDescription = stringResource(R.string.search_settings_icon_desc),
+                                    tint = if (settingsSearchFocused) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            trailingIcon = if (uiState.searchQuery.isNotEmpty()) {
+                                {
+                                    IconButton(onClick = { viewModel.onSearchQueryChanged("") }) {
+                                        Icon(
+                                            AppIcons.Filled.Clear,
+                                            contentDescription = stringResource(R.string.clear_search),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            } else null,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = Color.Transparent,
-                                unfocusedContainerColor = Color.Transparent,
-                                disabledContainerColor = Color.Transparent,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent,
-                                disabledIndicatorColor = Color.Transparent
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                                focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                cursorColor = MaterialTheme.colorScheme.primary
                             )
                         )
                     } else {
@@ -360,19 +417,28 @@ fun SettingsScreen(
                 SettingSection(
                     titleRes = R.string.appearance_section_title,
                     items = listOf(
-                        SettingContent(titleRes = R.string.language_title, keywords = listOf("translation", "it", "en")) {
-                            ExposedDropdownMenu(
+                        SettingContent(titleRes = R.string.language_title, keywords = listOf("translation", "it", "en", "fr", "french", "français")) {
+                            SettingSelector(
                                 titleRes = R.string.language_title,
-                                descriptionRes = R.string.language_desc,
+                                description = stringResource(R.string.language_desc),
                                 options = AppLocale.entries,
                                 selectedOption = currentLocale,
                                 onOptionSelected = { viewModel.setAppLocale(it) },
                                 getDisplayName = { getAppLocaleDisplayName(it) })
                         },
-                        SettingContent(titleRes = R.string.theme_title, keywords = listOf("dark", "light", "amoled", "system")) {
-                            ExposedDropdownMenu(
-                                titleRes = R.string.theme_title,
-                                descriptionRes = getThemeDescriptionRes(currentTheme),
+                        SettingContent(titleRes = R.string.theme_title, keywords = listOf("theme", "color", "colours", "palette", "classic", "current", "graphite", "ocean", "forest", "violet", "amber", "tema", "colore", "classico", "attuale", "grafite", "oceano", "foresta", "viola", "ambra", "thème", "couleur", "classique", "actuel", "graphite", "océan", "forêt", "violet", "ambre")) {
+                            ColorThemePicker(
+                                selected = colorTheme,
+                                mode = currentTheme,
+                                useDynamicColors = useDynamicColors && supportsDynamicColors,
+                                accentColorKey = accentColorKey,
+                                onSelected = { viewModel.setColorTheme(it) }
+                            )
+                        },
+                        SettingContent(titleRes = R.string.theme_mode_title, keywords = listOf("dark", "light", "amoled", "system", "brightness")) {
+                            SettingSelector(
+                                titleRes = R.string.theme_mode_title,
+                                description = stringResource(getThemeDescriptionRes(currentTheme)),
                                 options = AppTheme.entries,
                                 selectedOption = currentTheme,
                                 onOptionSelected = { viewModel.setTheme(it) },
@@ -383,13 +449,13 @@ fun SettingsScreen(
                             SettingSwitch(
                                 titleRes = R.string.dynamic_colors_title,
                                 description = desc,
-                                checked = useDynamicColors,
+                                checked = useDynamicColors && supportsDynamicColors,
                                 onCheckedChange = { viewModel.setUseDynamicColors(it) },
                                 enabled = supportsDynamicColors
                             )
                         },
                         SettingContent(titleRes = R.string.accent_color_title, keywords = listOf("customize colors")) {
-                            AnimatedVisibility(visible = !useDynamicColors || !supportsDynamicColors) {
+                            AnimatedVisibility(visible = colorTheme == AppColorTheme.CLASSIC && (!useDynamicColors || !supportsDynamicColors)) {
                                 AccentColorSetting(
                                     currentAccentKey = accentColorKey,
                                     onClick = viewModel::showAccentColorDialog
@@ -397,9 +463,9 @@ fun SettingsScreen(
                             }
                         },
                         SettingContent(titleRes = R.string.folder_name_position_title, keywords = listOf("above", "below", "hidden")) {
-                            ExposedDropdownMenu(
+                            SettingSelector(
                                 titleRes = R.string.folder_name_position_title,
-                                descriptionRes = R.string.folder_name_position_desc,
+                                description = stringResource(R.string.folder_name_position_desc),
                                 options = FolderNameLayout.entries,
                                 selectedOption = folderNameLayout,
                                 onOptionSelected = { viewModel.setFolderNameLayout(it) },
@@ -409,28 +475,28 @@ fun SettingsScreen(
                         SettingContent(titleRes = R.string.compact_folder_view_title, keywords = listOf("list style")) {
                             SettingSwitch(
                                 titleRes = R.string.compact_folder_view_title,
-                                descriptionRes = R.string.compact_folder_view_desc,
+                                description = stringResource(R.string.compact_folder_view_desc),
                                 checked = compactFolderView,
                                 onCheckedChange = { viewModel.setCompactFolderView(it) })
                         },
                         SettingContent(titleRes = R.string.legacy_folder_icons_title, keywords = listOf("legacy", "letter icon")) {
                             SettingSwitch(
                                 titleRes = R.string.legacy_folder_icons_title,
-                                descriptionRes = R.string.legacy_folder_icons_desc,
+                                description = stringResource(R.string.legacy_folder_icons_desc),
                                 checked = useLegacyFolderIcons,
                                 onCheckedChange = { viewModel.setUseLegacyFolderIcons(it) })
                         },
                         SettingContent(titleRes = R.string.hide_media_filename_title, keywords = listOf("overlay")) {
                             SettingSwitch(
                                 titleRes = R.string.hide_media_filename_title,
-                                descriptionRes = R.string.hide_media_filename_desc,
+                                description = stringResource(R.string.hide_media_filename_desc),
                                 checked = hideFilename,
                                 onCheckedChange = { viewModel.setHideFilename(it) })
                         },
                         SettingContent(titleRes = R.string.folder_bar_layout_title, keywords = listOf("horizontal", "vertical", "scrolling")) {
-                            ExposedDropdownMenu(
+                            SettingSelector(
                                 titleRes = R.string.folder_bar_layout_title,
-                                descriptionRes = R.string.folder_bar_layout_desc,
+                                description = stringResource(R.string.folder_bar_layout_desc),
                                 options = FolderBarLayout.entries,
                                 selectedOption = folderBarLayout,
                                 onOptionSelected = { viewModel.setFolderBarLayout(it) },
@@ -444,14 +510,14 @@ fun SettingsScreen(
                         SettingContent(titleRes = R.string.skip_partial_expansion_title, keywords = listOf("review changes sheet", "animation")) {
                             SettingSwitch(
                                 titleRes = R.string.skip_partial_expansion_title,
-                                descriptionRes = R.string.skip_partial_expansion_desc,
+                                description = stringResource(R.string.skip_partial_expansion_desc),
                                 checked = skipPartialExpansion,
                                 onCheckedChange = { viewModel.onSkipPartialExpansionChanged(it) })
                         },
                         SettingContent(titleRes = R.string.use_full_screen_summary_title, keywords = listOf("maximize", "height")) {
                             SettingSwitch(
                                 titleRes = R.string.use_full_screen_summary_title,
-                                descriptionRes = R.string.use_full_screen_summary_desc,
+                                description = stringResource(R.string.use_full_screen_summary_desc),
                                 checked = useFullScreenSummarySheet,
                                 onCheckedChange = { viewModel.onUseFullScreenSummarySheetChanged(it) })
                         }
@@ -461,18 +527,18 @@ fun SettingsScreen(
                     titleRes = R.string.behavior_section_title,
                     items = listOf(
                         SettingContent(titleRes = R.string.swipe_sensitivity_title, keywords = listOf("low", "medium", "high")) {
-                            ExposedDropdownMenu(
+                            SettingSelector(
                                 titleRes = R.string.swipe_sensitivity_title,
-                                descriptionRes = R.string.swipe_sensitivity_desc,
+                                description = stringResource(R.string.swipe_sensitivity_desc),
                                 options = SwipeSensitivity.entries,
                                 selectedOption = swipeSensitivity,
                                 onOptionSelected = { viewModel.setSwipeSensitivity(it) },
                                 getDisplayName = { getSwipeSensitivityDisplayName(it) })
                         },
                         SettingContent(titleRes = R.string.swipe_down_action_title, keywords = listOf("gesture", "shortcut", "edit", "skip", "add folder", "share", "open")) {
-                            ExposedDropdownMenu(
+                            SettingSelector(
                                 titleRes = R.string.swipe_down_action_title,
-                                descriptionRes = R.string.swipe_down_action_desc,
+                                description = stringResource(R.string.swipe_down_action_desc),
                                 options = SwipeDownAction.entries,
                                 selectedOption = swipeDownAction,
                                 onOptionSelected = { viewModel.setSwipeDownAction(it) },
@@ -482,15 +548,15 @@ fun SettingsScreen(
                         SettingContent(titleRes = R.string.full_screen_swipe_title, keywords = listOf("gesture area", "background")) {
                             SettingSwitch(
                                 titleRes = R.string.full_screen_swipe_title,
-                                descriptionRes = R.string.full_screen_swipe_desc,
+                                description = stringResource(R.string.full_screen_swipe_desc),
                                 checked = fullScreenSwipe,
                                 onCheckedChange = { viewModel.setFullScreenSwipe(it) })
                         },
                         SettingContent(titleRes = R.string.default_video_speed_title, keywords = listOf("playback")) {
                             val videoSpeedOptions = listOf(1.0f, 1.5f, 2.0f)
-                            ExposedDropdownMenu(
+                            SettingSelector(
                                 titleRes = R.string.default_video_speed_title,
-                                descriptionRes = R.string.default_video_speed_desc,
+                                description = stringResource(R.string.default_video_speed_desc),
                                 options = videoSpeedOptions,
                                 selectedOption = defaultVideoSpeed,
                                 onOptionSelected = { viewModel.setDefaultVideoSpeed(it) },
@@ -500,16 +566,16 @@ fun SettingsScreen(
                         SettingContent(titleRes = R.string.screenshot_deletes_video_title, keywords = listOf("screenshot also deletes original video")) {
                             SettingSwitch(
                                 titleRes = R.string.screenshot_deletes_video_title,
-                                descriptionRes = R.string.screenshot_deletes_video_desc,
+                                description = stringResource(R.string.screenshot_deletes_video_desc),
                                 checked = screenshotDeletesVideo,
                                 onCheckedChange = { viewModel.setScreenshotDeletesVideo(it) }
                             )
                         },
                         SettingContent(titleRes = R.string.screenshot_quality_title, keywords = listOf("jpeg")) {
                             val qualityOptions = listOf("95", "90", "85", "75")
-                            ExposedDropdownMenu(
+                            SettingSelector(
                                 titleRes = R.string.screenshot_quality_title,
-                                descriptionRes = R.string.screenshot_quality_desc,
+                                description = stringResource(R.string.screenshot_quality_desc),
                                 options = qualityOptions,
                                 selectedOption = screenshotJpegQuality,
                                 onOptionSelected = { viewModel.setScreenshotJpegQuality(it) },
@@ -525,9 +591,9 @@ fun SettingsScreen(
                             )
                         },
                         SettingContent(titleRes = R.string.folder_selection_mode_title, keywords = listOf("all", "remember", "none")) {
-                            ExposedDropdownMenu(
+                            SettingSelector(
                                 titleRes = R.string.folder_selection_mode_title,
-                                descriptionRes = getFolderSelectionModeDescriptionRes(folderSelectionMode),
+                                description = stringResource(getFolderSelectionModeDescriptionRes(folderSelectionMode)),
                                 options = FolderSelectionMode.entries,
                                 selectedOption = folderSelectionMode,
                                 onOptionSelected = { viewModel.setFolderSelectionMode(it) },
@@ -536,21 +602,21 @@ fun SettingsScreen(
                         SettingContent(titleRes = R.string.show_favorites_setup_title, keywords = listOf("show favorites in setup")) {
                             SettingSwitch(
                                 titleRes = R.string.show_favorites_setup_title,
-                                descriptionRes = R.string.show_favorites_setup_desc,
+                                description = stringResource(R.string.show_favorites_setup_desc),
                                 checked = showFavoritesInSetup,
                                 onCheckedChange = { viewModel.setShowFavoritesInSetup(it) })
                         },
                         SettingContent(titleRes = R.string.invert_swipe_title, keywords = listOf("left", "right", "keep", "delete")) {
                             SettingSwitch(
                                 titleRes = R.string.invert_swipe_title,
-                                descriptionRes = R.string.invert_swipe_desc,
+                                description = stringResource(R.string.invert_swipe_desc),
                                 checked = invertSwipe,
                                 onCheckedChange = { viewModel.setInvertSwipe(it) })
                         },
                         SettingContent(titleRes = R.string.hide_skip_button_title, keywords = listOf("hide skip button")) {
                             SettingSwitch(
                                 titleRes = R.string.hide_skip_button_title,
-                                descriptionRes = R.string.hide_skip_button_desc,
+                                description = stringResource(R.string.hide_skip_button_desc),
                                 checked = hideSkipButton,
                                 onCheckedChange = { viewModel.setHideSkipButton(it) }
                             )
@@ -558,7 +624,7 @@ fun SettingsScreen(
                         SettingContent(titleRes = R.string.add_fav_by_default_title, keywords = listOf("target folder")) {
                             SettingSwitch(
                                 titleRes = R.string.add_fav_by_default_title,
-                                descriptionRes = R.string.add_fav_by_default_desc,
+                                description = stringResource(R.string.add_fav_by_default_desc),
                                 checked = addFavoriteToTargetByDefault,
                                 onCheckedChange = { viewModel.setAddFavoriteToTargetByDefault(it) }
                             )
@@ -566,7 +632,7 @@ fun SettingsScreen(
                         SettingContent(titleRes = R.string.unfav_removes_from_bar_title, keywords = listOf("hide folder")) {
                             SettingSwitch(
                                 titleRes = R.string.unfav_removes_from_bar_title,
-                                descriptionRes = R.string.unfav_removes_from_bar_desc,
+                                description = stringResource(R.string.unfav_removes_from_bar_desc),
                                 checked = unfavoriteRemovesFromBar,
                                 onCheckedChange = { viewModel.setUnfavoriteRemovesFromBar(it) }
                             )
@@ -574,15 +640,15 @@ fun SettingsScreen(
                         SettingContent(titleRes = R.string.hint_on_existing_folder_title, keywords = listOf("hint on existing folder name")) {
                             SettingSwitch(
                                 titleRes = R.string.hint_on_existing_folder_title,
-                                descriptionRes = R.string.hint_on_existing_folder_desc,
+                                description = stringResource(R.string.hint_on_existing_folder_desc),
                                 checked = hintOnExistingFolderName,
                                 onCheckedChange = { viewModel.setHintOnExistingFolderName(it) }
                             )
                         },
                         SettingContent(titleRes = R.string.initial_dialog_focus_title, keywords = listOf("search path", "folder name")) {
-                            ExposedDropdownMenu(
+                            SettingSelector(
                                 titleRes = R.string.initial_dialog_focus_title,
-                                descriptionRes = R.string.initial_dialog_focus_desc,
+                                description = stringResource(R.string.initial_dialog_focus_desc),
                                 options = AddFolderFocusTarget.entries,
                                 selectedOption = addFolderFocusTarget,
                                 onOptionSelected = { viewModel.setAddFolderFocusTarget(it) },
@@ -600,14 +666,14 @@ fun SettingsScreen(
                         SettingContent(titleRes = R.string.search_autofocus_title, keywords = listOf("search bar")) {
                             SettingSwitch(
                                 titleRes = R.string.search_autofocus_title,
-                                descriptionRes = R.string.search_autofocus_desc,
+                                description = stringResource(R.string.search_autofocus_desc),
                                 checked = searchAutofocusEnabled,
                                 onCheckedChange = { viewModel.setSearchAutofocusEnabled(it) })
                         },
                         SettingContent(titleRes = R.string.unselect_all_behavior_title, keywords = listOf("global", "visible")) {
-                            ExposedDropdownMenu(
+                            SettingSelector(
                                 titleRes = R.string.unselect_all_behavior_title,
-                                descriptionRes = getUnselectAllScopeDescriptionRes(unselectAllInSearchScope),
+                                description = stringResource(getUnselectAllScopeDescriptionRes(unselectAllInSearchScope)),
                                 options = UnselectScanScope.entries,
                                 selectedOption = unselectAllInSearchScope,
                                 onOptionSelected = { viewModel.setUnselectAllInSearchScope(it) },
@@ -619,16 +685,16 @@ fun SettingsScreen(
                     titleRes = R.string.duplicate_finder_section_title,
                     items = listOf(
                         SettingContent(titleRes = R.string.similarity_level_title, keywords = listOf("duplicates", "strict", "balanced", "loose")) {
-                            ExposedDropdownMenu(
+                            SettingSelector(
                                 titleRes = R.string.similarity_level_title,
-                                descriptionRes = getSimilarityLevelDescriptionRes(similarityThresholdLevel),
+                                description = stringResource(getSimilarityLevelDescriptionRes(similarityThresholdLevel)),
                                 options = SimilarityThresholdLevel.entries,
                                 selectedOption = similarityThresholdLevel,
                                 onOptionSelected = { viewModel.setSimilarityThresholdLevel(it) },
                                 getDisplayName = { getSimilarityLevelDisplayName(it) })
                         },
                         SettingContent(titleRes = R.string.scan_scope_title, keywords = listOf("whitelist", "blacklist")) {
-                            ExposedDropdownMenu(
+                            SettingSelector(
                                 titleRes = R.string.scan_scope_title,
                                 description = getScanScopeDescription(duplicateScanScope, duplicateScanIncludeList, duplicateScanExcludeList),
                                 options = DuplicateScanScope.entries,
@@ -654,7 +720,7 @@ fun SettingsScreen(
                                     Spacer(Modifier.height(8.dp))
                                     OutlinedButton(
                                         onClick = { viewModel.showDuplicateScanScopeDialog() },
-                                        modifier = Modifier.fillMaxWidth()
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                                     ) {
                                         Text(stringResource(R.string.manage_list_format, title, listSize))
                                     }
@@ -695,7 +761,8 @@ fun SettingsScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
-                                    .clickable(role = Role.Button) { viewModel.resetDialogWarnings() },
+                                    .clickable(role = Role.Button) { viewModel.resetDialogWarnings() }
+                                    .padding(vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
@@ -734,7 +801,7 @@ fun SettingsScreen(
                                 Spacer(modifier = Modifier.height(8.dp))
                                 OutlinedButton(
                                     onClick = { viewModel.resetOnboarding() },
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                                 ) {
                                     Text(stringResource(R.string.replay_tutorial_button))
                                 }
@@ -833,41 +900,71 @@ fun SettingsScreen(
             }
         }
 
-        Column(
+        // LazyColumn per setting (R9): the previous Column +
+        // verticalScroll composed and measured all ~47 settings (and
+        // the theme picker) on open, and recomposed the whole tree on
+        // every state change. Search filtering above is unchanged;
+        // keys are the (unique) title resources, so filtering keeps
+        // item identity. Spacing matches the old layout exactly:
+        // 28dp before each section after the first, divider, then
+        // 20dp between items (as bottom padding on every item but a
+        // section's last, which also preserves the gap around a
+        // zero-height AnimatedVisibility item).
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(paddingValues)
-                .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = if (isGestureMode) 16.dp else 48.dp)
+                .padding(paddingValues),
+            contentPadding = PaddingValues(
+                start = 16.dp, top = 8.dp, end = 16.dp,
+                bottom = if (isGestureMode) 16.dp else 48.dp
+            )
         ) {
-            filteredSections.forEach { section ->
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    if (filteredSections.first() != section) {
-                        Spacer(modifier = Modifier.height(16.dp))
+            filteredSections.forEachIndexed { index, section ->
+                item(key = "section_${section.titleRes}") {
+                    Column {
+                        if (index > 0) {
+                            Spacer(modifier = Modifier.height(28.dp))
+                        }
+                        // Section header: small, tracked, primary. It labels the
+                        // group without competing with the screen title or the
+                        // row titles below it.
+                        Text(
+                            text = stringResource(section.titleRes).uppercase(appLocale),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            letterSpacing = 0.8.sp
+                        )
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)
+                        )
                     }
-                    Text(
-                        text = stringResource(section.titleRes),
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    section.items.forEach { item ->
+                }
+                items(
+                    section.items,
+                    key = { item -> "setting_${item.titleRes}" }
+                ) { item ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = if (item === section.items.lastOrNull()) 0.dp else 20.dp)
+                    ) {
                         item.content()
                     }
                 }
             }
 
             if (filteredSections.isEmpty() && debouncedSearchQuery.isNotBlank()) {
-                Text(
-                    text = stringResource(R.string.no_settings_found, debouncedSearchQuery),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 24.dp),
-                    textAlign = TextAlign.Center,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                item(key = "no_results") {
+                    Text(
+                        text = stringResource(R.string.no_settings_found, debouncedSearchQuery),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }
@@ -1267,14 +1364,24 @@ private fun MediaIndexingStatusItem(
     } else null
 
     ListItem(
-        headlineContent = { Text(stringResource(R.string.media_indexing_status_title)) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        headlineContent = {
+            Text(
+                text = stringResource(R.string.media_indexing_status_title),
+                style = MaterialTheme.typography.titleMedium
+            )
+        },
         supportingContent = {
             Column {
-                Text(statusText)
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 if (supportingText != null) {
                     val hasUnindexedFiles = status != null && status.total > status.indexed
                     val clickableModifier = if (hasUnindexedFiles) {
-                        Modifier.clickable(role = Role.Button) { onViewFiles() }.padding(vertical = 6.dp)
+                        Modifier.clickable(role = Role.Button) { onViewFiles() }.heightIn(min = 48.dp).padding(vertical = 6.dp)
                     } else {
                         Modifier
                     }
@@ -1311,8 +1418,186 @@ private fun MediaIndexingStatusItem(
                 Icon(AppIcons.Filled.Refresh, contentDescription = stringResource(R.string.refresh_scan_icon_desc))
             }
         },
-        modifier = Modifier.padding(vertical = 8.dp)
+        modifier = Modifier.fillMaxWidth()
     )
+}
+
+/**
+ * Color theme picker: one preview card per palette, drawn with that
+ * palette's own scheme for the current brightness mode (mini home card +
+ * Delete/Keep dots, so the decision colors are visible before choosing).
+ * Selection is marked with border, check and radio semantics, never by
+ * color alone.
+ */
+@Composable
+private fun ColorThemePicker(
+    selected: AppColorTheme,
+    mode: AppTheme,
+    useDynamicColors: Boolean,
+    accentColorKey: String,
+    onSelected: (AppColorTheme) -> Unit
+) {
+    val dark = mode.isDark
+    val context = LocalContext.current
+    // Effective accents exactly as CleanSweepTheme applies them: dynamic
+    // hybrid when on, accent override for CLASSIC when off.
+    val dynamicScheme = remember(dark, useDynamicColors) {
+        if (!useDynamicColors) null
+        else if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    }
+    val accent = remember(accentColorKey) {
+        predefinedAccentColors.find { it.key == accentColorKey } ?: predefinedAccentColors.first()
+    }
+    Column {
+        Text(text = stringResource(R.string.theme_title), style = MaterialTheme.typography.titleMedium)
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = stringResource(R.string.theme_palette_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            AppColorTheme.entries.chunked(2).forEach { rowThemes ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    rowThemes.forEach { palette ->
+                        ColorThemePreviewCard(
+                            palette = palette,
+                            mode = mode,
+                            dark = dark,
+                            dynamicScheme = dynamicScheme,
+                            accentPrimary = if (palette == AppColorTheme.CLASSIC && dynamicScheme == null) {
+                                if (dark) accent.darkColor to Color(0xFF003258)
+                                else accent.lightColor to Color.White
+                            } else null,
+                            selected = palette == selected,
+                            onClick = { onSelected(palette) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (rowThemes.size == 1) Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = stringResource(getColorThemeDescriptionRes(selected)),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun ColorThemePreviewCard(
+    palette: AppColorTheme,
+    mode: AppTheme,
+    dark: Boolean,
+    dynamicScheme: ColorScheme?,
+    accentPrimary: Pair<Color, Color>?,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = remember(palette, mode, dark, dynamicScheme, accentPrimary) {
+        val base = colorThemeScheme(palette, mode, dark)
+        when {
+            dynamicScheme != null -> base.withDynamicAccents(dynamicScheme)
+            accentPrimary != null -> base.copy(
+                primary = accentPrimary.first, onPrimary = accentPrimary.second
+            )
+            else -> base
+        }
+    }
+    val name = getColorThemeDisplayName(palette)
+    val borderColor = if (selected) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.outline
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .border(if (selected) 2.dp else 1.dp, borderColor, RoundedCornerShape(16.dp))
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .semantics {
+                contentDescription = name
+                this.selected = selected
+            }
+            .padding(8.dp)
+    ) {
+        // Mini preview in the palette's own colors.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(64.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(scheme.background)
+                .padding(8.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(scheme.surfaceContainerLow)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.55f)
+                        .height(7.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(scheme.onSurface)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.8f)
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(scheme.onSurfaceVariant)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 26.dp, height = 12.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(scheme.error)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(width = 26.dp, height = 12.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(scheme.primary)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(width = 18.dp, height = 12.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(scheme.secondaryContainer)
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = name,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (selected) {
+                Icon(
+                    imageVector = AppIcons.Filled.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -1327,7 +1612,8 @@ private fun AccentColorSetting(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clickable(role = Role.Button, onClick = onClick),
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -1339,12 +1625,20 @@ private fun AccentColorSetting(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+        Spacer(modifier = Modifier.width(16.dp))
         Box(
             modifier = Modifier
                 .size(32.dp)
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.primary)
                 .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Icon(
+            imageVector = AppIcons.AutoMirrored.Filled.ArrowForwardIos,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.size(20.dp)
         )
     }
 }
@@ -1444,60 +1738,15 @@ private fun AccentColorDialog(
     )
 }
 
+/**
+ * The one selector pattern for every choice setting (language, theme,
+ * sensitivity, ...): title, secondary description, then a rounded field
+ * showing the current value. The menu marks the current value with a
+ * check and emphasis, not colour alone.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun <T> ExposedDropdownMenu(
-    titleRes: Int,
-    descriptionRes: Int,
-    options: List<T>,
-    selectedOption: T,
-    onOptionSelected: (T) -> Unit,
-    getDisplayName: @Composable (T) -> String
-) {
-    var expanded by remember { mutableStateOf(false) }
-    Column {
-        Text(text = stringResource(titleRes), style = MaterialTheme.typography.titleMedium)
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = stringResource(descriptionRes),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        ExposedDropdownMenuBox(
-            expanded = expanded,
-            onExpandedChange = { expanded = !expanded }
-        ) {
-            OutlinedTextField(
-                modifier = Modifier
-                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, true)
-                    .fillMaxWidth(),
-                readOnly = true,
-                value = getDisplayName(selectedOption),
-                onValueChange = {},
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) }
-            )
-            ExposedDropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { expanded = false }
-            ) {
-                options.forEach { option ->
-                    DropdownMenuItem(
-                        text = { Text(getDisplayName(option)) },
-                        onClick = {
-                            onOptionSelected(option)
-                            expanded = false
-                        }
-                    )
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun <T> ExposedDropdownMenu(
+private fun <T> SettingSelector(
     titleRes: Int,
     description: String,
     options: List<T>,
@@ -1522,55 +1771,55 @@ private fun <T> ExposedDropdownMenu(
             OutlinedTextField(
                 modifier = Modifier
                     .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, true)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp),
                 readOnly = true,
                 value = getDisplayName(selectedOption),
                 onValueChange = {},
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) }
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                textStyle = MaterialTheme.typography.bodyLarge,
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface
+                )
             )
             ExposedDropdownMenu(
                 expanded = expanded,
                 onDismissRequest = { expanded = false }
             ) {
                 options.forEach { option ->
+                    val isSelected = option == selectedOption
                     DropdownMenuItem(
-                        text = { Text(getDisplayName(option)) },
+                        text = {
+                            Text(
+                                text = getDisplayName(option),
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurface
+                            )
+                        },
                         onClick = {
                             onOptionSelected(option)
                             expanded = false
-                        }
+                        },
+                        leadingIcon = {
+                            if (isSelected) {
+                                Icon(AppIcons.Filled.Check, contentDescription = null)
+                            } else {
+                                Spacer(Modifier.size(24.dp))
+                            }
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp)
                     )
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun SettingSwitch(
-    titleRes: Int,
-    descriptionRes: Int,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    enabled: Boolean = true
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .toggleable(value = checked, enabled = enabled, role = Role.Switch) { onCheckedChange(it) },
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = stringResource(titleRes), style = MaterialTheme.typography.titleMedium)
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = stringResource(descriptionRes),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 
@@ -1586,7 +1835,8 @@ private fun SettingSwitch(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .toggleable(value = checked, enabled = enabled, role = Role.Switch) { onCheckedChange(it) },
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch) { onCheckedChange(it) }
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -1598,6 +1848,7 @@ private fun SettingSwitch(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+        Spacer(modifier = Modifier.width(16.dp))
         Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
@@ -1632,14 +1883,14 @@ private fun DefaultAlbumLocationSetting(
                             modifier = Modifier.fillMaxWidth()
                         )
                     },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                 )
             }
         }
         Spacer(modifier = Modifier.height(12.dp))
         OutlinedButton(
             onClick = { viewModel.showDefaultPathSearchDialog() },
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
         ) {
             Icon(AppIcons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
@@ -1665,7 +1916,7 @@ private fun RememberMediaSetting(viewModel: SettingsViewModel, rememberProcessed
     Column {
         SettingSwitch(
             titleRes = R.string.remember_organized_media_title,
-            descriptionRes = R.string.remember_organized_media_desc,
+            description = stringResource(R.string.remember_organized_media_desc),
             checked = rememberProcessedMedia,
             onCheckedChange = { viewModel.setRememberProcessedMedia(it) }
         )
@@ -1674,6 +1925,7 @@ private fun RememberMediaSetting(viewModel: SettingsViewModel, rememberProcessed
                 onClick = { viewModel.resetProcessedMediaIds() },
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .padding(top = 8.dp)
             ) {
                 Text(stringResource(R.string.reset_organized_media_history))
@@ -1686,6 +1938,7 @@ private fun RememberMediaSetting(viewModel: SettingsViewModel, rememberProcessed
 private fun ForgetSortedMediaSetting(viewModel: SettingsViewModel) {
     Column {
         Text(stringResource(R.string.forget_sorted_media_folder_title), style = MaterialTheme.typography.titleMedium)
+        Spacer(modifier = Modifier.height(2.dp))
         Text(
             stringResource(R.string.forget_sorted_media_folder_desc),
             style = MaterialTheme.typography.bodySmall,
@@ -1694,7 +1947,7 @@ private fun ForgetSortedMediaSetting(viewModel: SettingsViewModel) {
         Spacer(modifier = Modifier.height(8.dp))
         OutlinedButton(
             onClick = { viewModel.showForgetMediaSearchDialog() },
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
         ) {
             Icon(AppIcons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
@@ -1709,6 +1962,7 @@ private fun getAppLocaleDisplayName(locale: AppLocale): String {
         AppLocale.SYSTEM -> stringResource(R.string.language_system)
         AppLocale.ENGLISH -> stringResource(R.string.language_english)
         AppLocale.ITALIAN -> stringResource(R.string.language_italian)
+        AppLocale.FRENCH -> stringResource(R.string.language_french)
     }
 }
 
@@ -1779,6 +2033,31 @@ private fun getFolderNameLayoutDisplayName(layout: FolderNameLayout): String {
         FolderNameLayout.ABOVE -> stringResource(R.string.folder_name_layout_above)
         FolderNameLayout.BELOW -> stringResource(R.string.folder_name_layout_below)
         FolderNameLayout.HIDDEN -> stringResource(R.string.folder_name_layout_hidden)
+    }
+}
+
+@Composable
+private fun getColorThemeDisplayName(palette: AppColorTheme): String {
+    return when (palette) {
+        AppColorTheme.CLASSIC -> stringResource(R.string.theme_palette_classic)
+        AppColorTheme.CURRENT -> stringResource(R.string.theme_palette_current)
+        AppColorTheme.GRAPHITE_TEAL -> stringResource(R.string.theme_palette_graphite_teal)
+        AppColorTheme.OCEAN -> stringResource(R.string.theme_palette_ocean)
+        AppColorTheme.FOREST -> stringResource(R.string.theme_palette_forest)
+        AppColorTheme.NIGHT_VIOLET -> stringResource(R.string.theme_palette_night_violet)
+        AppColorTheme.WARM_AMBER -> stringResource(R.string.theme_palette_warm_amber)
+    }
+}
+
+private fun getColorThemeDescriptionRes(palette: AppColorTheme): Int {
+    return when (palette) {
+        AppColorTheme.CLASSIC -> R.string.theme_palette_classic_desc
+        AppColorTheme.CURRENT -> R.string.theme_palette_current_desc
+        AppColorTheme.GRAPHITE_TEAL -> R.string.theme_palette_graphite_teal_desc
+        AppColorTheme.OCEAN -> R.string.theme_palette_ocean_desc
+        AppColorTheme.FOREST -> R.string.theme_palette_forest_desc
+        AppColorTheme.NIGHT_VIOLET -> R.string.theme_palette_night_violet_desc
+        AppColorTheme.WARM_AMBER -> R.string.theme_palette_warm_amber_desc
     }
 }
 

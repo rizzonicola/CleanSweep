@@ -39,14 +39,26 @@ class CoilPreloader @Inject constructor(
     private val imageLoader: ImageLoader
 ) {
 
+    // Recently enqueued (uri, size) pairs, eldest first (R7). The
+    // swiper prewarms the next 3 items on every decision, so
+    // consecutive calls overlap by 2: without cross-call dedup each
+    // swipe enqueued 3-4 requests, most of them repeats of the
+    // previous swipe. Bounded: an item evicted from Coil's cache
+    // long after prewarming can be prewarmed again once it falls out
+    // of this window; the UI loads on demand regardless.
+    private val recentPreloads = LinkedHashSet<Pair<android.net.Uri, Int>>()
+
     /**
      * Enqueues low-priority image requests for a list of media items.
      * The results of these requests are discarded; the sole purpose is to populate
      * Coil's memory cache.
      *
      * @param mediaItems A list of [MediaItem] objects whose thumbnails should be preloaded.
+     * @param sizePx Decode size; callers that know their consumer's
+     * exact pixel size (e.g. the swiper strip) pass it so the warmed
+     * memory-cache entry is the one the UI will actually hit (R7).
      */
-    fun preload(mediaItems: List<MediaItem>) {
+    fun preload(mediaItems: List<MediaItem>, sizePx: Int = THUMBNAIL_SIZE_PX) {
         if (mediaItems.isEmpty()) return
 
         // Bounded thumbnail preload only. Callers pass whole result sets
@@ -56,13 +68,24 @@ class CoilPreloader @Inject constructor(
         // the display size itself when an item is actually shown.
         // Stop after MAX_PRELOAD_ITEMS unique URIs instead of de-duplicating
         // the caller's whole result set first (same first-60-unique result).
-        val seenUris = HashSet<android.net.Uri>(MAX_PRELOAD_ITEMS)
-        for (item in mediaItems) {
-            if (seenUris.size >= MAX_PRELOAD_ITEMS) break
-            if (!seenUris.add(item.uri)) continue
+        val size = sizePx.coerceAtLeast(1)
+        val toEnqueue = mutableListOf<android.net.Uri>()
+        synchronized(recentPreloads) {
+            val seenUris = HashSet<android.net.Uri>(MAX_PRELOAD_ITEMS)
+            for (item in mediaItems) {
+                if (seenUris.size >= MAX_PRELOAD_ITEMS) break
+                if (!seenUris.add(item.uri)) continue
+                if (!recentPreloads.add(item.uri to size)) continue
+                toEnqueue += item.uri
+            }
+            while (recentPreloads.size > MAX_RECENT_PRELOADS) {
+                recentPreloads.remove(recentPreloads.first())
+            }
+        }
+        for (uri in toEnqueue) {
             val request = ImageRequest.Builder(context)
-                .data(item.uri)
-                .size(THUMBNAIL_SIZE_PX, THUMBNAIL_SIZE_PX)
+                .data(uri)
+                .size(size, size)
                 .target(null)
                 .build()
             imageLoader.enqueue(request)
@@ -73,5 +96,8 @@ class CoilPreloader @Inject constructor(
         /** Items beyond this are loaded on demand by the UI. */
         const val MAX_PRELOAD_ITEMS = 60
         const val THUMBNAIL_SIZE_PX = 256
+
+        /** Cross-call dedup window (R7). */
+        const val MAX_RECENT_PRELOADS = 64
     }
 }

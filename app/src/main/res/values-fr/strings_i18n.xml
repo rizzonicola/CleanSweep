@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="oss_licenses_title">Licences open source</string>
+    <string name="oss_license_content_missing">Contenu de la licence introuvable. Consulte le site web de la bibliothèque pour plus d’informations.</string>
+    <string name="cd_folder">Dossier</string>
+    <string name="add_target_folder_title">Ajouter un dossier de destination</string>
+    <string name="search_or_enter_path">Rechercher ou saisir un chemin</string>
+    <string name="new_folder_name_optional">Nom du nouveau dossier (facultatif)</string>
+    <string name="leave_blank_to_import_folder">Laisser vide pour importer le dossier</string>
+    <string name="folder_already_exists">Un dossier portant ce nom existe déjà : %1$s</string>
+    <string name="folder_similar_name_exists">Un dossier portant un nom similaire existe : %1$s</string>
+    <string name="add_to_target_favorites">Ajouter aux favoris de destination</string>
+    <string name="import_action">Importer</string>
+    <string name="create_and_move">Créer et déplacer</string>
+    <string name="import_and_move">Importer et déplacer</string>
+    <string name="rename_folder_title">Renommer le dossier</string>
+    <string name="renaming_folder">Renommage de : %1$s</string>
+    <string name="new_folder_name">Nom du nouveau dossier</string>
+    <string name="import_entries_truncated">Seules les %1$d premières entrées ont été importées.</string>
+    <string name="too_many_folders_selected">Sélectionne au maximum %1$d dossiers par session.</string>
+    <string name="language_french">Français</string>
+</resources>

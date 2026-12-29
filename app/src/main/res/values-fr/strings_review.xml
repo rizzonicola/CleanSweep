@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Revue du swiper (SummarySheet) et confirmation de suppression définitive -->
+    <string name="review_title">Revue (%1$d)</string>
+    <string name="review_delete_header">À supprimer (%1$d)</string>
+    <string name="review_delete_mode_title">Méthode de suppression</string>
+    <string name="review_delete_mode_trash">Mettre à la corbeille</string>
+    <string name="review_delete_mode_trash_desc">Peut être restauré jusqu’à ce que la corbeille soit vidée.</string>
+    <string name="review_delete_mode_permanent">Supprimer définitivement</string>
+    <string name="review_delete_mode_permanent_desc">Action irréversible.</string>
+    <string name="review_screenshot_originals_trash_note">Les originaux des conversions en capture d’écran vont quand même à la corbeille.</string>
+    <plurals name="review_selected_for_deletion">
+        <item quantity="one">%1$d élément sélectionné pour suppression · %2$s</item>
+        <item quantity="many">%1$d éléments sélectionnés pour suppression · %2$s</item>
+        <item quantity="other">%1$d éléments sélectionnés pour suppression · %2$s</item>
+    </plurals>
+    <string name="review_deselect_item">Retirer %1$s de la suppression</string>
+    <string name="review_permanent_confirm_title">Supprimer définitivement ?</string>
+    <plurals name="review_permanent_confirm_body">
+        <item quantity="one">%1$d élément (%2$s) sera supprimé définitivement. Cette action est irréversible.</item>
+        <item quantity="many">%1$d éléments (%2$s) seront supprimés définitivement. Cette action est irréversible.</item>
+        <item quantity="other">%1$d éléments (%2$s) seront supprimés définitivement. Cette action est irréversible.</item>
+    </plurals>
+    <string name="review_permanent_delete_reason">Revue du swiper : suppression définitive confirmée par l’utilisateur</string>
+</resources>

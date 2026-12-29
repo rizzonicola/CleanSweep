@@ -35,6 +35,7 @@ import com.cleansweep.data.repository.SwipeDownAction
 import com.cleansweep.data.repository.SwipeSensitivity
 import com.cleansweep.data.repository.UnselectScanScope
 import com.cleansweep.domain.bus.AppLifecycleEventBus
+import com.cleansweep.domain.session.MonthPendingPersist
 import com.cleansweep.domain.bus.FolderUpdateEvent
 import com.cleansweep.domain.bus.FolderUpdateEventBus
 import com.cleansweep.domain.repository.DuplicatesRepository
@@ -42,6 +43,7 @@ import com.cleansweep.domain.repository.MediaRepository
 import com.cleansweep.domain.usecase.SimilarFinderUseCase
 import com.cleansweep.util.HiddenFileFilter
 import com.cleansweep.ui.components.FolderSearchManager
+import com.cleansweep.ui.theme.AppColorTheme
 import com.cleansweep.ui.theme.AppTheme
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -49,12 +51,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONException
 import java.io.BufferedReader
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStreamReader
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 
 data class DetailedIndexingStatus(
@@ -108,6 +114,19 @@ class SettingsViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
 
+    // Anti double-tap for the global history reset (R14).
+    private val resetHistoryInProgress = AtomicBoolean(false)
+
+    // Color-theme selection and the manual dynamic-colors toggle write
+    // the same preference (selecting a theme also forces dynamic
+    // on/off): both go through this mutex in call order, so a theme
+    // write still in flight can no longer land after — and overwrite —
+    // a manual toggle made right after it (R10). lastRequestedColorTheme
+    // closes the re-tap guard in the window before the StateFlow
+    // catches up with the write.
+    private val themeWriteMutex = Mutex()
+    private val lastRequestedColorTheme = AtomicReference<AppColorTheme?>(null)
+
     val debouncedSearchQuery: StateFlow<String> = _uiState
         .map { it.searchQuery }
         .debounce(200L)
@@ -127,6 +146,13 @@ class SettingsViewModel @Inject constructor(
             scope = viewModelScope,
             started = SharingStarted.Eagerly,
             initialValue = AppTheme.SYSTEM
+        )
+
+    val colorTheme: StateFlow<AppColorTheme> = preferencesRepository.colorThemeFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = AppColorTheme.CLASSIC
         )
 
     val currentLocale: StateFlow<AppLocale> = preferencesRepository.appLocaleFlow
@@ -580,6 +606,29 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setColorTheme(colorTheme: AppColorTheme) {
+        // Re-tapping the selected theme must not reset a dynamic-colors
+        // choice the user made manually after selecting it. The guard
+        // also covers a selection whose write has not landed yet
+        // (R10): the StateFlow alone still shows the previous theme.
+        if (colorTheme == (lastRequestedColorTheme.get() ?: this.colorTheme.value)) return
+        lastRequestedColorTheme.set(colorTheme)
+        viewModelScope.launch {
+            themeWriteMutex.withLock {
+                try {
+                    preferencesRepository.setColorTheme(colorTheme)
+                } catch (e: CancellationException) {
+                    lastRequestedColorTheme.compareAndSet(colorTheme, null)
+                    throw e
+                } catch (e: Exception) {
+                    // Allow re-tapping the same theme to retry a failed write.
+                    lastRequestedColorTheme.compareAndSet(colorTheme, null)
+                    throw e
+                }
+            }
+        }
+    }
+
     fun setAppLocale(locale: AppLocale) {
         viewModelScope.launch {
             preferencesRepository.setAppLocale(locale)
@@ -587,8 +636,11 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun setUseDynamicColors(enabled: Boolean) {
+        // Same mutex as setColorTheme (R10): call order is write order.
         viewModelScope.launch {
-            preferencesRepository.setUseDynamicColors(enabled)
+            themeWriteMutex.withLock {
+                preferencesRepository.setUseDynamicColors(enabled)
+            }
         }
     }
 
@@ -771,7 +823,12 @@ class SettingsViewModel @Inject constructor(
 
     fun resetProcessedMediaIds() {
         viewModelScope.launch {
-            if (preferencesRepository.processedMediaPathsFlow.first().isEmpty()) {
+            // Pending-only history counts too (R1): saved month pending
+            // (including an unreadable corrupt remainder) must be
+            // resettable from here, not only processed marks.
+            val hasHistory = preferencesRepository.processedMediaPathsFlow.first().isNotEmpty() ||
+                preferencesRepository.hasSavedMonthPendingFlow.first()
+            if (!hasHistory) {
                 showToast(context.getString(R.string.no_history_to_reset))
                 return@launch
             }
@@ -795,12 +852,34 @@ class SettingsViewModel @Inject constructor(
     }
 
     private fun performResetProcessedMediaIds() {
+        if (!resetHistoryInProgress.compareAndSet(false, true)) return
         viewModelScope.launch {
-            preferencesRepository.clearProcessedMediaPaths()
-            preferencesRepository.clearPermanentlySortedFolders()
-            folderUpdateEventBus.post(FolderUpdateEvent.FullRefreshRequired)
-            showToast(context.getString(R.string.sorted_history_reset_success))
-            _uiState.update { it.copy(showResetHistoryConfirmation = false) }
+            try {
+                // Coordinated with pending persists (R1/S2): invalidate
+                // every month's in-flight write, then clear under the
+                // shared write lock, so a late flush cannot resurrect
+                // the pending decisions this reset just cleared.
+                // invalidateAll also bumps the reset epoch (RR1): a
+                // swiper alive in the back stack under Settings drops
+                // its in-memory pre-reset pending/decided state, so
+                // its next decision cannot rewrite them either.
+                MonthPendingPersist.invalidateAll()
+                MonthPendingPersist.withWriteLock {
+                    preferencesRepository.clearProcessedMediaPaths()
+                    preferencesRepository.clearPermanentlySortedFolders()
+                }
+                MonthPendingPersist.markPersistSucceeded()
+                folderUpdateEventBus.post(FolderUpdateEvent.FullRefreshRequired)
+                showToast(context.getString(R.string.sorted_history_reset_success))
+                _uiState.update { it.copy(showResetHistoryConfirmation = false) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                MonthPendingPersist.markPersistFailed()
+                showToast(context.getString(R.string.history_reset_failed))
+            } finally {
+                resetHistoryInProgress.set(false)
+            }
         }
     }
 

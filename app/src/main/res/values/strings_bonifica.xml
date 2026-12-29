@@ -1,9 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="bonifica_trash_title">Trash</string>
-    <string name="bonifica_trash_open">Open trash</string>
     <string name="bonifica_storage_title">Storage</string>
-    <string name="bonifica_storage_open">Open storage analysis</string>
     <string name="bonifica_back">Back</string>
     <string name="bonifica_trash_empty">Trash is empty</string>
     <string name="bonifica_trash_empty_hint">Files you remove go here first and can be restored.</string>

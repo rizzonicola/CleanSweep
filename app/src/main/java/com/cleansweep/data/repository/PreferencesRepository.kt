@@ -27,12 +27,17 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.cleansweep.domain.session.MonthPendingCodec
+import com.cleansweep.ui.theme.AppColorTheme
 import com.cleansweep.ui.theme.AppTheme
+import com.cleansweep.ui.theme.dynamicColorsOnSelect
 import com.cleansweep.ui.theme.predefinedAccentColors
+import com.cleansweep.ui.theme.resolveAppColorTheme
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import java.io.File
 import java.io.IOException
@@ -105,7 +110,8 @@ enum class UnselectScanScope {
 enum class AppLocale(val tag: String?) {
     SYSTEM(null),
     ENGLISH("en"),
-    ITALIAN("it")
+    ITALIAN("it"),
+    FRENCH("fr")
 }
 
 
@@ -143,6 +149,7 @@ class PreferencesRepository @Inject constructor(
 
     private object PreferencesKeys {
         val THEME = stringPreferencesKey("theme")
+        val COLOR_THEME = stringPreferencesKey("color_theme")
         val APP_LOCALE = stringPreferencesKey("app_locale")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         val COMPACT_FOLDER_VIEW = booleanPreferencesKey("compact_folder_view")
@@ -153,6 +160,7 @@ class PreferencesRepository @Inject constructor(
         val PREVIOUS_BUCKETS = stringPreferencesKey("previous_buckets")
         val SUMMARY_VIEW_MODE = stringPreferencesKey("summary_view_mode")
         val PROCESSED_MEDIA_PATHS = stringPreferencesKey("processed_media_paths")
+        val MONTH_PENDING = stringPreferencesKey("month_pending_changes")
         val REMEMBER_PROCESSED_MEDIA = booleanPreferencesKey("remember_processed_media")
         val SOURCE_FAVORITE_FOLDERS = stringPreferencesKey("source_favorite_folders")
         val TARGET_FAVORITE_FOLDERS = stringPreferencesKey("target_favorite_folders")
@@ -203,6 +211,15 @@ class PreferencesRepository @Inject constructor(
                 AppTheme.SYSTEM
             }
         }
+
+    /**
+     * Color theme (palette). Absent/invalid stored value resolves to
+     * CLASSIC, whose schemes and dynamic/accent behaviour are exactly the
+     * pre-redesign ones, so existing users keep their colors and their
+     * stored dynamic/accent choices untouched until they pick a theme.
+     */
+    val colorThemeFlow: Flow<AppColorTheme> = data
+        .map { preferences -> resolveAppColorTheme(preferences[PreferencesKeys.COLOR_THEME]) }
 
     val appLocaleFlow: Flow<AppLocale> = data
         .map { preferences ->
@@ -291,9 +308,14 @@ class PreferencesRepository @Inject constructor(
             preferences[PreferencesKeys.HIDE_SWIPER_SKIP_BUTTON] ?: DEFAULT_HIDE_SKIP_BUTTON
         }
 
+    // distinctUntilChanged on the raw string BEFORE parsing: every
+    // DataStore edit re-emits all preferences, and re-splitting /
+    // re-decoding these potentially large values on unrelated writes
+    // (e.g. each pending persist) is O(library) work per swipe (R5).
     val processedMediaPathsFlow: Flow<Set<String>> = data
-        .map { preferences ->
-            val pathsString = preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] ?: ""
+        .map { preferences -> preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] ?: "" }
+        .distinctUntilChanged()
+        .map { pathsString ->
             if (pathsString.isEmpty()) {
                 emptySet()
             } else {
@@ -301,9 +323,36 @@ class PreferencesRepository @Inject constructor(
             }
         }
 
+    /**
+     * Saved not-yet-applied month decisions: "yyyy-MM" -> encoded
+     * MonthPendingRecord strings (see MonthPendingCodec). Decoding is
+     * partial (S1): months before a corrupt entry stay readable, the
+     * corrupt tail is never restored (no decision is invented) but is
+     * preserved verbatim on rewrites; see [hasSavedMonthPendingFlow]
+     * for its mere presence.
+     */
+    val monthPendingFlow: Flow<Map<String, Set<String>>> = data
+        .map { preferences -> preferences[PreferencesKeys.MONTH_PENDING] ?: "" }
+        .distinctUntilChanged()
+        .map { encoded -> MonthPendingCodec.decodeMap(encoded) }
+
+    /**
+     * True when any month-pending data is stored, including an
+     * unreadable corrupt remainder that [monthPendingFlow] cannot
+     * show: the global reset must stay reachable to clear it (R1).
+     */
+    val hasSavedMonthPendingFlow: Flow<Boolean> = data
+        .map { preferences -> !preferences[PreferencesKeys.MONTH_PENDING].isNullOrEmpty() }
+        .distinctUntilChanged()
+
     val sourceFavoriteFoldersFlow: Flow<Set<String>> = data
-        .map { preferences ->
-            val favoritesString = preferences[PreferencesKeys.SOURCE_FAVORITE_FOLDERS] ?: ""
+        // Raw distinctUntilChanged (R5): every DataStore edit (e.g.
+        // each pending persist) re-emits all preferences; without it
+        // each one re-parsed the favorites and restarted the folder
+        // observers even though the favorites never changed.
+        .map { preferences -> preferences[PreferencesKeys.SOURCE_FAVORITE_FOLDERS] ?: "" }
+        .distinctUntilChanged()
+        .map { favoritesString ->
             if (favoritesString.isEmpty()) {
                 emptySet()
             } else {
@@ -312,8 +361,13 @@ class PreferencesRepository @Inject constructor(
         }
 
     val targetFavoriteFoldersFlow: Flow<Set<String>> = data
-        .map { preferences ->
-            val favoritesString = preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS] ?: ""
+        // Raw distinctUntilChanged (R5): every DataStore edit (e.g.
+        // each pending persist) re-emits all preferences; without it
+        // each one re-parsed the favorites and restarted the folder
+        // observers even though the favorites never changed.
+        .map { preferences -> preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS] ?: "" }
+        .distinctUntilChanged()
+        .map { favoritesString ->
             if (favoritesString.isEmpty()) {
                 emptySet()
             } else {
@@ -522,6 +576,19 @@ class PreferencesRepository @Inject constructor(
         }
     }
 
+    /**
+     * Explicit theme selection also sets dynamic colors to the theme's
+     * intended default (CURRENT follows the system palette; CLASSIC and
+     * the curated palettes show their own colors). The user can flip the
+     * dynamic toggle afterwards; accent choice is never touched.
+     */
+    suspend fun setColorTheme(colorTheme: AppColorTheme) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.COLOR_THEME] = colorTheme.name
+            preferences[PreferencesKeys.USE_DYNAMIC_COLORS] = colorTheme.dynamicColorsOnSelect
+        }
+    }
+
     suspend fun setAppLocale(locale: AppLocale) {
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.APP_LOCALE] = locale.name
@@ -623,9 +690,20 @@ class PreferencesRepository @Inject constructor(
         }
     }
 
+    /**
+     * Global history reset (R12): forgets every processed mark AND every
+     * saved month pending decision, atomically in one edit. A reset that
+     * left pending behind would resurrect decided-but-not-applied items
+     * on re-entering their month, so "reset" would not mean reset.
+     * Callers are only the explicit global-reset actions (swiper and
+     * settings, both behind confirmation); scoped forget/redo use
+     * [removeProcessedMediaPaths] / [removeProcessedMediaPathsInFolder]
+     * and never touch pending of other scopes.
+     */
     suspend fun clearProcessedMediaPaths() {
         context.dataStore.edit { preferences ->
             preferences.remove(PreferencesKeys.PROCESSED_MEDIA_PATHS)
+            preferences.remove(PreferencesKeys.MONTH_PENDING)
         }
     }
 
@@ -644,6 +722,53 @@ class PreferencesRepository @Inject constructor(
             }
         }
     }
+
+    /** Forgets the processed mark of exactly [ids] (redo-this-month). */
+    suspend fun removeProcessedMediaPaths(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        context.dataStore.edit { preferences ->
+            val currentPaths = preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] ?: ""
+            if (currentPaths.isNotEmpty()) {
+                preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] = currentPaths.split(",")
+                    .filter { it.isNotBlank() && it !in ids }
+                    .joinToString(",")
+            }
+        }
+    }
+
+    /**
+     * Saves the pending decisions of one month; empty [records] clears
+     * them. When [scopeItemIds] is given (a media-type-filtered session
+     * only owns its own items), the write is a scoped merge inside the
+     * DataStore edit: saved records for items outside the scope are
+     * preserved, so a filtered session can never erase the other type's
+     * decisions (R1). A null scope replaces the month's whole set.
+     * The merge runs on the stored string via
+     * [MonthPendingCodec.mergeIntoEncodedMap] (S1): other readable
+     * months and any unreadable corrupt remainder survive the write,
+     * so a corrupt tail can never make this save erase every month.
+     */
+    suspend fun saveMonthPending(
+        monthKey: String,
+        records: Set<String>,
+        scopeItemIds: Set<String>? = null
+    ) {
+        context.dataStore.edit { preferences ->
+            val encoded = MonthPendingCodec.mergeIntoEncodedMap(
+                preferences[PreferencesKeys.MONTH_PENDING] ?: "",
+                monthKey, records, scopeItemIds
+            )
+            if (encoded.isEmpty()) {
+                preferences.remove(PreferencesKeys.MONTH_PENDING)
+            } else {
+                preferences[PreferencesKeys.MONTH_PENDING] = encoded
+            }
+        }
+    }
+
+    /** Clears saved pending of one month, scoped like [saveMonthPending]. */
+    suspend fun clearMonthPending(monthKey: String, scopeItemIds: Set<String>? = null) =
+        saveMonthPending(monthKey, emptySet(), scopeItemIds)
 
     suspend fun resetOnboarding() {
         context.dataStore.edit { preferences ->

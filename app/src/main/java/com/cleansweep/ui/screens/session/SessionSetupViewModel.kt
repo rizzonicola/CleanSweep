@@ -32,6 +32,8 @@ import com.cleansweep.domain.model.FolderDetails
 import com.cleansweep.domain.repository.MediaRepository
 import com.cleansweep.domain.session.MediaTypeFilter
 import com.cleansweep.domain.session.MonthSession
+import com.cleansweep.domain.session.MonthPendingCodec
+import com.cleansweep.domain.session.MonthPendingPersist
 import com.cleansweep.domain.session.MonthSessionStore
 import com.cleansweep.domain.session.MonthSessions
 import com.cleansweep.domain.session.MonthSort
@@ -47,6 +49,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.Comparator
 import javax.inject.Inject
@@ -93,12 +97,19 @@ data class SessionSetupUiState(
     val isContextualSelectionMode: Boolean = false,
     val contextSelectedFolderPaths: Set<String> = emptySet(),
     val canFavoriteContextualSelection: Boolean = false,
-    val sessionMode: SessionMode = SessionMode.FOLDER,
+    val sessionMode: SessionMode = SessionMode.MONTH,
     val monthSessions: List<MonthSession> = emptyList(),
+    /** The library has month media at all, before filter/search: lets
+     *  the empty state tell "nothing here" from "filtered out". */
+    val hasMonthMedia: Boolean = false,
     val isLoadingMonths: Boolean = false,
     val monthSort: MonthSort = MonthSort.NEWEST_FIRST,
     val mediaTypeFilter: MediaTypeFilter = MediaTypeFilter.ALL,
-    val monthSearchQuery: String = ""
+    val monthSearchQuery: String = "",
+    /** A month pending write failed and that month has not written
+     *  successfully since (RR3): home toasts it on return, so a
+     *  failed exit flush is never silent here. */
+    val monthPersistFailed: Boolean = false
 )
 
 @HiltViewModel
@@ -133,13 +144,59 @@ class SessionSetupViewModel @Inject constructor(
         // Must mirror MAX_BUCKET_IDS in AppNavigation's swiper route:
         // beyond it createRoute throws, so refuse before any hand-off.
         private const val MAX_ROUTE_BUCKET_IDS = 256
+        // Coalescing window for progress-driven regroups (R5).
+        private const val MONTH_REGROUP_DEBOUNCE_MS = 500L
     }
+
+    // Folder-mode data (filesystem scans, folder observer, selection
+    // and favorites processing) is deferred until FOLDER is first
+    // opened: in month mode none of it is on screen, and the scans
+    // are two full storage walks competing with the month load.
+    // Events arriving while deferred only set [folderDataDirty];
+    // the first folder open (or the return to FOLDER after changes)
+    // pays the load/refresh once. Selection/favorites therefore
+    // initialise on first folder open instead of at startup: nothing
+    // month-side reads them, and saveSelectedBucketsPreference()
+    // refuses to overwrite the saved selection before that init.
+    private var folderLoadStarted = false
+    private var folderDataDirty = false
 
     init {
-        initialize()
+        // Month-first home: months load immediately at startup, not on
+        // first tap of the Month chip. Folder data is deferred (see
+        // ensureFolderDataLoaded), so startup pays no folder scan.
+        loadMonthSessions()
+        observeFolderUpdates()
+        observeMonthProgress()
+        observeMissingItems()
+        observePersistFailures()
     }
 
-    private fun initialize() {
+    /** Per-month persist failures (RR3) mirrored for the home toast:
+     *  any failed month counts here, and only that month's later
+     *  successful write (or a global reset) clears it. */
+    private fun observePersistFailures() {
+        viewModelScope.launch {
+            MonthPendingPersist.persistFailedMonths.collect { failed ->
+                _uiState.update { it.copy(monthPersistFailed = failed.isNotEmpty()) }
+            }
+        }
+    }
+
+    /** First FOLDER open pays the folder load; later returns refresh
+     *  only if folder-changing events landed while in month mode. */
+    private fun ensureFolderDataLoaded() {
+        if (!folderLoadStarted) {
+            folderLoadStarted = true
+            folderDataDirty = false
+            initializeFolders()
+        } else if (folderDataDirty) {
+            folderDataDirty = false
+            refreshFolders()
+        }
+    }
+
+    private fun initializeFolders() {
         viewModelScope.launch {
             // Step 1: Check for cache existence to decide if we need to show the scanning message.
             val hasCache = mediaRepository.hasCache()
@@ -179,10 +236,11 @@ class SessionSetupViewModel @Inject constructor(
                 Log.d(logTag, "Initialization complete. No media folders were found.")
             }
 
-            // Step 4: Start observing all other flows for ongoing updates.
+            // Step 4: Start observing folder flows for ongoing updates.
+            // (Month/folder-event observers run from init: they only
+            // set dirty flags while folder data is deferred.)
             observeAndProcessFolderDetails()
             observeRefreshStates()
-            observeFolderUpdates()
         }
     }
 
@@ -215,11 +273,24 @@ class SessionSetupViewModel @Inject constructor(
                 // if any event is dropped): every folder change triggers
                 // a guarded full refresh, so dropped/stale deltas can
                 // never leave stale counts behind.
-                Log.d(logTag, "Folder update event received. Triggering a manual refresh.")
+                // Files were applied/deleted/moved: the month cache
+                // denominator is stale, so the next home refresh must
+                // rescan MediaStore instead of regrouping from cache.
+                allMediaCacheStale = true
                 if (event is FolderUpdateEvent.FullRefreshRequired) {
                     hasInitializedSelection = false // Reset selection logic
                 }
-                refreshFolders()
+                if (_uiState.value.sessionMode == SessionMode.FOLDER && folderLoadStarted) {
+                    Log.d(logTag, "Folder update event received. Triggering a manual refresh.")
+                    refreshFolders()
+                } else {
+                    // Month mode (or folders never opened): no storage
+                    // walk for data nobody is looking at. The return
+                    // to FOLDER refreshes once (ensureFolderDataLoaded);
+                    // the repository still applies count deltas to its
+                    // DB cache in the meantime.
+                    folderDataDirty = true
+                }
             }
         }
     }
@@ -343,32 +414,127 @@ class SessionSetupViewModel @Inject constructor(
 
 
     private var allMediaCache: List<com.cleansweep.data.model.MediaItem> = emptyList()
+    // Whether a folder-changing event (apply/delete/move) made the
+    // cache stale. Invalidation is event-driven only, no blind TTL
+    // rescan on every return home: a valid cache regroups in place.
+    // Trade-off (staleness): edits made by other apps while CleanSweep
+    // stays alive are not picked up until an in-app folder event, a
+    // folder pull-to-refresh (which marks this cache stale), or a
+    // process restart. The month denominator only changes on those
+    // events in-app, so correctness of counts is unaffected.
+    private var allMediaCacheStale: Boolean = true
+
+    // Home visibility, reported by SessionSetupScreen's lifecycle:
+    // regroups requested while the swiper/settings cover home only
+    // set [monthRegroupDirty] and run once on return, instead of
+    // regrouping the whole library behind the swiper on every pause.
+    private var homeVisible = false
+    private var monthRegroupDirty = false
+
+    fun onHomeVisible() {
+        homeVisible = true
+        refreshMonthSessions()
+    }
+
+    fun onHomeHidden() {
+        homeVisible = false
+    }
 
     fun setSessionMode(mode: SessionMode) {
         _uiState.update { it.copy(sessionMode = mode) }
-        if (mode == SessionMode.MONTH) loadMonthSessions()
-        if (mode == SessionMode.FOLDER) MonthSessionStore.clear()
+        if (mode == SessionMode.MONTH) refreshMonthSessions()
+        if (mode == SessionMode.FOLDER) {
+            MonthSessionStore.clear()
+            ensureFolderDataLoaded()
+        }
     }
 
+    // Filter/sort toggles are cheap views over the cached grouping
+    // (MonthSessions.deriveView), never a full regroup.
     fun setMonthSort(sort: MonthSort) { _uiState.update { it.copy(monthSort = sort) }; regroupMonths() }
     fun setMediaTypeFilter(filter: MediaTypeFilter) { _uiState.update { it.copy(mediaTypeFilter = filter) }; regroupMonths() }
     fun updateMonthSearchQuery(query: String) { _uiState.update { it.copy(monthSearchQuery = query) } }
 
-    fun visibleMonthSessions(): List<MonthSession> {
-        val q = _uiState.value.monthSearchQuery.trim().lowercase()
-        if (q.isEmpty()) return _uiState.value.monthSessions
-        val formatter = java.time.format.DateTimeFormatter.ofPattern(
-            "MMMM yyyy", java.util.Locale.getDefault()
-        )
-        return _uiState.value.monthSessions.filter {
-            it.month.toString().contains(q) ||
-                it.month.month.name.lowercase().contains(q) ||
-                it.month.format(formatter).lowercase().contains(q)
+    private var loadMonthsGeneration = 0
+    private var loadMonthsQueued = false
+    // A refresh requested while a load is in flight is queued, not
+    // dropped: the in-flight scan may predate the event that made
+    // the cache stale, and home would keep stale denominators with
+    // no next trigger.
+    private var refreshMonthsQueued = false
+    private var hasCompletedFirstMonthLoad = false
+
+    /**
+     * Refreshes month counts/state, e.g. when returning from the
+     * swiper. Cheap path first: regroup from the cached library,
+     * which already reflects processed + pending decisions. A full
+     * MediaStore rescan only happens when the cache is absent or
+     * stale because files were applied/deleted/moved since the scan
+     * (denominator changed); see [allMediaCacheStale] for the
+     * external-edit staleness trade-off. A call while a scan is in
+     * flight queues one follow-up pass instead of returning.
+     */
+    fun refreshMonthSessions() {
+        if (_uiState.value.isLoadingMonths) {
+            refreshMonthsQueued = true
+            return
+        }
+        // Folder mode does not need month data: load once at startup,
+        // refresh only when MONTH is shown again (setSessionMode).
+        if (_uiState.value.sessionMode == SessionMode.FOLDER &&
+            hasCompletedFirstMonthLoad
+        ) return
+        monthRegroupDirty = false
+        if (hasCompletedFirstMonthLoad && !allMediaCacheStale) {
+            regroupMonths()
+        } else {
+            loadMonthSessions()
         }
     }
 
-    private var loadMonthsGeneration = 0
-    private var loadMonthsQueued = false
+    /**
+     * Home month state follows processed + saved pending decisions.
+     * Debounced/coalesced, and visibility-gated: while the swiper is
+     * in the foreground each decision persists pending and would
+     * otherwise regroup the whole library on every pause even though
+     * home is not visible. Hidden changes only set the dirty flag;
+     * returning home consumes it via [refreshMonthSessions].
+     */
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    private fun observeMonthProgress() {
+        viewModelScope.launch {
+            combine(
+                preferencesRepository.processedMediaPathsFlow,
+                preferencesRepository.monthPendingFlow
+            ) { processed, pending -> processed to pending }
+                .distinctUntilChanged()
+                .debounce(MONTH_REGROUP_DEBOUNCE_MS)
+                .collect {
+                    // Before the first month load there is no cache to
+                    // regroup; that load reads the same flows itself.
+                    if (hasCompletedFirstMonthLoad) regroupMonthsIfHomeMonthVisible()
+                }
+        }
+    }
+
+    /** Ghost items validated missing (see MonthSessionStore) leave
+     *  the month denominators as soon as home can show it. */
+    private fun observeMissingItems() {
+        viewModelScope.launch {
+            // StateFlow already conflates equal values.
+            MonthSessionStore.missingItemIds.collect {
+                if (hasCompletedFirstMonthLoad) regroupMonthsIfHomeMonthVisible()
+            }
+        }
+    }
+
+    private fun regroupMonthsIfHomeMonthVisible() {
+        if (homeVisible && _uiState.value.sessionMode == SessionMode.MONTH) {
+            regroupMonths()
+        } else {
+            monthRegroupDirty = true
+        }
+    }
 
     fun loadMonthSessions() {
         // Guard with queueing, not dropping: a reload requested while one
@@ -384,30 +550,111 @@ class SessionSetupViewModel @Inject constructor(
                 do {
                     loadMonthsQueued = false
                     val generation = ++loadMonthsGeneration
+                    val staleAtStart = allMediaCacheStale
                     try {
                         val items = mediaRepository.getAllMediaItems()
                         if (generation == loadMonthsGeneration) {
+                            // Ghost validation, bounded to the last
+                            // month hand-off: items MediaStore still
+                            // returns but that no longer exist on disk
+                            // are marked missing before regrouping, so
+                            // the denominator drops them instead of
+                            // looping the month. Only ids still in the
+                            // fresh scan are checked, so legitimately
+                            // moved/deleted items are not marked.
+                            validateHandOffMissing(items)
                             allMediaCache = items
-                            regroupMonths()
+                            // A folder event during the scan means files
+                            // changed after it started: stay stale so the
+                            // next refresh rescans instead of trusting
+                            // a denominator that may already be wrong.
+                            if (allMediaCacheStale == staleAtStart) {
+                                allMediaCacheStale = false
+                            }
+                            hasCompletedFirstMonthLoad = true
+                            regroupMonthsIfHomeMonthVisible()
                         }
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) {
                         Log.e(logTag, "Month sessions load failed (${e.javaClass.simpleName})")
                     }
+                    // Queued refresh (requested mid-load): rescan only
+                    // if an event made the cache stale meanwhile,
+                    // otherwise one regroup after the load is enough.
+                    if (refreshMonthsQueued && !loadMonthsQueued) {
+                        refreshMonthsQueued = false
+                        if (allMediaCacheStale) {
+                            loadMonthsQueued = true
+                        } else if (hasCompletedFirstMonthLoad) {
+                            regroupMonthsIfHomeMonthVisible()
+                        }
+                    }
                 } while (loadMonthsQueued)
             } finally {
                 loadMonthsQueued = false
+                refreshMonthsQueued = false
                 _uiState.update { it.copy(isLoadingMonths = false) }
             }
         }
     }
 
+    private suspend fun validateHandOffMissing(
+        scannedItems: List<com.cleansweep.data.model.MediaItem>
+    ) {
+        // Candidates: the last hand-off plus everything already
+        // marked missing, restricted to ids the fresh scan still
+        // returns (legitimately moved/deleted items are absent from
+        // the scan and are never marked). Validation is symmetric
+        // (RR2): absent files are marked, files that exist again
+        // (remounted card, restored copy) are un-marked, so nothing
+        // stays excluded for the rest of the process once it is back.
+        val scannedIds = scannedItems.mapTo(HashSet()) { it.id }
+        val candidateIds = (MonthSessionStore.snapshot?.items.orEmpty().map { it.id } +
+            MonthSessionStore.missingItemIds.value)
+            .filter { it in scannedIds }
+        if (candidateIds.isEmpty()) return
+        val validation = withContext(Dispatchers.IO) {
+            MonthSessionStore.validateMissing(
+                candidateIds, candidateIds.toSet()
+            ) { java.io.File(it).exists() }
+        }
+        if (validation.missingIds.isNotEmpty()) {
+            Log.w(
+                logTag,
+                "Month hand-off has ${validation.missingIds.size} missing item(s); excluding them"
+            )
+            MonthSessionStore.markMissing(validation.missingIds)
+        }
+        if (validation.presentIds.isNotEmpty()) {
+            MonthSessionStore.unmarkMissing(validation.presentIds)
+        }
+    }
+
     private var regroupJob: kotlinx.coroutines.Job? = null
-    private var regroupGeneration = 0
+    @Volatile private var regroupGeneration = 0
+    // Serialises regroups: the dedup fields and the base grouping
+    // below are only read/written under this mutex, and the
+    // generation is rechecked inside it before publishing, so a
+    // slow stale regroup can never overwrite a newer list or the
+    // dedup state (check-then-write race).
+    private val regroupMutex = Mutex()
+    // Inputs of the last completed regroup: regrouping again with the
+    // same cache instance, filter, sort, reviewed, pending and
+    // missing sets would produce the identical list — skip it.
+    private var lastRegroupCache: List<com.cleansweep.data.model.MediaItem>? = null
+    private var lastRegroupFilter: MediaTypeFilter? = null
+    private var lastRegroupSort: MonthSort? = null
+    private var lastRegroupReviewed: Set<String>? = null
+    private var lastRegroupPendingIds: Set<String>? = null
+    private var lastRegroupMissing: Set<String>? = null
+    // Cached ALL/newest-first grouping for [lastBaseCache] minus
+    // [lastBaseMissing]: progress/filter/sort changes derive views
+    // from it (linear pass) instead of regrouping the library.
+    private var lastBaseCache: List<com.cleansweep.data.model.MediaItem>? = null
+    private var lastBaseMissing: Set<String>? = null
+    private var lastBaseSessions: List<MonthSession> = emptyList()
 
     private fun regroupMonths() {
-        // Serialized + generation-guarded: a slow stale regroup (old
-        // filter/sort) can never overwrite a newer one.
         val generation = ++regroupGeneration
         val cacheSnapshot = allMediaCache
         val stateSnapshot = _uiState.value
@@ -416,25 +663,84 @@ class SessionSetupViewModel @Inject constructor(
         // main thread. State update is thread-safe via StateFlow.update.
         regroupJob = viewModelScope.launch(Dispatchers.Default) {
             val reviewed = preferencesRepository.processedMediaPathsFlow.first()
+            val pendingIds = preferencesRepository.monthPendingFlow.first().values
+                .flatten()
+                .mapNotNull { MonthPendingCodec.decode(it)?.itemId }
+                .toSet()
+            val missing = MonthSessionStore.missingItemIds.value
             if (generation != regroupGeneration) return@launch
-            val grouped = MonthSessions.group(cacheSnapshot, stateSnapshot.mediaTypeFilter, stateSnapshot.monthSort, reviewed)
-            if (generation != regroupGeneration) return@launch
-            _uiState.update { it.copy(monthSessions = grouped) }
+            regroupMutex.withLock {
+                if (generation != regroupGeneration) return@withLock
+                if (cacheSnapshot === lastRegroupCache &&
+                    stateSnapshot.mediaTypeFilter == lastRegroupFilter &&
+                    stateSnapshot.monthSort == lastRegroupSort &&
+                    reviewed == lastRegroupReviewed &&
+                    pendingIds == lastRegroupPendingIds &&
+                    missing == lastRegroupMissing
+                ) {
+                    return@withLock
+                }
+                val base = if (cacheSnapshot === lastBaseCache && missing == lastBaseMissing) {
+                    lastBaseSessions
+                } else {
+                    val visibleItems = if (missing.isEmpty()) cacheSnapshot
+                    else cacheSnapshot.filterNot { it.id in missing }
+                    MonthSessions.group(
+                        visibleItems, MediaTypeFilter.ALL, MonthSort.NEWEST_FIRST,
+                        reviewed, pendingIds
+                    ).also {
+                        lastBaseCache = cacheSnapshot
+                        lastBaseMissing = missing
+                        lastBaseSessions = it
+                    }
+                }
+                val grouped = MonthSessions.deriveView(
+                    base, stateSnapshot.mediaTypeFilter, stateSnapshot.monthSort,
+                    reviewed, pendingIds
+                )
+                if (generation != regroupGeneration) return@withLock
+                lastRegroupCache = cacheSnapshot
+                lastRegroupFilter = stateSnapshot.mediaTypeFilter
+                lastRegroupSort = stateSnapshot.monthSort
+                lastRegroupReviewed = reviewed
+                lastRegroupPendingIds = pendingIds
+                lastRegroupMissing = missing
+                monthRegroupDirty = false
+                _uiState.update {
+                    it.copy(monthSessions = grouped, hasMonthMedia = base.isNotEmpty())
+                }
+            }
         }
     }
 
-    /** Returns bucketIds for the existing swiper route; ordered ids go via MonthSessionStore.
-     *  Empty list = refused (caller already guards): a month spread over
-     *  more folders than the route cap must NOT set the store, or a later
-     *  folder session would inherit a hand-off that never navigated. */
+    /**
+     * Returns bucketIds for the existing swiper route; ordered items
+     * and scope go via MonthSessionStore (idempotent hand-off, so a
+     * double tap cannot churn the session token). Empty list =
+     * refused, with a toast explaining why: a month spread over more
+     * folders than the route cap, or with no resolvable folder, must
+     * NOT set the store, or a later folder session would inherit a
+     * hand-off that never navigated — and must not fail silently.
+     */
     fun startMonthSession(session: MonthSession): List<String> {
         val bucketIds = session.bucketIds
         if (bucketIds.isEmpty() || bucketIds.size > MAX_ROUTE_BUCKET_IDS) {
             MonthSessionStore.clear()
-            Log.w(logTag, "Month session refused: ${bucketIds.size} buckets over route cap")
+            Log.w(logTag, "Month session refused: ${bucketIds.size} buckets")
+            _uiState.update {
+                it.copy(
+                    toastMessage = if (bucketIds.isEmpty()) {
+                        context.getString(R.string.month_session_unavailable)
+                    } else {
+                        context.getString(
+                            R.string.too_many_folders_selected, MAX_ROUTE_BUCKET_IDS
+                        )
+                    }
+                )
+            }
             return emptyList()
         }
-        MonthSessionStore.set(session.items)
+        MonthSessionStore.set(session)
         return bucketIds
     }
 
@@ -451,6 +757,11 @@ class SessionSetupViewModel @Inject constructor(
                 return@launch
             }
             Log.d(logTag, "Refreshing folders...")
+            folderDataDirty = false
+            // A folder rescan is the manual "filesystem changed"
+            // signal: the next month refresh rescans MediaStore too
+            // instead of trusting the event-invalidated cache.
+            allMediaCacheStale = true
             val startTime = System.currentTimeMillis()
             _isManualRefreshing.value = true
             try {
@@ -573,6 +884,11 @@ class SessionSetupViewModel @Inject constructor(
     }
 
     fun saveSelectedBucketsPreference() {
+        // Folder data is deferred until FOLDER is first opened, and
+        // this is also called when starting a month session: never
+        // overwrite the saved folder selection with the not-yet-
+        // initialised (empty) one.
+        if (!hasInitializedSelection) return
         viewModelScope.launch {
             val currentlySelected = _uiState.value.selectedBuckets
             preferencesRepository.savePreviouslySelectedBuckets(currentlySelected)

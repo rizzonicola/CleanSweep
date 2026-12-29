@@ -10,4 +10,31 @@
     <string name="select_mode_oldest_first">Mese più vecchio prima</string>
     <string name="select_mode_months_empty">Nessun mese da rivedere per ora.</string>
     <string name="select_mode_month_a11y">%1$s, %2$d di %3$d rivisti. Apri la sessione del mese.</string>
+    <!-- Home month-first -->
+    <string name="home_title_months">Mesi</string>
+    <string name="home_title_folders">Cartelle</string>
+    <string name="month_status_not_started">Da iniziare</string>
+    <string name="month_status_in_progress">In corso %1$d/%2$d</string>
+    <string name="month_status_complete">Completato</string>
+    <plurals name="month_remaining">
+        <item quantity="one">%1$d rimasto</item>
+        <item quantity="many">%1$d rimasti</item>
+        <item quantity="other">%1$d rimasti</item>
+    </plurals>
+    <plurals name="month_pending_review">
+        <item quantity="one">%1$d da revisionare</item>
+        <item quantity="many">%1$d da revisionare</item>
+        <item quantity="other">%1$d da revisionare</item>
+    </plurals>
+    <string name="month_search_hint">Cerca mesi</string>
+    <string name="folder_search_hint">Cerca cartelle</string>
+    <string name="month_status_complete_images">Immagini completate</string>
+    <string name="month_status_complete_videos">Video completati</string>
+    <string name="month_empty_search">Nessun mese corrisponde alla ricerca.</string>
+    <string name="month_empty_filter_images">Nessun mese con immagini da rivedere.</string>
+    <string name="month_empty_filter_videos">Nessun mese con video da rivedere.</string>
+    <string name="month_empty_clear_search">Azzera ricerca</string>
+    <string name="month_empty_clear_filter">Mostra tutti i media</string>
+    <string name="month_empty_clear_search_filter">Azzera ricerca e filtro</string>
+    <string name="month_session_unavailable">Questo mese non può essere aperto: i suoi elementi non hanno una cartella.</string>
 </resources>

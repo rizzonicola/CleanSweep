@@ -30,11 +30,15 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateOffsetAsState
-import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -60,17 +64,24 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -80,6 +91,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.role
@@ -91,6 +103,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
@@ -117,14 +130,19 @@ import com.cleansweep.ui.components.AppMenuDivider
 import com.cleansweep.ui.components.FolderSearchDialog
 import com.cleansweep.ui.components.RenameFolderDialog
 import com.cleansweep.ui.components.rememberReduceMotion
+import com.cleansweep.domain.session.MediaTypeFilter
+import com.cleansweep.domain.session.MonthSessionStore
+import com.cleansweep.ui.screens.session.rememberMonthYearLabel
 import com.cleansweep.ui.theme.AppTheme
 import com.cleansweep.util.Formatters
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.io.File
+import java.time.YearMonth
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -165,18 +183,136 @@ fun SwiperScreen(
     val focusRequester = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
 
-    BackHandler {
-        if (uiState.isSortingComplete && uiState.pendingChanges.isEmpty()) {
-            onNavigateUpAndReset()
-        } else {
-            viewModel.onNavigateUp()
+    // --- Decision exit animation (visual only) ---
+    // The decision is registered with the ViewModel synchronously, exactly
+    // as before; a non-interactive "ghost" copy of the decided card then
+    // springs out over the next card, which is already live for input.
+    // Rapid swipes/taps therefore decide the item actually shown, never
+    // wait for the animation, and cannot double-decide the ghost item:
+    // the ghost has no gesture/semantics, and the ViewModel guards
+    // (expectedItemId / stale-change / duplicate checks) stay the single
+    // source of truth for what gets recorded.
+    val reduceMotion = rememberReduceMotion()
+    // State holder (not a delegated var) so finish callbacks captured by
+    // a ghost's LaunchedEffect always filter the *current* list: with a
+    // composition snapshot, a later ghost finishing could resurrect an
+    // earlier one that had already been removed.
+    val exitingCardsState = remember { mutableStateOf<List<ExitingCard>>(emptyList()) }
+    val exitingCards by exitingCardsState
+    // Ghosts do not survive completion (N3): deciding the last item
+    // left its ghost queued while the completion screen replaced the
+    // card, and it reappeared animating on "review skipped" re-entry.
+    LaunchedEffect(uiState.isSortingComplete, uiState.currentItem?.id) {
+        if (uiState.isSortingComplete && uiState.currentItem == null) {
+            exitingCardsState.value = emptyList()
         }
+    }
+    var exitToken by remember { mutableLongStateOf(0L) }
+    // Plain holder, not snapshot state: the size is only read when a
+    // ghost is queued, and writing it from layout must not recompose
+    // the whole screen whenever the next card's aspect ratio differs.
+    val cardSizeHolder = remember { object { var size: IntSize = IntSize.Zero } }
+
+    fun queueCardExit(
+        decision: CardExitDecision,
+        direction: Offset,
+        from: Offset,
+        velocity: Offset
+    ) {
+        if (reduceMotion) return
+        // Read the freshest state, not the composition snapshot: after a
+        // synchronous decision the flow already points at the next item,
+        // so a second rapid tap ghosts the item it is about to decide.
+        val state = viewModel.uiState.value
+        if (state.isApplyingChanges) return
+        val item = state.currentItem ?: return
+        exitToken += 1
+        // Cap the stack: with very rapid decisions older ghosts are
+        // already off-screen; dropping them bounds composition cost.
+        exitingCardsState.value = (exitingCardsState.value + ExitingCard(
+            token = exitToken,
+            item = item,
+            decision = decision,
+            direction = direction,
+            from = from,
+            velocity = velocity,
+            // Captured now, from the layout holder of the card being
+            // decided: reading it later in composition would give the
+            // next card's size when aspect ratios differ.
+            cardSizePx = cardSizeHolder.size
+        )).takeLast(3)
+    }
+
+    // Keep exits on the side a keep-swipe would take (invert-swipe aware,
+    // via the same mapping the gesture uses); delete exits opposite.
+    val keepDirection = if (
+        SwipeMapping.swipeAction(SwipeDirection.RIGHT, invertSwipe) == SwiperDecision.KEEP
+    ) Offset(1f, 0f) else Offset(-1f, 0f)
+    val deleteDirection = Offset(-keepDirection.x, 0f)
+
+    fun onSwipeLeftDecision(from: Offset, velocity: Offset) {
+        val decision = when (SwipeMapping.swipeAction(SwipeDirection.LEFT, invertSwipe)) {
+            SwiperDecision.KEEP -> CardExitDecision.KEEP
+            SwiperDecision.DELETE -> CardExitDecision.DELETE
+        }
+        queueCardExit(decision, Offset(-1f, 0f), from, velocity)
+        viewModel.handleSwipeLeft()
+    }
+
+    fun onSwipeRightDecision(from: Offset, velocity: Offset) {
+        val decision = when (SwipeMapping.swipeAction(SwipeDirection.RIGHT, invertSwipe)) {
+            SwiperDecision.KEEP -> CardExitDecision.KEEP
+            SwiperDecision.DELETE -> CardExitDecision.DELETE
+        }
+        queueCardExit(decision, Offset(1f, 0f), from, velocity)
+        viewModel.handleSwipeRight()
+    }
+
+    fun onSwipeDownDecision(from: Offset, velocity: Offset) {
+        if (swipeDownAction == SwipeDownAction.SKIP_ITEM) {
+            queueCardExit(CardExitDecision.SKIP, Offset(0f, 1f), from, velocity)
+            // handleSkip() directly, not handleSwipeDown(): the latter
+            // resolves the action asynchronously in viewModelScope, so the
+            // skip could land on the *next* item if the user acts again
+            // before it runs. The UI already knows the configured action,
+            // and handleSkip captures expectedItemId synchronously.
+            // Semantics are identical; only the timing is made safe.
+            viewModel.handleSkip()
+        } else {
+            // Share / open / add-folder / move-to-edit are not instant
+            // decisions (move-to-edit completes asynchronously): the card
+            // springs back in MediaItemCard and the action runs as before,
+            // so no ghost can outrun or mislabel the actual outcome.
+            viewModel.handleSwipeDown()
+        }
+    }
+
+    fun onDeleteButton() {
+        queueCardExit(CardExitDecision.DELETE, deleteDirection, Offset.Zero, Offset.Zero)
+        viewModel.decideDelete()
+    }
+
+    fun onKeepButton() {
+        queueCardExit(CardExitDecision.KEEP, keepDirection, Offset.Zero, Offset.Zero)
+        viewModel.decideKeep()
+    }
+
+    fun onSkipButton() {
+        queueCardExit(CardExitDecision.SKIP, Offset(0f, 1f), Offset.Zero, Offset.Zero)
+        viewModel.handleSkip()
+    }
+
+    BackHandler {
+        // Always through the ViewModel: it flushes saved month pending
+        // before navigating, even when sorting is complete (F1).
+        viewModel.onNavigateUp()
     }
 
     LaunchedEffect(Unit) {
         viewModel.navigationEvent.collectLatest { event ->
             when (event) {
                 is NavigationEvent.NavigateUp -> onNavigateUp()
+                is NavigationEvent.NavigateUpAndReset -> onNavigateUpAndReset()
             }
         }
     }
@@ -252,21 +388,83 @@ fun SwiperScreen(
             viewModel.toastMessageShown()
         }
     }
+    // Pending-persist failure (S3): toast on the transition to failed
+    // and once when entering while it is still failed; the flag stays
+    // true until a write succeeds, so there is no per-swipe spam.
+    val monthPersistFailedMessage = stringResource(R.string.month_pending_persist_failed)
+    LaunchedEffect(uiState.monthPersistFailed) {
+        if (uiState.monthPersistFailed) {
+            Toast.makeText(appContext, monthPersistFailedMessage, Toast.LENGTH_LONG).show()
+        }
+    }
     if (uiState.showConfirmExitDialog) {
+        // Month sessions save pending decisions on exit (restored on
+        // return, applied only from review); folder sessions discard.
+        val isMonth = uiState.isMonthSession
         AlertDialog(
             onDismissRequest = { viewModel.cancelExit() },
-            title = { Text(stringResource(R.string.unsaved_changes_title)) },
-            text = { Text(stringResource(R.string.unsaved_changes_message)) },
+            title = {
+                Text(stringResource(
+                    if (isMonth) R.string.month_exit_title
+                    else R.string.unsaved_changes_title))
+            },
+            text = {
+                Text(stringResource(
+                    if (isMonth) R.string.month_exit_message
+                    else R.string.unsaved_changes_message))
+            },
             confirmButton = {
                 Button(
                     onClick = { viewModel.confirmExit() }
                 ) {
-                    Text(stringResource(R.string.cancel_all_changes))
+                    Text(stringResource(
+                        if (isMonth) R.string.month_exit_save_action
+                        else R.string.cancel_all_changes))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { viewModel.cancelExitAndShowSummary() }) {
                     Text(stringResource(R.string.review_changes))
+                }
+            }
+        )
+    }
+    if (uiState.showRedoMonthConfirm) {
+        val monthLabel = rememberMonthYearLabel(uiState.sessionMonth)
+        // Redo scope follows the session's media-type filter: redoing
+        // a filtered session must not read as redoing the whole month.
+        val redoFilter = MonthSessionStore.snapshot?.filter ?: MediaTypeFilter.ALL
+        AlertDialog(
+            onDismissRequest = viewModel::dismissRedoMonthConfirm,
+            title = { Text(stringResource(R.string.month_redo_confirm_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        when (redoFilter) {
+                            MediaTypeFilter.ALL -> R.string.month_redo_confirm_message
+                            MediaTypeFilter.IMAGES -> R.string.month_redo_confirm_message_images
+                            MediaTypeFilter.VIDEOS -> R.string.month_redo_confirm_message_videos
+                        },
+                        monthLabel
+                    )
+                )
+            },
+            confirmButton = {
+                Button(onClick = viewModel::confirmRedoMonth) {
+                    Text(
+                        stringResource(
+                            when (redoFilter) {
+                                MediaTypeFilter.ALL -> R.string.month_redo_confirm_action
+                                MediaTypeFilter.IMAGES -> R.string.month_redo_images
+                                MediaTypeFilter.VIDEOS -> R.string.month_redo_videos
+                            }
+                        )
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissRedoMonthConfirm) {
+                    Text(stringResource(R.string.cancel))
                 }
             }
         )
@@ -299,7 +497,10 @@ fun SwiperScreen(
                         tooltip = { PlainTooltip { Text(stringResource(R.string.find_duplicates)) } },
                         state = rememberTooltipState()
                     ) {
-                        IconButton(onClick = onNavigateToDuplicates) {
+                        // Also disabled during an apply (R2): Duplicates
+                        // has its own Settings gear, so leaving through
+                        // here would reach the reset anyway.
+                        IconButton(onClick = onNavigateToDuplicates, enabled = !uiState.isApplyingChanges) {
                             Icon(AppIcons.Filled.ControlPointDuplicate, contentDescription = stringResource(R.string.find_duplicates))
                         }
                     }
@@ -311,7 +512,10 @@ fun SwiperScreen(
                         tooltip = { PlainTooltip { Text(stringResource(R.string.settings)) } },
                         state = rememberTooltipState()
                     ) {
-                        IconButton(onClick = onNavigateToSettings) { Icon(AppIcons.Filled.Settings, contentDescription = stringResource(R.string.settings)) }
+                        // Settings unreachable during an apply (R2): a
+                        // history reset from there mid-apply would be
+                        // silently undone by the apply completing.
+                        IconButton(onClick = onNavigateToSettings, enabled = !uiState.isApplyingChanges) { Icon(AppIcons.Filled.Settings, contentDescription = stringResource(R.string.settings)) }
                     }
                 }
             )
@@ -353,7 +557,19 @@ fun SwiperScreen(
                                 sensitivity = swipeSensitivity,
                                 swipeDownAction = swipeDownAction,
                                 screenshotDeletesVideo = screenshotDeletesVideo,
-                                folderNameLayout = folderNameLayout
+                                folderNameLayout = folderNameLayout,
+                                exitingCards = exitingCards,
+                                onCardSizeChanged = { cardSizeHolder.size = it },
+                                onExitingCardFinished = { token ->
+                                    exitingCardsState.value =
+                                        exitingCardsState.value.filterNot { it.token == token }
+                                },
+                                onSwipeLeft = ::onSwipeLeftDecision,
+                                onSwipeRight = ::onSwipeRightDecision,
+                                onSwipeDown = ::onSwipeDownDecision,
+                                onDeleteButton = ::onDeleteButton,
+                                onKeepButton = ::onKeepButton,
+                                onSkipButton = ::onSkipButton
                             )
                             Box(modifier = Modifier
                                 .fillMaxHeight()
@@ -375,7 +591,7 @@ fun SwiperScreen(
                                     onToggleExpansion = viewModel::toggleFolderBarExpansion,
                                     onShowSummary = viewModel::showSummarySheet,
                                     onUndo = viewModel::revertLastChange,
-                                    onSkip = viewModel::handleSkip,
+                                    onSkip = ::onSkipButton,
                                     layout = FolderBarLayout.VERTICAL,
                                     folderName = if (folderNameLayout == FolderNameLayout.BELOW) uiState.currentItem!!.bucketName else null
                                 )
@@ -394,7 +610,19 @@ fun SwiperScreen(
                                 sensitivity = swipeSensitivity,
                                 swipeDownAction = swipeDownAction,
                                 screenshotDeletesVideo = screenshotDeletesVideo,
-                                folderNameLayout = folderNameLayout
+                                folderNameLayout = folderNameLayout,
+                                exitingCards = exitingCards,
+                                onCardSizeChanged = { cardSizeHolder.size = it },
+                                onExitingCardFinished = { token ->
+                                    exitingCardsState.value =
+                                        exitingCardsState.value.filterNot { it.token == token }
+                                },
+                                onSwipeLeft = ::onSwipeLeftDecision,
+                                onSwipeRight = ::onSwipeRightDecision,
+                                onSwipeDown = ::onSwipeDownDecision,
+                                onDeleteButton = ::onDeleteButton,
+                                onKeepButton = ::onKeepButton,
+                                onSkipButton = ::onSkipButton
                             )
                             BottomFolderBar(
                                 targetFolders = uiState.targetFolders,
@@ -413,7 +641,7 @@ fun SwiperScreen(
                                 onToggleExpansion = viewModel::toggleFolderBarExpansion,
                                 onShowSummary = viewModel::showSummarySheet,
                                 onUndo = viewModel::revertLastChange,
-                                onSkip = viewModel::handleSkip,
+                                onSkip = ::onSkipButton,
                                 layout = folderBarLayout,
                                 folderName = if (folderNameLayout == FolderNameLayout.BELOW) uiState.currentItem!!.bucketName else null
                             )
@@ -421,16 +649,33 @@ fun SwiperScreen(
                     }
                 }
                 uiState.isSortingComplete && uiState.pendingChanges.isEmpty() -> {
-                    val rememberProcessedMedia by viewModel.rememberProcessedMedia.collectAsStateWithLifecycle()
-                    AlreadyOrganizedDialog(
-                        onSelectNewFolders = onNavigateUpAndReset,
-                        showResetHistoryButton = rememberProcessedMedia,
-                        onResetHistory = viewModel::resetProcessedMedia,
-                        onResetSingleFolderHistory = viewModel::showForgetMediaInFolderDialog,
-                        skippedCount = uiState.sessionSkippedMediaIds.size,
-                        onReviewSkipped = viewModel::reviewSkippedItems,
-                        onClose = { (appContext as? Activity)?.finish() }
-                    )
+                    if (uiState.isMonthSession && uiState.sessionMonth != null) {
+                        // Month session finished: dedicated screen, no
+                        // folder/reset wording in this context.
+                        MonthCompleteScreen(
+                            month = uiState.sessionMonth!!,
+                            totalCount = uiState.monthTotalCount,
+                            decidedCount = uiState.monthDecidedCount,
+                            skippedCount = uiState.sessionSkippedMediaIds.size,
+                            filter = MonthSessionStore.snapshot?.filter
+                                ?: MediaTypeFilter.ALL,
+                            onBackToMonths = viewModel::onBackToMonths,
+                            onValidateMissing = viewModel::validateCompletionMissing,
+                            onRedoMonth = viewModel::requestRedoMonth,
+                            onReviewSkipped = viewModel::reviewSkippedItems
+                        )
+                    } else {
+                        val rememberProcessedMedia by viewModel.rememberProcessedMedia.collectAsStateWithLifecycle()
+                        AlreadyOrganizedDialog(
+                            onSelectNewFolders = onNavigateUpAndReset,
+                            showResetHistoryButton = rememberProcessedMedia,
+                            onResetHistory = viewModel::resetProcessedMedia,
+                            onResetSingleFolderHistory = viewModel::showForgetMediaInFolderDialog,
+                            skippedCount = uiState.sessionSkippedMediaIds.size,
+                            onReviewSkipped = viewModel::reviewSkippedItems,
+                            onClose = { (appContext as? Activity)?.finish() }
+                        )
+                    }
                 }
                 else -> {
                     NoMoreItemsMessage(
@@ -530,7 +775,11 @@ fun SwiperScreen(
             }
 
             ModalBottomSheet(
-                onDismissRequest = viewModel::dismissSummarySheet,
+                // Not dismissible while applying: leaving mid-apply
+                // would cancel it with files already moved (F3).
+                onDismissRequest = {
+                    if (!uiState.isApplyingChanges) viewModel.dismissSummarySheet()
+                },
                 sheetState = sheetState,
                 containerColor = containerColor,
                 tonalElevation = tonalElevation,
@@ -594,22 +843,42 @@ private fun SwiperSpongeColumn(
     sensitivity: SwipeSensitivity,
     swipeDownAction: SwipeDownAction,
     screenshotDeletesVideo: Boolean,
-    folderNameLayout: FolderNameLayout
+    folderNameLayout: FolderNameLayout,
+    exitingCards: List<ExitingCard>,
+    onCardSizeChanged: (IntSize) -> Unit,
+    onExitingCardFinished: (Long) -> Unit,
+    onSwipeLeft: (Offset, Offset) -> Unit,
+    onSwipeRight: (Offset, Offset) -> Unit,
+    onSwipeDown: (Offset, Offset) -> Unit,
+    onDeleteButton: () -> Unit,
+    onKeepButton: () -> Unit,
+    onSkipButton: () -> Unit
 ) {
     val currentItem = uiState.currentItem ?: return
+    // Stable lambda so thumbnails can skip recomposition when only the
+    // current index/status of other items changed.
+    val onJumpToIndex = remember(viewModel) { viewModel::jumpToIndex }
     Column(modifier) {
         SpongeThumbnailStrip(
             items = uiState.allMediaItems,
             currentIndex = uiState.currentIndex,
+            // Month sessions page a window of the month: the a11y total
+            // is the month size, not the loaded window size.
+            totalCount = if (uiState.isMonthSession && uiState.monthTotalCount > 0) {
+                uiState.monthTotalCount
+            } else {
+                uiState.allMediaItems.size
+            },
             pendingChanges = uiState.pendingChanges,
             skippedMediaIds = uiState.sessionSkippedMediaIds,
             imageLoader = viewModel.imageLoader,
-            onJumpToIndex = viewModel::jumpToIndex
+            onJumpToIndex = onJumpToIndex
         )
         SpongeInfoRow(
             currentItem = currentItem,
             currentIndex = uiState.currentIndex,
-            totalCount = uiState.allMediaItems.size
+            totalCount = if (uiState.isMonthSession) uiState.monthTotalCount
+                else uiState.allMediaItems.size
         )
         MainContent(
             modifier = Modifier.weight(1f),
@@ -617,9 +886,12 @@ private fun SwiperSpongeColumn(
             exoPlayer = exoPlayer,
             imageLoader = viewModel.imageLoader,
             gifImageLoader = viewModel.gifImageLoader,
-            onSwipeLeft = viewModel::handleSwipeLeft,
-            onSwipeRight = viewModel::handleSwipeRight,
-            onSwipeDown = viewModel::handleSwipeDown,
+            onSwipeLeft = onSwipeLeft,
+            onSwipeRight = onSwipeRight,
+            onSwipeDown = onSwipeDown,
+            exitingCards = exitingCards,
+            onCardSizeChanged = onCardSizeChanged,
+            onExitingCardFinished = onExitingCardFinished,
             onLongPress = viewModel::showMediaItemMenu,
             hideFilename = uiState.hideFilename,
             invertSwipe = invertSwipe,
@@ -644,10 +916,10 @@ private fun SwiperSpongeColumn(
         )
         SpongeActionBar(
             hasPendingChanges = uiState.pendingChanges.isNotEmpty(),
-            onDelete = viewModel::decideDelete,
+            onDelete = onDeleteButton,
             onUndo = viewModel::revertLastChange,
-            onSkip = viewModel::handleSkip,
-            onKeep = viewModel::decideKeep,
+            onSkip = onSkipButton,
+            onKeep = onKeepButton,
             onProceed = viewModel::showSummarySheet
         )
     }
@@ -697,13 +969,13 @@ private fun spongeThumbnailStatuses(
 private fun SpongeThumbnailStrip(
     items: List<MediaItem>,
     currentIndex: Int,
+    totalCount: Int,
     pendingChanges: List<PendingChange>,
     skippedMediaIds: Set<String>,
     imageLoader: ImageLoader,
     onJumpToIndex: (Int) -> Unit
 ) {
     if (items.isEmpty()) return
-    val context = LocalContext.current
     val density = LocalDensity.current
     val reduceMotion = rememberReduceMotion()
     val statuses = remember(pendingChanges, skippedMediaIds) {
@@ -725,6 +997,10 @@ private fun SpongeThumbnailStrip(
             listState.animateScrollToItem(target, scrollOffset = -centerOffset)
         }
     }
+    // Virtualised: LazyRow composes only the visible window (plus a small
+    // prefetch), so a month with thousands of items costs a handful of
+    // thumbnails. Keys are index+id: stable when pages append, and unique
+    // even if the same path somehow appears twice.
     LazyRow(
         state = listState,
         modifier = Modifier.fillMaxWidth(),
@@ -733,125 +1009,163 @@ private fun SpongeThumbnailStrip(
     ) {
         itemsIndexed(
             items = items,
-            key = { index, item -> "$index:${item.id}" }
+            key = { index, item -> "$index:${item.id}" },
+            contentType = { _, item -> item.isVideo }
         ) { index, item ->
-            val isCurrent = index == currentIndex
-            val status = statuses[item.id]
-            val statusText = stringResource(
-                when (status) {
-                    SpongeThumbnailStatus.DELETE -> R.string.swiper_status_delete
-                    SpongeThumbnailStatus.KEEP -> R.string.swiper_status_keep
-                    SpongeThumbnailStatus.SKIP -> R.string.swiper_status_skip
-                    SpongeThumbnailStatus.MOVE -> R.string.swiper_status_move
-                    SpongeThumbnailStatus.SCREENSHOT -> R.string.swiper_status_screenshot
-                    null -> R.string.swiper_status_undecided
-                }
+            // Extracted composable with value parameters: advancing the
+            // session recomposes only the thumbnails whose current/status
+            // actually changed, not the whole visible window.
+            SpongeThumbnail(
+                item = item,
+                index = index,
+                totalCount = totalCount,
+                isCurrent = index == currentIndex,
+                status = statuses[item.id],
+                imageLoader = imageLoader,
+                onJumpToIndex = onJumpToIndex
             )
-            val thumbnailDescription = stringResource(
-                if (isCurrent) {
-                    R.string.swiper_thumbnail_current_description
+        }
+    }
+}
+
+@Composable
+private fun SpongeThumbnail(
+    item: MediaItem,
+    index: Int,
+    totalCount: Int,
+    isCurrent: Boolean,
+    status: SpongeThumbnailStatus?,
+    imageLoader: ImageLoader,
+    onJumpToIndex: (Int) -> Unit
+) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val statusText = stringResource(
+        when (status) {
+            SpongeThumbnailStatus.DELETE -> R.string.swiper_status_delete
+            SpongeThumbnailStatus.KEEP -> R.string.swiper_status_keep
+            SpongeThumbnailStatus.SKIP -> R.string.swiper_status_skip
+            SpongeThumbnailStatus.MOVE -> R.string.swiper_status_move
+            SpongeThumbnailStatus.SCREENSHOT -> R.string.swiper_status_screenshot
+            null -> R.string.swiper_status_undecided
+        }
+    )
+    val thumbnailDescription = stringResource(
+        if (isCurrent) {
+            R.string.swiper_thumbnail_current_description
+        } else {
+            R.string.swiper_thumbnail_description
+        },
+        index + 1,
+        totalCount,
+        item.displayName,
+        statusText
+    )
+    val thumbnailShape = RoundedCornerShape(8.dp)
+    Box(
+        modifier = Modifier
+            // 56dp cell: above the 48dp minimum touch target.
+            .size(56.dp)
+            .clip(thumbnailShape)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(
+                width = if (isCurrent) 3.dp else 1.dp,
+                color = if (isCurrent) {
+                    MaterialTheme.colorScheme.primary
                 } else {
-                    R.string.swiper_thumbnail_description
+                    MaterialTheme.colorScheme.outlineVariant
                 },
-                index + 1,
-                items.size,
-                item.displayName,
-                statusText
+                shape = thumbnailShape
             )
-            val thumbnailShape = RoundedCornerShape(8.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = thumbnailDescription
+                selected = isCurrent
+                role = Role.Button
+            }
+            .clickable(role = Role.Button) { onJumpToIndex(index) }
+    ) {
+        // Explicit pixel size: without it Coil may decode at the
+        // source resolution for a 56dp cell. No crossfade in the
+        // strip: dozens of simultaneous fades cost frames and the
+        // badge/border already communicates state changes.
+        val thumbnailPx = with(density) { 56.dp.roundToPx() }
+        val request = remember(item.uri, context, thumbnailPx) {
+            ImageRequest.Builder(context)
+                .data(item.uri)
+                .size(thumbnailPx, thumbnailPx)
+                .crossfade(false)
+                .build()
+        }
+        AsyncImage(
+            model = request,
+            imageLoader = imageLoader,
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop
+        )
+        if (isCurrent) {
             Box(
                 modifier = Modifier
-                    .size(56.dp)
-                    .clip(thumbnailShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .fillMaxSize()
+                    .padding(3.dp)
                     .border(
-                        width = if (isCurrent) 3.dp else 1.dp,
-                        color = if (isCurrent) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.outlineVariant
-                        },
-                        shape = thumbnailShape
+                        1.dp,
+                        MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.55f),
+                        RoundedCornerShape(5.dp)
                     )
-                    .semantics(mergeDescendants = true) {
-                        contentDescription = thumbnailDescription
-                        selected = isCurrent
-                        role = Role.Button
-                    }
-                    .clickable(role = Role.Button) { onJumpToIndex(index) }
-            ) {
-                // Explicit pixel size: without it Coil may decode at the
-                // source resolution for a 56dp cell. No crossfade in the
-                // strip: dozens of simultaneous fades cost frames and the
-                // badge/border already communicates state changes.
-                val thumbnailPx = with(density) { 56.dp.roundToPx() }
-                val request = remember(item.uri, context, thumbnailPx) {
-                    ImageRequest.Builder(context)
-                        .data(item.uri)
-                        .size(thumbnailPx, thumbnailPx)
-                        .crossfade(false)
-                        .build()
-                }
-                AsyncImage(
-                    model = request,
-                    imageLoader = imageLoader,
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
+            )
+        }
+        if (status == SpongeThumbnailStatus.DELETE) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.35f))
+            )
+        }
+        if (status != null) {
+            val (badgeIcon, badgeColor, badgeContentColor) = when (status) {
+                SpongeThumbnailStatus.DELETE -> Triple(
+                    AppIcons.Filled.Delete,
+                    MaterialTheme.colorScheme.error,
+                    MaterialTheme.colorScheme.onError
                 )
-                if (status == SpongeThumbnailStatus.DELETE) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.35f))
-                    )
-                }
-                if (status != null) {
-                    val (badgeIcon, badgeColor, badgeContentColor) = when (status) {
-                        SpongeThumbnailStatus.DELETE -> Triple(
-                            AppIcons.Filled.Delete,
-                            MaterialTheme.colorScheme.error,
-                            MaterialTheme.colorScheme.onError
-                        )
-                        SpongeThumbnailStatus.KEEP -> Triple(
-                            AppIcons.Filled.Check,
-                            MaterialTheme.colorScheme.primary,
-                            MaterialTheme.colorScheme.onPrimary
-                        )
-                        SpongeThumbnailStatus.SKIP -> Triple(
-                            AppIcons.AutoMirrored.Filled.ArrowForwardIos,
-                            MaterialTheme.colorScheme.secondaryContainer,
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                        SpongeThumbnailStatus.MOVE -> Triple(
-                            AppIcons.AutoMirrored.Filled.DriveFileMove,
-                            MaterialTheme.colorScheme.tertiary,
-                            MaterialTheme.colorScheme.onTertiary
-                        )
-                        SpongeThumbnailStatus.SCREENSHOT -> Triple(
-                            AppIcons.Filled.Image,
-                            MaterialTheme.colorScheme.secondary,
-                            MaterialTheme.colorScheme.onSecondary
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(2.dp)
-                            .size(20.dp)
-                            .clip(CircleShape)
-                            .background(badgeColor)
-                            .border(1.dp, MaterialTheme.colorScheme.surface, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = badgeIcon,
-                            contentDescription = null,
-                            modifier = Modifier.size(12.dp),
-                            tint = badgeContentColor
-                        )
-                    }
-                }
+                SpongeThumbnailStatus.KEEP -> Triple(
+                    AppIcons.Filled.Check,
+                    MaterialTheme.colorScheme.primary,
+                    MaterialTheme.colorScheme.onPrimary
+                )
+                SpongeThumbnailStatus.SKIP -> Triple(
+                    AppIcons.AutoMirrored.Filled.ArrowForwardIos,
+                    MaterialTheme.colorScheme.secondaryContainer,
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                )
+                SpongeThumbnailStatus.MOVE -> Triple(
+                    AppIcons.AutoMirrored.Filled.DriveFileMove,
+                    MaterialTheme.colorScheme.tertiary,
+                    MaterialTheme.colorScheme.onTertiary
+                )
+                SpongeThumbnailStatus.SCREENSHOT -> Triple(
+                    AppIcons.Filled.Image,
+                    MaterialTheme.colorScheme.secondary,
+                    MaterialTheme.colorScheme.onSecondary
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(2.dp)
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(badgeColor)
+                    .border(1.dp, MaterialTheme.colorScheme.surface, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = badgeIcon,
+                    contentDescription = null,
+                    modifier = Modifier.size(12.dp),
+                    tint = badgeContentColor
+                )
             }
         }
     }
@@ -904,26 +1218,42 @@ private fun SpongeInfoRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
             .semantics(mergeDescendants = true) {
                 contentDescription = infoDescription
             },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(
-            text = stringResource(R.string.swiper_info_size_format, sizeText, formatText),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = stringResource(R.string.swiper_position, position, total),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1
-        )
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.weight(1f, fill = false)
+        ) {
+            Text(
+                text = stringResource(R.string.swiper_info_size_format, sizeText, formatText),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+            )
+        }
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = MaterialTheme.colorScheme.surfaceContainerLow
+        ) {
+            Text(
+                text = stringResource(R.string.swiper_position, position, total),
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+            )
+        }
     }
 }
 
@@ -940,9 +1270,10 @@ private fun RowScope.SpongeActionButton(
     enabled: Boolean = true,
     onClick: () -> Unit
 ) {
+    val dominant = style != SpongeActionStyle.TONAL
     val modifier = Modifier
-        .weight(1f)
-        .heightIn(min = 64.dp)
+        .weight(if (dominant) 1.15f else 0.85f)
+        .heightIn(min = 68.dp)
         .semantics(mergeDescendants = true) {
             contentDescription = description
         }
@@ -979,6 +1310,10 @@ private fun RowScope.SpongeActionButton(
             onClick = onClick,
             modifier = modifier,
             enabled = enabled,
+            colors = ButtonDefaults.filledTonalButtonColors(
+                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+            ),
             contentPadding = contentPadding
         ) { content() }
         SpongeActionStyle.PRIMARY -> Button(
@@ -1052,7 +1387,17 @@ private fun SpongeActionBar(
                         stateDescription = proceedNoChanges
                     }
                 },
-            enabled = hasPendingChanges
+            enabled = hasPendingChanges,
+            colors = ButtonDefaults.buttonColors(
+                disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+            ),
+            border = BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.outlineVariant.copy(
+                    alpha = if (hasPendingChanges) 0f else 0.5f
+                )
+            )
         ) {
             Icon(
                 imageVector = AppIcons.Filled.Preview,
@@ -1077,9 +1422,12 @@ private fun MainContent(
     exoPlayer: ExoPlayer,
     imageLoader: ImageLoader,
     gifImageLoader: ImageLoader,
-    onSwipeLeft: () -> Unit,
-    onSwipeRight: () -> Unit,
-    onSwipeDown: () -> Unit,
+    onSwipeLeft: (Offset, Offset) -> Unit,
+    onSwipeRight: (Offset, Offset) -> Unit,
+    onSwipeDown: (Offset, Offset) -> Unit,
+    exitingCards: List<ExitingCard>,
+    onCardSizeChanged: (IntSize) -> Unit,
+    onExitingCardFinished: (Long) -> Unit,
     onLongPress: (offset: DpOffset) -> Unit,
     hideFilename: Boolean,
     invertSwipe: Boolean,
@@ -1099,31 +1447,255 @@ private fun MainContent(
         if (folderNameLayout == FolderNameLayout.ABOVE) {
             FolderNameHeader(currentItem.bucketName)
         }
-        // Keying the MediaItemCard forces a full recomposition when the item ID changes,
-        // preventing stale UI issues (e.g., image not updating after skip during swiping).
-        key(currentItem.id) {
-            MediaItemCard(
-                item = currentItem,
-                exoPlayer = exoPlayer,
-                imageLoader = imageLoader,
-                gifImageLoader = gifImageLoader,
-                onSwipeLeft = onSwipeLeft,
-                onSwipeRight = onSwipeRight,
-                onSwipeDown = onSwipeDown,
-                onLongPress = onLongPress,
-                modifier = Modifier.weight(1f),
-                hideFilename = hideFilename,
-                invertSwipe = invertSwipe,
-                sensitivity = sensitivity,
-                swipeDownAction = swipeDownAction,
-                videoPlaybackSpeed = videoPlaybackSpeed,
-                onSetVideoPlaybackSpeed = onSetVideoPlaybackSpeed,
-                isVideoMuted = isVideoMuted,
-                onToggleMute = onToggleMute,
-                onTap = onTap,
-                isPendingConversion = isPendingConversion,
-                screenshotDeletesVideo = screenshotDeletesVideo,
-                fullScreenSwipe = fullScreenSwipe
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                // Ghosts fly out of the card area only; clipping keeps
+                // them off the thumbnail strip and the action bar.
+                .clipToBounds()
+        ) {
+            // Keying the MediaItemCard forces a full recomposition when the item ID changes,
+            // preventing stale UI issues (e.g., image not updating after skip during swiping).
+            key(currentItem.id) {
+                MediaItemCard(
+                    item = currentItem,
+                    exoPlayer = exoPlayer,
+                    imageLoader = imageLoader,
+                    gifImageLoader = gifImageLoader,
+                    onSwipeLeft = onSwipeLeft,
+                    onSwipeRight = onSwipeRight,
+                    onSwipeDown = onSwipeDown,
+                    onLongPress = onLongPress,
+                    onCardSizeChanged = onCardSizeChanged,
+                    modifier = Modifier.fillMaxSize(),
+                    hideFilename = hideFilename,
+                    invertSwipe = invertSwipe,
+                    sensitivity = sensitivity,
+                    swipeDownAction = swipeDownAction,
+                    videoPlaybackSpeed = videoPlaybackSpeed,
+                    onSetVideoPlaybackSpeed = onSetVideoPlaybackSpeed,
+                    isVideoMuted = isVideoMuted,
+                    onToggleMute = onToggleMute,
+                    onTap = onTap,
+                    isPendingConversion = isPendingConversion,
+                    screenshotDeletesVideo = screenshotDeletesVideo,
+                    fullScreenSwipe = fullScreenSwipe
+                )
+            }
+            // Decided cards springing out above the (already live) next
+            // card. Ghosts carry no pointer input and no semantics, so
+            // touches and TalkBack go straight to the current card even
+            // while an exit is still on screen.
+            exitingCards.forEach { exiting ->
+                key(exiting.token) {
+                    ExitingCardGhost(
+                        exiting = exiting,
+                        imageLoader = imageLoader,
+                        gifImageLoader = gifImageLoader,
+                        modifier = Modifier.align(Alignment.Center),
+                        onFinished = { onExitingCardFinished(exiting.token) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Semantic outcome of a card exit, independent of the physical side. */
+private enum class CardExitDecision { KEEP, DELETE, SKIP }
+
+/**
+ * A decided card on its way out. Purely visual: the decision was already
+ * registered synchronously when this was queued.
+ */
+private data class ExitingCard(
+    val token: Long,
+    val item: MediaItem,
+    val decision: CardExitDecision,
+    /** Unit vector of the exit: (-1,0), (1,0) or (0,1). */
+    val direction: Offset,
+    /** Card offset at release (Zero for button decisions). */
+    val from: Offset,
+    /** Release velocity in px/s (Zero for button decisions). */
+    val velocity: Offset,
+    /** Size of the decided card, captured when the exit was queued. */
+    val cardSizePx: IntSize
+)
+
+/** Theme colours for a decision, shared by drag badge and exit ghost. */
+private fun decisionColors(
+    decision: CardExitDecision,
+    colorScheme: ColorScheme
+): Pair<Color, Color> = when (decision) {
+    // Same mapping as the thumbnail-strip badges: keep = primary,
+    // delete = error, skip = secondaryContainer. No pure Green/Red.
+    CardExitDecision.KEEP -> colorScheme.primary to colorScheme.onPrimary
+    CardExitDecision.DELETE -> colorScheme.error to colorScheme.onError
+    CardExitDecision.SKIP ->
+        colorScheme.secondaryContainer to colorScheme.onSecondaryContainer
+}
+
+@Composable
+private fun decisionLabel(decision: CardExitDecision): String = stringResource(
+    when (decision) {
+        CardExitDecision.KEEP -> R.string.swiper_action_keep
+        CardExitDecision.DELETE -> R.string.swiper_action_delete
+        CardExitDecision.SKIP -> R.string.swiper_action_skip
+    }
+)
+
+@Composable
+private fun decisionIcon(decision: CardExitDecision): ImageVector = when (decision) {
+    CardExitDecision.KEEP -> AppIcons.Filled.Check
+    CardExitDecision.DELETE -> AppIcons.Filled.Delete
+    CardExitDecision.SKIP -> AppIcons.AutoMirrored.Filled.ArrowForwardIos
+}
+
+/** Pill badge naming the pending decision (Keep / Delete / Skip). */
+@Composable
+private fun DecisionBadge(
+    decision: CardExitDecision,
+    modifier: Modifier = Modifier
+) {
+    val (containerColor, contentColor) = decisionColors(decision, MaterialTheme.colorScheme)
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(50),
+        color = containerColor,
+        contentColor = contentColor,
+        shadowElevation = 4.dp
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = decisionIcon(decision),
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = decisionLabel(decision),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExitingCardGhost(
+    exiting: ExitingCard,
+    imageLoader: ImageLoader,
+    gifImageLoader: ImageLoader,
+    modifier: Modifier = Modifier,
+    onFinished: () -> Unit
+) {
+    val density = LocalDensity.current
+    val cardSizePx = exiting.cardSizePx
+    val offset = remember(exiting.token) {
+        Animatable(exiting.from, Offset.VectorConverter)
+    }
+    var containerSizePx by remember { mutableStateOf(IntSize.Zero) }
+    // The ghost is centred in the card area; measure that area through a
+    // full-size spacer behind it so the exit target clears the edge.
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { containerSizePx = it.size }
+        )
+        LaunchedEffect(exiting.token, containerSizePx) {
+            if (containerSizePx == IntSize.Zero) return@LaunchedEffect
+            val target = Offset(
+                x = exiting.direction.x *
+                    (containerSizePx.width / 2f + cardSizePx.width / 2f + 48f),
+                y = exiting.direction.y *
+                    (containerSizePx.height / 2f + cardSizePx.height / 2f + 48f)
+            )
+            // Spring out with the release velocity (capped so a fling
+            // cannot make the card teleport), keeping the drag direction.
+            val initialVelocity = Offset(
+                x = exiting.velocity.x.coerceIn(-3000f, 3000f),
+                y = exiting.velocity.y.coerceIn(-3000f, 3000f)
+            )
+            offset.animateTo(
+                targetValue = target,
+                animationSpec = spring(
+                    dampingRatio = 0.85f,
+                    stiffness = Spring.StiffnessMediumLow
+                ),
+                initialVelocity = initialVelocity
+            )
+            onFinished()
+        }
+        val (decisionColor, _) = decisionColors(exiting.decision, MaterialTheme.colorScheme)
+        val cardWidthDp = with(density) { cardSizePx.width.toDp() }
+        val cardHeightDp = with(density) { cardSizePx.height.toDp() }
+        Box(
+            modifier = modifier
+                .then(
+                    if (cardSizePx.width > 0 && cardSizePx.height > 0) {
+                        Modifier.size(cardWidthDp, cardHeightDp)
+                    } else {
+                        Modifier.fillMaxSize().padding(8.dp)
+                    }
+                )
+                .graphicsLayer {
+                    translationX = offset.value.x
+                    translationY = offset.value.y
+                    rotationZ = (offset.value.x / 30f).coerceIn(-8f, 8f)
+                }
+                .clip(MaterialTheme.shapes.medium)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .border(
+                    1.dp,
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                    MaterialTheme.shapes.medium
+                )
+                .clearAndSetSemantics { }
+        ) {
+            val loader = if (exiting.item.mimeType == "image/gif") {
+                gifImageLoader
+            } else {
+                imageLoader
+            }
+            // Static image even for videos (Coil extracts a frame, as in
+            // the thumbnail strip): the ExoPlayer already belongs to the
+            // next card, so the ghost must not touch it.
+            val ghostContext = LocalContext.current
+            val ghostRequest = remember(exiting.item.uri, ghostContext, cardSizePx) {
+                ImageRequest.Builder(ghostContext)
+                    .data(exiting.item.uri)
+                    .apply {
+                        if (cardSizePx.width > 0 && cardSizePx.height > 0) {
+                            size(cardSizePx.width, cardSizePx.height)
+                        }
+                    }
+                    .crossfade(false)
+                    .build()
+            }
+            AsyncImage(
+                model = ghostRequest,
+                imageLoader = loader,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Fit,
+                alignment = Alignment.Center
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(decisionColor.copy(alpha = 0.18f))
+            )
+            DecisionBadge(
+                decision = exiting.decision,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 16.dp)
             )
         }
     }
@@ -1137,8 +1709,11 @@ private fun FolderNameHeader(folderName: String) {
     ) {
         Text(
             text = folderName,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-            modifier = Modifier.padding(12.dp),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             textAlign = TextAlign.Center
         )
     }
@@ -1440,7 +2015,7 @@ private fun BottomFolderBar(
         }
 
         val isAmoled = currentTheme == AppTheme.AMOLED
-        val barColor = if (isAmoled) Color.Black else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
+        val barColor = if (isAmoled) Color.Black else MaterialTheme.colorScheme.surfaceContainerLow
         val barElevation = if (isAmoled) 0.dp else 2.dp
 
         Surface(
@@ -1453,6 +2028,7 @@ private fun BottomFolderBar(
                     .animateContentSize()
                     .windowInsetsPadding(WindowInsets.navigationBars)
             ) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 if (folderName != null) {
                     FolderNameHeader(folderName)
                 }
@@ -1712,11 +2288,12 @@ private fun MediaItemCard(
     exoPlayer: ExoPlayer,
     imageLoader: ImageLoader,
     gifImageLoader: ImageLoader,
-    onSwipeLeft: () -> Unit,
-    onSwipeRight: () -> Unit,
-    onSwipeDown: () -> Unit,
+    onSwipeLeft: (Offset, Offset) -> Unit,
+    onSwipeRight: (Offset, Offset) -> Unit,
+    onSwipeDown: (Offset, Offset) -> Unit,
     onLongPress: (offset: DpOffset) -> Unit,
     onTap: (MediaItem) -> Unit,
+    onCardSizeChanged: (IntSize) -> Unit,
     modifier: Modifier = Modifier,
     hideFilename: Boolean = false,
     invertSwipe: Boolean = false,
@@ -1730,11 +2307,45 @@ private fun MediaItemCard(
     screenshotDeletesVideo: Boolean,
     fullScreenSwipe: Boolean
 ) {
-    var swipeOffsetX by remember { mutableFloatStateOf(0f) }
-    var swipeOffsetY by remember { mutableFloatStateOf(0f) }
     val density = LocalDensity.current
+    val reduceMotion = rememberReduceMotion()
+    val scope = rememberCoroutineScope()
     var scale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
+
+    // 1:1 drag: the offset is snapped to the finger on every move, with
+    // no tween chasing it (the old 150ms tween made the card lag behind
+    // the finger like elastic). Springs are only for release: elastic
+    // return below threshold, and the exit ghost above it.
+    // Drag position is plain snapshot state written synchronously on
+    // every pointer move (no coroutine per event) and read only in
+    // graphicsLayer/draw/derivedStateOf, so dragging never recomposes
+    // the card. The Animatable exists only for the spring-back after
+    // release; it is synced to the drag position at that point.
+    val dragOffsetState = remember { mutableStateOf(Offset.Zero) }
+    val springOffset = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+    var isSpringingBack by remember { mutableStateOf(false) }
+    var returnJob by remember { mutableStateOf<Job?>(null) }
+
+    fun displayOffset(): Offset =
+        if (isSpringingBack) springOffset.value else dragOffsetState.value
+
+    // Light entrance for the next card (scale/fade), skipped entirely
+    // under reduce-motion.
+    val entrance = remember { Animatable(if (reduceMotion) 1f else 0f) }
+    LaunchedEffect(item.id) {
+        scale = 1f
+        panOffset = Offset.Zero
+        if (!reduceMotion && entrance.value < 1f) {
+            entrance.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.9f,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+    }
 
     val swipeThreshold = when (sensitivity) {
         SwipeSensitivity.LOW -> with(density) { 60.dp.toPx() }
@@ -1744,28 +2355,121 @@ private fun MediaItemCard(
     // Make swipe down slightly easier to trigger than horizontal swipes
     val swipeDownThreshold = swipeThreshold * 0.8f
 
-    val rotation = (swipeOffsetX / 30).coerceIn(-6f, 6f)
-    val reduceMotion = rememberReduceMotion()
-    val animatedOffsetX by animateFloatAsState(targetValue = swipeOffsetX, label = "offsetX", animationSpec = if (reduceMotion) snap() else tween(durationMillis = 150))
-    val animatedOffsetY by animateFloatAsState(targetValue = swipeOffsetY, label = "offsetY", animationSpec = if (reduceMotion) snap() else tween(durationMillis = 150))
-    val animatedScale by animateFloatAsState(targetValue = scale, label = "scale")
-    val animatedPanOffset by animateOffsetAsState(targetValue = panOffset, label = "panOffset")
+    val animatedScale by animateFloatAsState(
+        targetValue = scale,
+        label = "scale",
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 150)
+    )
+    val animatedPanOffset by animateOffsetAsState(
+        targetValue = panOffset,
+        label = "panOffset",
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 150)
+    )
 
-    val leftBorderAlpha = if (swipeOffsetX < 0) (abs(swipeOffsetX) / swipeThreshold).coerceIn(0f, 1f) else 0f
-    val rightBorderAlpha = if (swipeOffsetX > 0) (swipeOffsetX / swipeThreshold).coerceIn(0f, 1f) else 0f
     // Colori derivati dalla stessa SwipeMapping che decide l'azione:
-    // affordance e comportamento non possono divergere.
+    // affordance e comportamento non possono divergere. Theme colours
+    // only (primary/error/...), never pure Green/Red.
     val leftDecision = SwipeMapping.swipeAction(SwipeDirection.LEFT, invertSwipe)
     val rightDecision = SwipeMapping.swipeAction(SwipeDirection.RIGHT, invertSwipe)
-    val leftColor = if (leftDecision == SwiperDecision.KEEP) Color.Green else Color.Red
-    val rightColor = if (rightDecision == SwiperDecision.KEEP) Color.Green else Color.Red
+    fun exitDecision(decision: SwiperDecision): CardExitDecision = when (decision) {
+        SwiperDecision.KEEP -> CardExitDecision.KEEP
+        SwiperDecision.DELETE -> CardExitDecision.DELETE
+    }
+    val leftExitDecision = exitDecision(leftDecision)
+    val rightExitDecision = exitDecision(rightDecision)
+    val colorScheme = MaterialTheme.colorScheme
+    val (keepColor, deleteColor, skipColor) = remember(colorScheme) {
+        Triple(
+            decisionColors(CardExitDecision.KEEP, colorScheme).first,
+            decisionColors(CardExitDecision.DELETE, colorScheme).first,
+            decisionColors(CardExitDecision.SKIP, colorScheme).first
+        )
+    }
+    fun colorFor(decision: CardExitDecision): Color = when (decision) {
+        CardExitDecision.KEEP -> keepColor
+        CardExitDecision.DELETE -> deleteColor
+        CardExitDecision.SKIP -> skipColor
+    }
+    val leftColor = colorFor(leftExitDecision)
+    val rightColor = colorFor(rightExitDecision)
+    // Swipe-down feedback: tertiary for move-to-edit (matching the
+    // thumbnail move badge), secondaryContainer for skip/other actions.
+    val downFeedbackColor = if (swipeDownAction == SwipeDownAction.MOVE_TO_EDIT) {
+        colorScheme.tertiary
+    } else {
+        skipColor
+    }
+
+    fun horizontalProgress(offset: Offset): Float =
+        (abs(offset.x) / swipeThreshold).coerceIn(0f, 1f)
+
+    fun downProgress(offset: Offset): Float =
+        if (swipeDownAction != SwipeDownAction.NONE) {
+            (offset.y / swipeDownThreshold).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+
+    // The badge names the decision the current drag would take if
+    // released past threshold; swipe-down only badges Skip, the one
+    // instant decision (share/open/move show gradient feedback only,
+    // so the badge never promises an outcome that has not happened).
+    fun decisionFor(offset: Offset): CardExitDecision? {
+        val horizontal = horizontalProgress(offset)
+        val down = downProgress(offset)
+        return when {
+            offset.x < 0f && horizontal >= down -> leftExitDecision
+            offset.x > 0f && horizontal >= down -> rightExitDecision
+            offset.y > 0f && swipeDownAction == SwipeDownAction.SKIP_ITEM ->
+                CardExitDecision.SKIP
+            else -> null
+        }
+    }
+
+    fun progressFor(decision: CardExitDecision, offset: Offset): Float =
+        if (decision == CardExitDecision.SKIP) downProgress(offset)
+        else horizontalProgress(offset)
+
+    // Derived, not read directly: composition only reruns when the
+    // decision itself flips, not on every drag offset change. The
+    // continuous feedback (translation, border, gradient, badge
+    // alpha/scale) reads the offset in graphicsLayer/draw instead.
+    val dragDecision by remember(
+        leftExitDecision, rightExitDecision, swipeDownAction,
+        swipeThreshold, swipeDownThreshold
+    ) {
+        derivedStateOf { decisionFor(displayOffset()) }
+    }
     var globalPosition by remember { mutableStateOf(Offset.Zero) }
 
-    LaunchedEffect(item.id) {
-        scale = 1f
-        panOffset = Offset.Zero
-        swipeOffsetX = 0f
-        swipeOffsetY = 0f
+    fun springBack(velocity: Offset) {
+        returnJob?.cancel()
+        if (reduceMotion) {
+            isSpringingBack = false
+            dragOffsetState.value = Offset.Zero
+            return
+        }
+        // Sync the Animatable to wherever the card currently is (drag
+        // release point, or mid-spring if re-triggered), then hand the
+        // display over to it until it settles.
+        val start = displayOffset()
+        returnJob = scope.launch {
+            springOffset.snapTo(start)
+            isSpringingBack = true
+            springOffset.animateTo(
+                targetValue = Offset.Zero,
+                animationSpec = spring(
+                    dampingRatio = 0.75f,
+                    stiffness = Spring.StiffnessMedium
+                ),
+                initialVelocity = Offset(
+                    x = velocity.x.coerceIn(-4000f, 4000f),
+                    y = velocity.y.coerceIn(-4000f, 4000f)
+                )
+            )
+            dragOffsetState.value = Offset.Zero
+            isSpringingBack = false
+        }
     }
 
     BoxWithConstraints(
@@ -1783,16 +2487,55 @@ private fun MediaItemCard(
         val widthByHeight = maxCardHeight * cardAspectRatio
         val heightByWidth = maxCardWidth / cardAspectRatio
         val (cardWidth, cardHeight) = if (widthByHeight <= maxCardWidth) widthByHeight to maxCardHeight else maxCardWidth to heightByWidth
+        val cardShape = MaterialTheme.shapes.medium
+        // Remembered request bounded to the card size: rebuilding it on
+        // every recomposition (and decoding at source resolution) was
+        // pure waste on the drag path.
+        val cardContext = LocalContext.current
+        val cardWidthPx = with(density) { cardWidth.roundToPx() }.coerceAtLeast(1)
+        val cardHeightPx = with(density) { cardHeight.roundToPx() }.coerceAtLeast(1)
+        val imageRequest = remember(item.uri, cardContext, cardWidthPx, cardHeightPx, reduceMotion) {
+            ImageRequest.Builder(cardContext)
+                .data(item.uri)
+                .size(cardWidthPx, cardHeightPx)
+                // Reduce-motion gated (N3), like entrance/ghost/spring.
+                .crossfade(!reduceMotion)
+                .build()
+        }
 
-        val gestureModifier = Modifier.pointerInput(item.id, swipeDownAction) {
+        // Card size via rememberUpdatedState, NOT pointerInput keys
+        // (R7): rotation/resize changed cardWidth/cardHeight, which
+        // cancelled the gesture detector mid-drag and left the card
+        // stuck translated with its decision badge showing. The size
+        // is only read for the pinch pan clamp, so the live value is
+        // exactly what the clamp wants. The finally resets the drag
+        // offset if the detector is cancelled for any other reason
+        // (key change, disposal) instead of leaving it offset.
+        val currentCardWidth by rememberUpdatedState(cardWidth)
+        val currentCardHeight by rememberUpdatedState(cardHeight)
+        val gestureModifier = Modifier.pointerInput(
+            item.id,
+            swipeDownAction,
+            invertSwipe,
+            sensitivity
+        ) {
+          try {
             forEachGesture {
                 coroutineScope {
                     awaitPointerEventScope {
                         var wasDragging = false
                         var wasTransforming = false
                         var longPressFired = false
-
+                        val velocityTracker = VelocityTracker()
                         val down = awaitFirstDown(requireUnconsumed = true)
+                        returnJob?.cancel()
+                        // Synchronous accumulator for the release
+                        // decision, seeded from the displayed offset at
+                        // touch-down (freezing any spring-back there).
+                        var dragAccum = displayOffset()
+                        dragOffsetState.value = dragAccum
+                        isSpringingBack = false
+                        velocityTracker.addPosition(down.uptimeMillis, down.position)
                         val longPressJob = launch {
                             delay(viewConfiguration.longPressTimeoutMillis)
                             longPressFired = true
@@ -1824,8 +2567,8 @@ private fun MediaItemCard(
                                 } else {
                                     scale = newScale.coerceIn(1f, 5f)
                                     if (scale > 1f) {
-                                        val xMax = (cardWidth.toPx() * (scale - 1)) / 2
-                                        val yMax = (cardHeight.toPx() * (scale - 1)) / 2
+                                        val xMax = (currentCardWidth.toPx() * (scale - 1)) / 2
+                                        val yMax = (currentCardHeight.toPx() * (scale - 1)) / 2
                                         panOffset = Offset(
                                             x = (panOffset.x + pan.x * scale).coerceIn(-xMax, xMax),
                                             y = (panOffset.y + pan.y * scale).coerceIn(-yMax, yMax)
@@ -1836,39 +2579,68 @@ private fun MediaItemCard(
                             } else if (!wasTransforming) {
                                 val change = event.changes.first()
                                 val dragAmount = change.positionChange()
+                                velocityTracker.addPosition(
+                                    change.uptimeMillis,
+                                    change.position
+                                )
 
                                 if (dragAmount.getDistance() > viewConfiguration.touchSlop) {
                                     longPressJob.cancel()
                                     wasDragging = true
                                     if (abs(dragAmount.x) > abs(dragAmount.y) && scale <= 1f) {
-                                        swipeOffsetX += dragAmount.x
+                                        dragAccum = Offset(
+                                            x = dragAccum.x + dragAmount.x,
+                                            y = dragAccum.y
+                                        )
                                     } else if (abs(dragAmount.y) > abs(dragAmount.x) && scale <= 1f) {
                                         if (swipeDownAction != SwipeDownAction.NONE) {
                                             // Prevent dragging card upwards
-                                            swipeOffsetY = (swipeOffsetY + dragAmount.y).coerceAtLeast(0f)
+                                            dragAccum = Offset(
+                                                x = dragAccum.x,
+                                                y = (dragAccum.y + dragAmount.y)
+                                                    .coerceAtLeast(0f)
+                                            )
                                         }
                                     }
+                                    // Synchronous state write: the card
+                                    // follows the finger this frame, with
+                                    // no coroutine allocated per event.
+                                    dragOffsetState.value = dragAccum
                                     change.consume()
                                 }
                             }
                         } while (anyPressed)
 
                         longPressJob.cancel()
+                        val releaseVelocity = velocityTracker.calculateVelocity()
+                            .let { Offset(it.x, it.y) }
 
                         if (wasDragging) {
                             when {
-                                swipeOffsetX < -swipeThreshold -> onSwipeLeft()
-                                swipeOffsetX > swipeThreshold -> onSwipeRight()
-                                swipeOffsetY > swipeDownThreshold -> {
-                                    onSwipeDown()
-                                    swipeOffsetY = 0f
+                                dragAccum.x < -swipeThreshold -> {
+                                    onSwipeLeft(dragAccum, releaseVelocity)
+                                    // If the ViewModel advanced, this card
+                                    // instance is disposed (key change) and
+                                    // the ghost carries the exit; if it
+                                    // rejected the decision (e.g. applying
+                                    // changes), spring back instead of
+                                    // leaving the card stuck offset.
+                                    springBack(releaseVelocity)
                                 }
-                                else -> {
-                                    swipeOffsetX = 0f
-                                    swipeOffsetY = 0f
+                                dragAccum.x > swipeThreshold -> {
+                                    onSwipeRight(dragAccum, releaseVelocity)
+                                    springBack(releaseVelocity)
                                 }
+                                dragAccum.y > swipeDownThreshold -> {
+                                    onSwipeDown(dragAccum, releaseVelocity)
+                                    springBack(releaseVelocity)
+                                }
+                                else -> springBack(releaseVelocity)
                             }
                         } else if (!wasTransforming && !longPressFired) {
+                            if (dragAccum != Offset.Zero) {
+                                springBack(releaseVelocity)
+                            }
                             if (scale > 1f) {
                                 scale = 1f
                                 panOffset = Offset.Zero
@@ -1879,6 +2651,10 @@ private fun MediaItemCard(
                     }
                 }
             }
+          } finally {
+            dragOffsetState.value = Offset.Zero
+            isSpringingBack = false
+          }
         }
 
         // Non-gesture alternative for TalkBack / switch access: the same
@@ -1893,10 +2669,10 @@ private fun MediaItemCard(
                 .semantics {
                     contentDescription = item.displayName
                     customActions = buildList {
-                        add(CustomAccessibilityAction(if (leftDecision == SwiperDecision.KEEP) keepLabel else deleteLabel) { onSwipeLeft(); true })
-                        add(CustomAccessibilityAction(if (rightDecision == SwiperDecision.KEEP) keepLabel else deleteLabel) { onSwipeRight(); true })
+                        add(CustomAccessibilityAction(if (leftDecision == SwiperDecision.KEEP) keepLabel else deleteLabel) { onSwipeLeft(Offset.Zero, Offset.Zero); true })
+                        add(CustomAccessibilityAction(if (rightDecision == SwiperDecision.KEEP) keepLabel else deleteLabel) { onSwipeRight(Offset.Zero, Offset.Zero); true })
                         if (swipeDownAction != SwipeDownAction.NONE) {
-                            add(CustomAccessibilityAction(swipeDownLabel) { onSwipeDown(); true })
+                            add(CustomAccessibilityAction(swipeDownLabel) { onSwipeDown(Offset.Zero, Offset.Zero); true })
                         }
                     }
                 }
@@ -1909,20 +2685,62 @@ private fun MediaItemCard(
                     .align(Alignment.Center)
                     .onGloballyPositioned {
                         globalPosition = it.localToWindow(Offset.Zero)
+                        onCardSizeChanged(it.size)
                     }
                     .then(if (!fullScreenSwipe) gestureModifier else Modifier)
                     .graphicsLayer {
-                        translationX = if (animatedScale > 1f) animatedPanOffset.x else animatedOffsetX
-                        translationY = if (animatedScale > 1f) animatedPanOffset.y else animatedOffsetY
-                        scaleX = animatedScale
-                        scaleY = animatedScale
-                        rotationZ = if (animatedScale > 1f) 0f else rotation
+                        // Offset read in the layer phase: dragging moves
+                        // the layer without recomposing the card.
+                        val offset = displayOffset()
+                        val entranceScale = 0.96f + 0.04f * entrance.value
+                        translationX = if (animatedScale > 1f) animatedPanOffset.x else offset.x
+                        translationY = if (animatedScale > 1f) animatedPanOffset.y else offset.y
+                        scaleX = animatedScale * entranceScale
+                        scaleY = animatedScale * entranceScale
+                        alpha = 0.7f + 0.3f * entrance.value
+                        rotationZ = if (animatedScale > 1f) {
+                            0f
+                        } else {
+                            (offset.x / 30f).coerceIn(-6f, 6f)
+                        }
                         clip = false
+                    }
+                    // Decision border drawn (not composed) from the
+                    // offset: width/alpha track the drag in the draw
+                    // phase. Stroke inset by half its width so it sits
+                    // inside the card bounds, like Modifier.border.
+                    .drawWithContent {
+                        drawContent()
+                        val decision = dragDecision
+                        if (decision != null) {
+                            val progress = progressFor(decision, displayOffset())
+                            if (progress > 0f) {
+                                val widthPx = (1f + 2f * progress).dp.toPx()
+                                val outline = cardShape.createOutline(
+                                    Size(size.width - widthPx, size.height - widthPx),
+                                    layoutDirection,
+                                    this
+                                )
+                                withTransform({
+                                    translate(widthPx / 2f, widthPx / 2f)
+                                }) {
+                                    drawOutline(
+                                        outline = outline,
+                                        color = colorFor(decision).copy(alpha = progress),
+                                        style = Stroke(width = widthPx)
+                                    )
+                                }
+                            }
+                        }
                     },
             ) {
                 Card(modifier = Modifier
                     .fillMaxSize()
-                    .align(Alignment.Center), shape = MaterialTheme.shapes.medium, colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.2f))) {
+                    .align(Alignment.Center), shape = MaterialTheme.shapes.medium, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                    )) {
                     Box(modifier = Modifier
                         .fillMaxSize()
                         .background(Color.Transparent)
@@ -1935,7 +2753,7 @@ private fun MediaItemCard(
                         } else {
                             val loader = if (item.mimeType == "image/gif") gifImageLoader else imageLoader
                             AsyncImage(
-                                model = ImageRequest.Builder(LocalContext.current).data(item.uri).crossfade(true).build(),
+                                model = imageRequest,
                                 imageLoader = loader,
                                 contentDescription = item.displayName,
                                 modifier = Modifier.fillMaxSize(),
@@ -1943,16 +2761,24 @@ private fun MediaItemCard(
                                 alignment = Alignment.Center
                             )
                         }
-                        if (leftBorderAlpha > 0f) {
-                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                val intensity = (leftBorderAlpha * 0.7f).coerceAtMost(0.7f)
-                                drawRect(brush = Brush.radialGradient(0.0f to leftColor.copy(alpha = intensity), 0.15f to leftColor.copy(alpha = intensity * 0.2f), 1.0f to Color.Transparent, center = Offset(0f, size.height), radius = size.maxDimension * (1.0f + leftBorderAlpha)))
+                        // One canvas, offset read in the draw phase:
+                        // the gradients track the drag without
+                        // recomposing (or re-creating canvases) per move.
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val offset = displayOffset()
+                            val horizontal = horizontalProgress(offset)
+                            val down = downProgress(offset)
+                            if (offset.x < 0f && horizontal > 0f) {
+                                val intensity = (horizontal * 0.55f).coerceAtMost(0.55f)
+                                drawRect(brush = Brush.radialGradient(0.0f to leftColor.copy(alpha = intensity), 0.15f to leftColor.copy(alpha = intensity * 0.2f), 1.0f to Color.Transparent, center = Offset(0f, size.height), radius = size.maxDimension * (1.0f + horizontal)))
                             }
-                        }
-                        if (rightBorderAlpha > 0f) {
-                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                val intensity = (rightBorderAlpha * 0.6f).coerceAtMost(0.6f)
-                                drawRect(brush = Brush.radialGradient(0.0f to rightColor.copy(alpha = intensity), 0.15f to rightColor.copy(alpha = intensity * 0.2f), 1.0f to Color.Transparent, center = Offset(size.width, size.height), radius = size.maxDimension * (1.0f + rightBorderAlpha)))
+                            if (offset.x > 0f && horizontal > 0f) {
+                                val intensity = (horizontal * 0.55f).coerceAtMost(0.55f)
+                                drawRect(brush = Brush.radialGradient(0.0f to rightColor.copy(alpha = intensity), 0.15f to rightColor.copy(alpha = intensity * 0.2f), 1.0f to Color.Transparent, center = Offset(size.width, size.height), radius = size.maxDimension * (1.0f + horizontal)))
+                            }
+                            if (offset.y > 0f && down > 0f) {
+                                val intensity = (down * 0.55f).coerceAtMost(0.55f)
+                                drawRect(brush = Brush.radialGradient(0.0f to downFeedbackColor.copy(alpha = intensity), 0.15f to downFeedbackColor.copy(alpha = intensity * 0.2f), 1.0f to Color.Transparent, center = Offset(size.width / 2f, size.height), radius = size.maxDimension * (1.0f + down)))
                             }
                         }
                         Box(modifier = Modifier.fillMaxSize()) {
@@ -1971,11 +2797,15 @@ private fun MediaItemCard(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
                                             .padding(8.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                MaterialTheme.colorScheme.scrim.copy(alpha = 0.5f)
+                                            )
                                     ) {
                                         Icon(
                                             imageVector = if (isVideoMuted) AppIcons.AutoMirrored.Filled.VolumeOff else AppIcons.AutoMirrored.Filled.VolumeUp,
                                             contentDescription = muteDesc,
-                                            tint = Color.White
+                                            tint = MaterialTheme.colorScheme.inverseOnSurface
                                         )
                                     }
                                 }
@@ -1998,6 +2828,31 @@ private fun MediaItemCard(
                                 }
                             }
 
+                            val badgeDecision = dragDecision
+                            if (badgeDecision != null) {
+                                // Badge alpha/scale track the drag in the
+                                // layer phase (alpha 0 below the old 0.05
+                                // threshold), so the threshold is readable
+                                // before release without recomposing.
+                                DecisionBadge(
+                                    decision = badgeDecision,
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .padding(top = 16.dp)
+                                        .graphicsLayer {
+                                            val progress = progressFor(
+                                                badgeDecision, displayOffset()
+                                            )
+                                            alpha = ((progress - 0.05f) / 0.95f)
+                                                .coerceIn(0f, 1f)
+                                            val badgeScale = 0.8f + 0.25f * progress
+                                            scaleX = badgeScale
+                                            scaleY = badgeScale
+                                        }
+                                        .clearAndSetSemantics { }
+                                )
+                            }
+
                             Column(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
@@ -2014,11 +2869,15 @@ private fun MediaItemCard(
                                             }
                                             onSetVideoPlaybackSpeed(nextSpeed)
                                         },
-                                        colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
-                                        contentPadding = PaddingValues(4.dp),
+                                        colors = ButtonDefaults.textButtonColors(
+                                            containerColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.5f),
+                                            contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                         modifier = Modifier
                                             .align(Alignment.End)
                                             .padding(end = 8.dp)
+                                            .heightIn(min = 48.dp)
                                     ) {
                                         Text(
                                             "${videoPlaybackSpeed}x",
@@ -2030,15 +2889,21 @@ private fun MediaItemCard(
 
                                 if (!hideFilename) {
                                     Surface(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f)
+                                        modifier = Modifier
+                                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                                            .widthIn(max = 420.dp),
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                                        contentColor = MaterialTheme.colorScheme.onSurface
                                     ) {
                                         Text(
                                             text = item.displayName,
                                             style = MaterialTheme.typography.bodyMedium,
-                                            modifier = Modifier
-                                                .padding(8.dp)
-                                                .fillMaxWidth(),
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(
+                                                horizontal = 16.dp,
+                                                vertical = 7.dp
+                                            ),
                                             textAlign = TextAlign.Center,
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
@@ -2216,6 +3081,178 @@ private fun AlreadyOrganizedDialog(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(stringResource(R.string.close_app))
+        }
+    }
+}
+
+/**
+ * End-of-month screen for a month session: what was finished, how much
+ * of it was decided, and the three ways onward. Deliberately no folder
+ * or reset wording here; that belongs to the folder flow's
+ * [AlreadyOrganizedDialog].
+ */
+@Composable
+private fun MonthCompleteScreen(
+    month: YearMonth,
+    totalCount: Int,
+    decidedCount: Int,
+    skippedCount: Int,
+    filter: MediaTypeFilter,
+    onBackToMonths: () -> Unit,
+    onValidateMissing: suspend () -> Int,
+    onRedoMonth: () -> Unit,
+    onReviewSkipped: () -> Unit
+) {
+    val monthLabel = rememberMonthYearLabel(month)
+    // Sorting is complete with no pending left, so any item neither
+    // decided nor skipped was dropped as missing at apply/refresh
+    // validation (ghost MediaStore row). Validate once via the
+    // ViewModel (RR2: only that unexplained gap may be marked
+    // missing — never items applied away in this session — and
+    // items that exist again are un-marked), so home and redo
+    // exclude true ghosts and the effective total is reported
+    // instead of a "completed" month stuck below its denominator.
+    // The validated count is the real gap count, not clamped to the
+    // gap, so a gap from another cause is not masked. With a gap,
+    // back/redo stay disabled until validation lands, so neither
+    // can leave before the ghosts are registered or resurrect them.
+    val missingGap = (totalCount - decidedCount - skippedCount).coerceAtLeast(0)
+    var missingValidated by remember(month, totalCount) { mutableIntStateOf(0) }
+    var missingCheckDone by remember(month, totalCount) {
+        mutableStateOf(missingGap == 0)
+    }
+    LaunchedEffect(month, totalCount, missingGap) {
+        // Runs even with no gap: items that exist again (remounted
+        // card) are un-marked here too, not only at the next rescan.
+        missingValidated = onValidateMissing()
+        missingCheckDone = true
+    }
+    val effectiveTotal = (totalCount - missingValidated).coerceAtLeast(0)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp)
+            .verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = AppIcons.Filled.CheckCircle,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(56.dp)
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+        Text(
+            // Filtered scope is declared in the title itself: finishing
+            // the images must not claim the whole month is done.
+            text = stringResource(
+                when (filter) {
+                    MediaTypeFilter.ALL -> R.string.month_complete_title
+                    MediaTypeFilter.IMAGES -> R.string.month_complete_title_images
+                    MediaTypeFilter.VIDEOS -> R.string.month_complete_title_videos
+                },
+                monthLabel
+            ),
+            style = MaterialTheme.typography.headlineSmall,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = stringResource(
+                R.string.month_complete_summary,
+                decidedCount.coerceIn(0, effectiveTotal),
+                effectiveTotal
+            ),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        if (skippedCount > 0) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = pluralStringResource(
+                    R.plurals.skipped_session_items_plurals,
+                    skippedCount,
+                    skippedCount
+                ),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        }
+        if (missingValidated > 0) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = pluralStringResource(
+                    R.plurals.month_complete_missing_items,
+                    missingValidated,
+                    missingValidated
+                ),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        }
+        Spacer(modifier = Modifier.height(32.dp))
+        Button(
+            onClick = onBackToMonths,
+            enabled = missingCheckDone,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .padding(vertical = 4.dp)
+        ) {
+            Icon(
+                imageVector = AppIcons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(stringResource(R.string.month_back_to_months))
+        }
+        if (skippedCount > 0) {
+            OutlinedButton(
+                onClick = onReviewSkipped,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .padding(vertical = 4.dp)
+            ) {
+                Icon(
+                    imageVector = AppIcons.AutoMirrored.Filled.Redo,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.month_review_skipped))
+            }
+        }
+        OutlinedButton(
+            onClick = onRedoMonth,
+            // Until missing validation lands, redo could resurrect
+            // ghost items into the restarted session.
+            enabled = missingCheckDone,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .padding(vertical = 4.dp)
+        ) {
+            Icon(
+                imageVector = AppIcons.Filled.Refresh,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                stringResource(
+                    when (filter) {
+                        MediaTypeFilter.ALL -> R.string.month_redo
+                        MediaTypeFilter.IMAGES -> R.string.month_redo_images
+                        MediaTypeFilter.VIDEOS -> R.string.month_redo_videos
+                    }
+                )
+            )
         }
     }
 }

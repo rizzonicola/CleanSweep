@@ -48,6 +48,8 @@ import com.cleansweep.data.repository.AddFolderFocusTarget
 import com.cleansweep.ui.components.AppDialog
 import com.cleansweep.ui.components.FolderSearchState
 import com.cleansweep.ui.theme.LocalAppTheme
+import com.cleansweep.ui.theme.WarningColorDark
+import com.cleansweep.ui.theme.WarningColorLight
 import com.cleansweep.ui.theme.isDark
 import java.io.File
 import kotlin.math.min
@@ -102,11 +104,10 @@ fun AddTargetFolderDialog(
     val newFolderNameFocusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
 
-    val warningColor = if (LocalAppTheme.current.isDark) {
-        Color(0xFFFFB86F) // Light Amber for Dark/AMOLED Theme
-    } else {
-        Color(0xFFC07600) // Dark Amber for Light Theme
-    }
+    // Dedicated warning amber (see ColorThemes): palette roles such as
+    // tertiary are teal/cyan/indigo in some themes and would lose the
+    // warning meaning.
+    val warningColor = if (LocalAppTheme.current.isDark) WarningColorDark else WarningColorLight
 
     // Initialize the "Add to Favorites" checkbox from settings
     LaunchedEffect(addFavoriteToTargetByDefault) {
@@ -312,7 +313,7 @@ fun AddTargetFolderDialog(
                             focusedLabelColor = warningColor,
                             cursorColor = warningColor,
                             focusedSupportingTextColor = warningColor,
-                            unfocusedSupportingTextColor = warningColor.copy(alpha = 0.7f),
+                            unfocusedSupportingTextColor = warningColor,
                             unfocusedContainerColor = Color.Transparent,
                             focusedContainerColor = Color.Transparent,
                         )
