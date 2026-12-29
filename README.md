@@ -8,7 +8,7 @@ mantenuto da [Nicola Rizzo](https://github.com/rizzonicola)
 sicurezza, stabilità, prestazioni e onestà dei testi, dopo un audit statico
 approfondito del codice originale e del progetto derivato Cleanify.
 
-> **Ultima release: [v1.0.6](https://github.com/rizzonicola/CleanSweep/releases/tag/v1.0.6)
+> **Ultima release: [v1.0.7](https://github.com/rizzonicola/CleanSweep/releases/tag/v1.0.7)
 > (29 dicembre 2026).** Build debug e 173 test unitari JVM verificati in
 > locale; mancano ancora test strumentati e prova completa su device.
 > Non usarla su una libreria foto reale senza un backup completo e

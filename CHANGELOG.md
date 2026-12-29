@@ -3,6 +3,14 @@
 Tutte le modifiche rilevanti di questo fork sono registrate qui.
 Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
+## [1.0.7] — 29 dicembre 2026
+
+I tasti volume fisici non sono più intercettati dall'app (versionCode 8):
+durante un video regolano il volume multimediale di sistema mostrando il
+pannello laterale Android, e Volume Su toglie anche il mute del player,
+che parte muto a ogni video. Nessuno slider nell'interfaccia: il livello
+è quello di sistema, l'icona resta mute/non-mute.
+
 ## [1.0.6] — 29 dicembre 2026
 
 Navigazione swiper strettamente sequenziale dalla posizione corrente
@@ -12,9 +20,7 @@ decise, senza saltare al punto più avanzato raggiunto prima. Solo a fine
 elenco si torna al primo elemento ancora da decidere; elementi già decisi o
 saltati restano tali finché non vengono esplicitamente ridecisi. Pulsante
 volume/mute e velocità video ora sempre leggibili sopra il video in ogni
-tema. I tasti volume fisici non sono più intercettati dall'app: regolano
-il volume multimediale di sistema mostrando il pannello laterale Android,
-e Volume Su toglie anche il mute del player.
+tema.
 
 ## [1.0.5] — 29 dicembre 2026
 
