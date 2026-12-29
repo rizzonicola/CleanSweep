@@ -288,7 +288,7 @@ class PreferencesRepository @Inject constructor(
     val previouslySelectedBucketsFlow: Flow<List<String>> = data
         .map { preferences ->
             val bucketString = preferences[PreferencesKeys.PREVIOUS_BUCKETS] ?: ""
-            if (bucketString.isEmpty()) emptyList() else bucketString.split(",")
+            StringSetCodec.decode(bucketString).toList()
         }
 
     val summaryViewModeFlow: Flow<SummaryViewMode> = data
@@ -373,11 +373,7 @@ class PreferencesRepository @Inject constructor(
         .map { preferences -> preferences[PreferencesKeys.SOURCE_FAVORITE_FOLDERS] ?: "" }
         .distinctUntilChanged()
         .map { favoritesString ->
-            if (favoritesString.isEmpty()) {
-                emptySet()
-            } else {
-                favoritesString.split(",").filter { it.isNotBlank() }.toSet()
-            }
+            StringSetCodec.decode(favoritesString)
         }
 
     val targetFavoriteFoldersFlow: Flow<Set<String>> = data
@@ -388,21 +384,13 @@ class PreferencesRepository @Inject constructor(
         .map { preferences -> preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS] ?: "" }
         .distinctUntilChanged()
         .map { favoritesString ->
-            if (favoritesString.isEmpty()) {
-                emptySet()
-            } else {
-                favoritesString.split(",").filter { it.isNotBlank() }.toSet()
-            }
+            StringSetCodec.decode(favoritesString)
         }
 
     val permanentlySortedFoldersFlow: Flow<Set<String>> = data
         .map { preferences ->
             val pathsString = preferences[PreferencesKeys.PERMANENTLY_SORTED_FOLDERS] ?: ""
-            if (pathsString.isEmpty()) {
-                emptySet()
-            } else {
-                pathsString.split(",").filter { it.isNotBlank() }.toSet()
-            }
+            StringSetCodec.decode(pathsString)
         }
 
     val hasRunDuplicateScanOnceFlow: Flow<Boolean> = data
@@ -548,13 +536,13 @@ class PreferencesRepository @Inject constructor(
     val duplicateScanIncludeListFlow: Flow<Set<String>> = data
         .map { preferences ->
             val listString = preferences[PreferencesKeys.DUPLICATE_SCAN_INCLUDE_LIST] ?: ""
-            if (listString.isEmpty()) emptySet() else listString.split(",").filter { it.isNotBlank() }.toSet()
+            StringSetCodec.decode(listString)
         }
 
     val duplicateScanExcludeListFlow: Flow<Set<String>> = data
         .map { preferences ->
             val listString = preferences[PreferencesKeys.DUPLICATE_SCAN_EXCLUDE_LIST] ?: ""
-            if (listString.isEmpty()) emptySet() else listString.split(",").filter { it.isNotBlank() }.toSet()
+            StringSetCodec.decode(listString)
         }
 
 
@@ -666,7 +654,8 @@ class PreferencesRepository @Inject constructor(
 
     suspend fun savePreviouslySelectedBuckets(bucketIds: List<String>) {
         context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.PREVIOUS_BUCKETS] = bucketIds.joinToString(",")
+            preferences[PreferencesKeys.PREVIOUS_BUCKETS] =
+                StringSetCodec.encode(bucketIds.toSet())
         }
     }
 
@@ -1021,11 +1010,11 @@ class PreferencesRepository @Inject constructor(
             val favoritesSet = if (currentFavorites.isEmpty()) {
                 setOf(folderPath)
             } else {
-                currentFavorites.split(",").filter { it.isNotBlank() }.toMutableSet().apply {
+                StringSetCodec.decode(currentFavorites).toMutableSet().apply {
                     add(folderPath)
                 }
             }
-            preferences[PreferencesKeys.SOURCE_FAVORITE_FOLDERS] = favoritesSet.joinToString(",")
+            preferences[PreferencesKeys.SOURCE_FAVORITE_FOLDERS] = StringSetCodec.encode(favoritesSet)
         }
     }
 
@@ -1035,11 +1024,11 @@ class PreferencesRepository @Inject constructor(
             val favoritesSet = if (currentFavorites.isEmpty()) {
                 setOf(folderPath)
             } else {
-                currentFavorites.split(",").filter { it.isNotBlank() }.toMutableSet().apply {
+                StringSetCodec.decode(currentFavorites).toMutableSet().apply {
                     add(folderPath)
                 }
             }
-            preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS] = favoritesSet.joinToString(",")
+            preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS] = StringSetCodec.encode(favoritesSet)
         }
     }
 
@@ -1050,11 +1039,11 @@ class PreferencesRepository @Inject constructor(
             val favoritesSet = if (currentFavorites.isEmpty()) {
                 folderPaths
             } else {
-                currentFavorites.split(",").filter { it.isNotBlank() }.toMutableSet().apply {
+                StringSetCodec.decode(currentFavorites).toMutableSet().apply {
                     addAll(folderPaths)
                 }
             }
-            preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS] = favoritesSet.joinToString(",")
+            preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS] = StringSetCodec.encode(favoritesSet)
         }
     }
 
@@ -1062,10 +1051,8 @@ class PreferencesRepository @Inject constructor(
         context.dataStore.edit { preferences ->
             val currentFavorites = preferences[PreferencesKeys.SOURCE_FAVORITE_FOLDERS] ?: ""
             if (currentFavorites.isNotEmpty()) {
-                val favoritesSet = currentFavorites.split(",")
-                    .filter { it.isNotBlank() && it != folderPath }
-                    .toSet()
-                preferences[PreferencesKeys.SOURCE_FAVORITE_FOLDERS] = favoritesSet.joinToString(",")
+                val favoritesSet = StringSetCodec.decode(currentFavorites) - folderPath
+                preferences[PreferencesKeys.SOURCE_FAVORITE_FOLDERS] = StringSetCodec.encode(favoritesSet)
             }
         }
     }
@@ -1074,10 +1061,8 @@ class PreferencesRepository @Inject constructor(
         context.dataStore.edit { preferences ->
             val currentFavorites = preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS] ?: ""
             if (currentFavorites.isNotEmpty()) {
-                val favoritesSet = currentFavorites.split(",")
-                    .filter { it.isNotBlank() && it != folderPath }
-                    .toSet()
-                preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS] = favoritesSet.joinToString(",")
+                val favoritesSet = StringSetCodec.decode(currentFavorites) - folderPath
+                preferences[PreferencesKeys.TARGET_FAVORITE_FOLDERS] = StringSetCodec.encode(favoritesSet)
             }
         }
     }
@@ -1200,14 +1185,18 @@ class PreferencesRepository @Inject constructor(
     suspend fun setDuplicateScanIncludeList(folders: Set<String>) {
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.DUPLICATE_SCAN_INCLUDE_LIST] =
-                folders.map { it.trim() }.filter { it.isNotEmpty() }.toSet().joinToString(",")
+                StringSetCodec.encode(
+                    folders.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+                )
         }
     }
 
     suspend fun setDuplicateScanExcludeList(folders: Set<String>) {
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.DUPLICATE_SCAN_EXCLUDE_LIST] =
-                folders.map { it.trim() }.filter { it.isNotEmpty() }.toSet().joinToString(",")
+                StringSetCodec.encode(
+                    folders.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+                )
         }
     }
 
@@ -1230,13 +1219,18 @@ class PreferencesRepository @Inject constructor(
             )
 
             keysToUpdate.forEach { key ->
-                val currentValue = preferences[key]
-                if (currentValue != null && currentValue.contains(oldPath)) {
-                    // Use a more robust replacement to avoid partial matches
-                    val pathSet = currentValue.split(',').map {
-                        if (it == oldPath) newPath else it
-                    }.toSet()
-                    preferences[key] = pathSet.joinToString(",")
+                val currentValue = preferences[key] ?: return@forEach
+                if (key == KEY_DEFAULT_ALBUM_PATH) {
+                    if (currentValue == oldPath) preferences[key] = newPath
+                } else {
+                    val decoded = StringSetCodec.decode(currentValue)
+                    if (oldPath in decoded) {
+                        preferences[key] = StringSetCodec.encode(
+                            decoded.map {
+                                if (it == oldPath) newPath else it
+                            }.toSet()
+                        )
+                    }
                 }
             }
         }
@@ -1245,9 +1239,10 @@ class PreferencesRepository @Inject constructor(
     suspend fun addPermanentlySortedFolder(folderPath: String) {
         context.dataStore.edit { preferences ->
             val current = preferences[PreferencesKeys.PERMANENTLY_SORTED_FOLDERS] ?: ""
-            val set = current.split(",").filter { it.isNotBlank() }.toMutableSet()
+            val set = StringSetCodec.decode(current).toMutableSet()
             set.add(folderPath)
-            preferences[PreferencesKeys.PERMANENTLY_SORTED_FOLDERS] = set.joinToString(",")
+            preferences[PreferencesKeys.PERMANENTLY_SORTED_FOLDERS] =
+                StringSetCodec.encode(set)
         }
     }
 
@@ -1255,8 +1250,9 @@ class PreferencesRepository @Inject constructor(
         context.dataStore.edit { preferences ->
             val current = preferences[PreferencesKeys.PERMANENTLY_SORTED_FOLDERS] ?: ""
             if (current.isNotEmpty()) {
-                val set = current.split(",").filter { it.isNotBlank() && it != folderPath }.toSet()
-                preferences[PreferencesKeys.PERMANENTLY_SORTED_FOLDERS] = set.joinToString(",")
+                val set = StringSetCodec.decode(current) - folderPath
+                preferences[PreferencesKeys.PERMANENTLY_SORTED_FOLDERS] =
+                    StringSetCodec.encode(set)
             }
         }
     }
