@@ -30,10 +30,14 @@ import java.util.Locale
  *
  * Rules, in order:
  * 1. Known source/code/text/document/archive extensions never pass,
- *    whatever MediaStore claims.
- * 2. Ambiguous transport-stream extensions (`.ts`, `.mts`: TypeScript
- *    module vs MPEG-TS/AVCHD video) pass only with positive media
- *    evidence: video type plus real dimensions or duration.
+ *    whatever MediaStore claims. Both the path and the display name
+ *    are checked restrictively: either one naming a non-media file
+ *    rejects the row (the deletion target is the path, so a stale or
+ *    spoofed display name must not launder it).
+ * 2. Ambiguous extensions (`.ts`, `.mts`, `.m2t`: TypeScript module
+ *    vs MPEG-TS/AVCHD video; `.ogg`: audio vs Theora video) pass only
+ *    with positive media evidence: video type plus real dimensions
+ *    or duration.
  * 3. Known image/video extensions pass and decide the kind, even if
  *    MediaStore's type/MIME is missing or contradictory.
  * 4. Unknown or missing extensions pass only on a specific image or
@@ -44,19 +48,23 @@ object MediaClassification {
     enum class Kind { IMAGE, VIDEO }
 
     private val imageExtensions = setOf(
-        "jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "heif", "heics",
-        "avif", "tif", "tiff", "svg", "ico", "jp2", "j2k", "jxl",
+        "jpg", "jpeg", "jpe", "jfif", "png", "apng", "gif", "bmp", "webp",
+        "heic", "heif", "heics", "avif", "tif", "tiff", "svg", "ico", "cur",
+        "jp2", "j2k", "jxl", "psd", "tga", "exr",
         "dng", "cr2", "cr3", "nef", "arw", "orf", "rw2", "raf", "pef", "srw"
     )
 
     private val videoExtensions = setOf(
-        "mp4", "m4v", "webm", "mkv", "3gp", "3gpp", "mov", "avi", "mpg",
-        "mpeg", "wmv", "flv", "m2ts", "vob", "asf", "ogv", "f4v", "divx",
-        "rm", "rmvb"
+        "mp4", "m4v", "mp4v", "webm", "mkv", "3gp", "3gpp", "3g2", "mov",
+        "qt", "avi", "mpg", "mpeg", "wmv", "flv", "m2ts", "vob", "asf",
+        "ogv", "f4v", "divx", "rm", "rmvb", "h264"
     )
 
-    /** TypeScript module or MPEG transport stream: evidence decides. */
-    private val ambiguousExtensions = setOf("ts", "mts")
+    /**
+     * TypeScript module or MPEG transport stream (`.ts`, `.mts`,
+     * `.m2t`), audio or Theora video (`.ogg`): evidence decides.
+     */
+    private val ambiguousExtensions = setOf("ts", "mts", "m2t", "ogg")
 
     private val nonMediaExtensions = setOf(
         // TypeScript / JavaScript and other source code
@@ -67,6 +75,10 @@ object MediaClassification {
         "m", "mm", "dart", "lua", "r", "jl", "sql", "vue", "svelte",
         "asm", "s", "d", "ex", "exs", "erl", "hrl", "clj", "cljs", "hs",
         "ml", "mli", "nim", "zig", "v", "pas", "for", "f90", "cob",
+        "ipynb", "proto", "graphql", "gql", "nix", "tf", "sol", "wat",
+        "glsl", "csproj", "sln", "coffee", "xmp", "aae",
+        // Playlists/subtitles are text even when mapped to a video MIME
+        "asx", "wax", "wvx", "m3u", "m3u8", "pls", "srt", "vtt", "ass", "ssa",
         // Markup, config and data
         "html", "htm", "xhtml", "xml", "xsl", "xsd", "css", "scss",
         "sass", "less", "json", "json5", "jsonc", "yaml", "yml", "toml",
@@ -83,8 +95,9 @@ object MediaClassification {
         "class", "jar", "war", "o", "obj", "a", "lib", "pyc", "wasm",
         "lock", "map", "tsbuildinfo", "dex", "odex", "vdex", "art",
         // Audio and fonts are media, but not CleanSweep photo/video media
-        "mp3", "aac", "ogg", "oga", "opus", "flac", "wav", "m4a", "wma",
-        "mid", "midi", "amr", "awb", "ttf", "otf", "woff", "woff2", "eot"
+        "mp3", "aac", "oga", "opus", "flac", "wav", "m4a", "m4b", "m4p",
+        "wma", "mid", "midi", "amr", "awb", "ttf", "otf", "woff", "woff2",
+        "eot", "torrent", "ics", "vcf", "eml"
     )
 
     /**
@@ -101,33 +114,60 @@ object MediaClassification {
         height: Int,
         durationMs: Long = 0L
     ): Kind? {
-        val extension = extensionOf(displayName) ?: extensionOf(path)
-        val mime = normalizeMime(mimeType)
+        val pathExtension = extensionOf(path)
+        val displayExtension = extensionOf(displayName)
+        // Restrictive both-names check: a non-media extension on
+        // either name rejects, so displayName=photo.jpg cannot
+        // launder path=/src/constants.ts (or notes.txt).
+        if (pathExtension in nonMediaExtensions ||
+            displayExtension in nonMediaExtensions
+        ) {
+            return null
+        }
         val hasEvidence = (width > 0 && height > 0) || durationMs > 0L
-
-        return when {
-            extension in nonMediaExtensions -> null
-            extension in ambiguousExtensions ->
-                if (mediaStoreIsVideo && hasEvidence && isVideoMimeOrUnknown(mime)) {
-                    Kind.VIDEO
-                } else {
-                    null
-                }
-            extension in imageExtensions -> Kind.IMAGE
-            extension in videoExtensions -> Kind.VIDEO
-            mime == null -> null
-            mime.startsWith("image/") ->
-                if (mime == "image/*") null else Kind.IMAGE
-            mime.startsWith("video/") -> when {
-                mime == "video/*" -> null
-                // Transport-stream MIME on an unknown extension is the
-                // same ambiguity as .ts: demand evidence.
-                mime == "video/mp2t" && !hasEvidence -> null
-                else -> Kind.VIDEO
+        if (pathExtension in ambiguousExtensions ||
+            displayExtension in ambiguousExtensions
+        ) {
+            val mime = normalizeMime(mimeType)
+            return if (mediaStoreIsVideo && hasEvidence &&
+                isVideoMimeOrUnknown(mime)
+            ) {
+                Kind.VIDEO
+            } else {
+                null
             }
-            else -> null
+        }
+        // Known media extension decides the kind; the path (the
+        // deletion target) wins over a disagreeing display name.
+        // MIME is only consulted for unknown/missing extensions, so
+        // the common row never pays to normalise it.
+        return when {
+            pathExtension in imageExtensions -> Kind.IMAGE
+            pathExtension in videoExtensions -> Kind.VIDEO
+            displayExtension in imageExtensions -> Kind.IMAGE
+            displayExtension in videoExtensions -> Kind.VIDEO
+            else -> {
+                val mime = normalizeMime(mimeType) ?: return null
+                when {
+                    mime.hasSpecificSubtype("image/") -> Kind.IMAGE
+                    mime.hasSpecificSubtype("video/") ->
+                        // Transport-stream MIME on an unknown
+                        // extension is the same ambiguity as .ts:
+                        // demand evidence.
+                        if (mime == "video/mp2t" && !hasEvidence) {
+                            null
+                        } else {
+                            Kind.VIDEO
+                        }
+                    else -> null
+                }
+            }
         }
     }
+
+    /** True when [name] names a known non-media file. */
+    fun isNonMediaFileName(name: String): Boolean =
+        extensionOf(name) in nonMediaExtensions
 
     /** Filesystem scan gate: known media extensions only, no sniffing. */
     fun isSupportedFileName(name: String): Boolean {
@@ -154,7 +194,12 @@ object MediaClassification {
 
     private fun isVideoMimeOrUnknown(mime: String?): Boolean =
         mime == null || mime == "application/octet-stream" ||
-            mime.startsWith("video/")
+            mime.hasSpecificSubtype("video/")
+
+    // Specific subtype only: "image/jpeg" yes, wildcard/empty no.
+    private fun String.hasSpecificSubtype(prefix: String): Boolean =
+        startsWith(prefix) && length > prefix.length &&
+            this[prefix.length] != '*'
 
     private fun normalizeMime(mimeType: String?): String? =
         mimeType
@@ -165,7 +210,10 @@ object MediaClassification {
 
     private fun extensionOf(name: String?): String? {
         if (name.isNullOrBlank()) return null
+        // Trailing dots/spaces (notes.txt␣, photo.jpg.) must not
+        // hide the real extension from the gate.
         val base = name.substringAfterLast('/').substringAfterLast('\\')
+            .trimEnd('.', ' ')
         val dot = base.lastIndexOf('.')
         if (dot < 0 || dot == base.length - 1) return null
         // A leading dot is a hidden file, not an extension separator,

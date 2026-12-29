@@ -28,6 +28,7 @@ import com.cleansweep.data.db.entity.toCacheEntry
 import com.cleansweep.data.db.entity.toDuplicateGroup
 import com.cleansweep.data.db.entity.toSimilarGroup
 import com.cleansweep.data.db.entity.toUnscannableFilesCacheEntry
+import com.cleansweep.domain.media.MediaClassification
 import com.cleansweep.domain.model.DuplicateGroup
 import com.cleansweep.domain.model.ScanResultGroup
 import com.cleansweep.domain.model.SimilarGroup
@@ -165,7 +166,18 @@ interface ScanResultCacheDao {
             }
         }
 
-        val loadedUnscannableFiles = unscannableEntry?.unscannableFilePaths ?: emptyList()
+        val loadedUnscannableFiles = unscannableEntry?.unscannableFilePaths
+            ?.filter { MediaClassification.isPotentiallyMediaPath(it) }
+            ?: emptyList()
+
+        // A scope whose groups all evaporated under the gate (e.g.
+        // a pre-gate scoped scan of .ts duplicates) must not shadow
+        // a valid FULL cache: report no results for this scope.
+        if (results.isEmpty() && groupEntries.isNotEmpty() &&
+            loadedUnscannableFiles.isEmpty()
+        ) {
+            return null
+        }
 
         return Triple(results.toList(), loadedUnscannableFiles, timestamp)
     }

@@ -79,7 +79,9 @@ fun MediaItem.toCacheEntry(groupId: String): MediaItemRefCacheEntry {
     )
 }
 
-fun MediaItemRefCacheEntry.toMediaItem(): MediaItem {
+fun MediaItemRefCacheEntry.toMediaItem(
+    isVideoOverride: Boolean = this.isVideo
+): MediaItem {
     return MediaItem(
         id = this.mediaItemId,
         uri = this.uri,
@@ -90,7 +92,7 @@ fun MediaItemRefCacheEntry.toMediaItem(): MediaItem {
         size = this.size,
         bucketId = this.bucketId,
         bucketName = this.bucketName,
-        isVideo = this.isVideo,
+        isVideo = isVideoOverride,
         width = this.width,
         height = this.height
     )
@@ -112,23 +114,31 @@ private fun List<MediaItemRefCacheEntry>.toClassifiedMediaItems(): List<MediaIte
             width = entry.width,
             height = entry.height
         ) ?: return@mapNotNull null
-        entry.toMediaItem().copy(
-            isVideo = kind == MediaClassification.Kind.VIDEO
+        entry.toMediaItem(
+            isVideoOverride = kind == MediaClassification.Kind.VIDEO
         )
     }
 
-fun List<MediaItemRefCacheEntry>.toDuplicateGroup(groupCacheEntry: ScanResultGroupCacheEntry): DuplicateGroup {
+fun List<MediaItemRefCacheEntry>.toDuplicateGroup(
+    groupCacheEntry: ScanResultGroupCacheEntry
+): DuplicateGroup? {
+    // Legacy/corrupt rows may lack the signature; drop the group
+    // instead of crashing every cache load on `!!`.
+    val signature = groupCacheEntry.signature ?: return null
     val items = toClassifiedMediaItems()
     return DuplicateGroup(
-        signature = groupCacheEntry.signature!!,
+        signature = signature,
         items = items,
         sizePerFile = items.firstOrNull()?.size ?: 0L
     )
 }
 
-fun List<MediaItemRefCacheEntry>.toSimilarGroup(groupCacheEntry: ScanResultGroupCacheEntry): SimilarGroup {
+fun List<MediaItemRefCacheEntry>.toSimilarGroup(
+    groupCacheEntry: ScanResultGroupCacheEntry
+): SimilarGroup? {
+    val pHash = groupCacheEntry.pHash ?: return null
     return SimilarGroup(
-        pHash = groupCacheEntry.pHash!!,
+        pHash = pHash,
         items = toClassifiedMediaItems()
     )
 }

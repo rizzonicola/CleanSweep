@@ -8,7 +8,10 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 Esclusi dalle liste media i file di codice/testo e altri non-media che
 MediaStore classifica erroneamente come immagini o video: in particolare i
 file TypeScript `.ts`, scambiati per video MP2TS, entrano solo con dimensioni
-video reali (versionCode 6).
+o durata video reali (versionCode 6). La stessa classificazione ora copre
+anche cartelle e duplicati con formati prima assenti dallo scan su
+filesystem (ad esempio AVIF, JXL, RAW, M4V, M2TS), in coerenza con la vista
+per mese.
 
 ## [1.0.4] — 29 dicembre 2026
 

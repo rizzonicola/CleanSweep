@@ -110,7 +110,7 @@ class DirectMediaRepositoryImpl @Inject constructor(
         MediaStore.Files.FileColumns.SIZE, MediaStore.Files.FileColumns.BUCKET_ID,
         MediaStore.Files.FileColumns.BUCKET_DISPLAY_NAME, MediaStore.Files.FileColumns.MEDIA_TYPE,
         MediaStore.Files.FileColumns.WIDTH, MediaStore.Files.FileColumns.HEIGHT,
-        MediaStore.MediaColumns.ORIENTATION
+        MediaStore.MediaColumns.ORIENTATION, MediaStore.MediaColumns.DURATION
     )
 
 
@@ -221,6 +221,7 @@ class DirectMediaRepositoryImpl @Inject constructor(
         var width: Int = 0
         var height: Int = 0
         var orientation: Int = 0
+        var durationMs: Long = 0
 
         fun toCache() = MediaStoreCache(
             id, displayName, mimeType, dateAdded, dateModified, dateTaken, size,
@@ -535,6 +536,9 @@ class DirectMediaRepositoryImpl @Inject constructor(
                 val widthColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.WIDTH)
                 val heightColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.HEIGHT)
                 val orientationColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.ORIENTATION)
+                // Duration is classification evidence for ambiguous
+                // .ts/.mts/.ogg; tolerate providers without it.
+                val durationColumn = cursor.getColumnIndex(MediaStore.MediaColumns.DURATION)
 
                 val row = MediaStoreRow()
                 while (cursor.moveToNext()) {
@@ -556,6 +560,11 @@ class DirectMediaRepositoryImpl @Inject constructor(
                         row.width = cursor.getInt(widthColumn)
                         row.height = cursor.getInt(heightColumn)
                         row.orientation = cursor.getInt(orientationColumn)
+                        row.durationMs = if (durationColumn >= 0 &&
+                            !cursor.isNull(durationColumn)
+                        ) {
+                            cursor.getLong(durationColumn)
+                        } else 0L
                         // MEDIA_TYPE alone is not proof of media:
                         // MediaStore maps .ts to video/mp2t, so
                         // TypeScript sources arrive as "videos".
@@ -568,7 +577,8 @@ class DirectMediaRepositoryImpl @Inject constructor(
                             mimeType = row.mimeType,
                             mediaStoreIsVideo = row.isVideo,
                             width = row.width,
-                            height = row.height
+                            height = row.height,
+                            durationMs = row.durationMs
                         )
                         if (kind != null) {
                             row.isVideo = kind == MediaClassification.Kind.VIDEO
@@ -688,16 +698,32 @@ class DirectMediaRepositoryImpl @Inject constructor(
             // genuine transport stream reports dimensions/duration,
             // TypeScript source does not.
             val ambiguous = MediaClassification.isAmbiguousFileName(file.name)
-            if (!ambiguous && !MediaClassification.isSupportedFileName(file.name)) {
+            val supported = MediaClassification.isSupportedFileName(file.name)
+            if (MediaClassification.isNonMediaFileName(file.name)) {
                 return@withContext null
             }
+            // Unknown/missing extension (e.g. extensionless media a
+            // month session admitted on MIME, then moved): probe for
+            // real image/video evidence below instead of reporting
+            // the completed move as failed.
+            val unknownExtension = !ambiguous && !supported
             val extension = file.extension.let { if (it.any(Char::isUpperCase)) it.lowercase(Locale.ROOT) else it }
-            val isVideo = ambiguous || MediaClassification.isVideoFileName(file.name)
-            val mimeType = if (ambiguous) {
-                "video/mp2t"
-            } else {
-                MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+            var isVideo = ambiguous || MediaClassification.isVideoFileName(file.name)
+            var mimeType = when {
+                ambiguous && extension != "ogg" -> "video/mp2t"
+                ambiguous -> "video/ogg"
+                else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
                     ?: "application/octet-stream"
+            }
+            if (unknownExtension) {
+                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, options)
+                if (options.outWidth > 0 && options.outHeight > 0) {
+                    isVideo = false
+                    mimeType = options.outMimeType ?: mimeType
+                } else {
+                    isVideo = true
+                }
             }
             val uri = file.toUri()
 
@@ -712,7 +738,12 @@ class DirectMediaRepositoryImpl @Inject constructor(
                         val videoWidth = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
                         val videoHeight = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
                         val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
-                        durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                        // Duration is only classification evidence
+                        // for ambiguous/unknown names; skip the
+                        // native call for known video extensions.
+                        if (ambiguous || unknownExtension) {
+                            durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                        }
 
                         if (rotation == 90 || rotation == 270) {
                             width = videoHeight
@@ -727,7 +758,9 @@ class DirectMediaRepositoryImpl @Inject constructor(
                 } catch (e: Exception) {
                     Log.e(dimensionlogTag, "Failed to get dimensions for video: [redacted] (${e.javaClass.simpleName})")
                 }
-                if (ambiguous && !(width > 0 && height > 0) && durationMs <= 0L) {
+                if ((ambiguous || unknownExtension) &&
+                    !(width > 0 && height > 0) && durationMs <= 0L
+                ) {
                     return@withContext null
                 }
             } else { // Is image

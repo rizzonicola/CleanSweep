@@ -178,13 +178,34 @@ class MediaClassificationTest {
     }
 
     @Test
-    fun `display name wins and path is fallback`() {
+    fun `display name and path are both checked restrictively`() {
+        // Stale/ambiguous display name rejects a genuine-looking path.
         assertNull(
             classify(
                 path = "/x/photo.jpg",
                 displayName = "constants.ts",
                 mimeType = "video/mp2t",
                 isVideo = true
+            )
+        )
+        // A media display name cannot launder a source/text path:
+        // the path is the deletion target.
+        assertNull(
+            classify(
+                path = "/x/src/constants.ts",
+                displayName = "photo.jpg",
+                mimeType = "image/jpeg",
+                isVideo = false,
+                width = 1920,
+                height = 1080
+            )
+        )
+        assertNull(
+            classify(
+                path = "/x/notes.txt",
+                displayName = "photo.jpg",
+                mimeType = "image/jpeg",
+                isVideo = false
             )
         )
         assertEquals(
@@ -194,6 +215,71 @@ class MediaClassificationTest {
                 displayName = null,
                 mimeType = null,
                 isVideo = false
+            )
+        )
+        // Path kind wins over a disagreeing media display name.
+        assertEquals(
+            Kind.VIDEO,
+            classify(
+                path = "/x/movie.mp4",
+                displayName = "photo.jpg",
+                mimeType = "image/jpeg",
+                isVideo = false
+            )
+        )
+    }
+
+    @Test
+    fun `trailing dots and spaces do not hide the extension`() {
+        assertNull(
+            classify("/x/notes.txt ", mimeType = "image/jpeg", isVideo = false)
+        )
+        assertNull(
+            classify("/x/constants.ts.", mimeType = "video/mp2t", isVideo = true)
+        )
+        assertEquals(
+            Kind.IMAGE,
+            classify("/x/photo.jpg ", mimeType = null, isVideo = false)
+        )
+        assertTrue(MediaClassification.isSupportedFileName("photo.jpg."))
+    }
+
+    @Test
+    fun `ogg needs video evidence and common formats are supported`() {
+        assertNull(
+            classify("/x/song.ogg", mimeType = "audio/ogg", isVideo = false)
+        )
+        assertEquals(
+            Kind.VIDEO,
+            classify(
+                "/x/movie.ogg", mimeType = "video/ogg", isVideo = true,
+                width = 640, height = 480
+            )
+        )
+        assertEquals(
+            Kind.IMAGE,
+            classify("/x/photo.jfif", mimeType = null, isVideo = false)
+        )
+        assertEquals(
+            Kind.VIDEO,
+            classify("/x/clip.3g2", mimeType = null, isVideo = true)
+        )
+        assertNull(
+            classify(
+                "/x/stream.asx", mimeType = "video/x-ms-asf",
+                isVideo = true, width = 640, height = 480
+            )
+        )
+    }
+
+    @Test
+    fun `empty or wildcard mime subtype never passes`() {
+        assertNull(classify("/x/file.xyz", mimeType = "image/", isVideo = false))
+        assertNull(classify("/x/file.xyz", mimeType = "video/", isVideo = true))
+        assertNull(
+            classify(
+                "/x/rec.ts", mimeType = "video/*", isVideo = true,
+                width = 640, height = 480
             )
         )
     }

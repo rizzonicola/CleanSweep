@@ -50,6 +50,7 @@ import com.cleansweep.domain.bus.FileModificationEventBus
 import com.cleansweep.domain.bus.FolderDelta
 import com.cleansweep.domain.bus.FolderUpdateEvent
 import com.cleansweep.domain.bus.FolderUpdateEventBus
+import com.cleansweep.domain.media.MediaClassification
 import com.cleansweep.domain.repository.MediaRepository
 import com.cleansweep.domain.session.MonthPaging
 import com.cleansweep.domain.session.MonthPendingAction
@@ -416,7 +417,13 @@ class SwiperViewModel @Inject constructor(
         observeFileDeletions()
         observeAppLifecycle()
         observeDialogSearchQuery()
-        val savedChanges: List<PendingChange>? = savedStateHandle["pendingChanges"]
+        // Reclassify restored decisions: a pre-gate folder session
+        // may hold a Delete for a TypeScript file MediaStore had
+        // indexed as video; it must not become deletable again
+        // after process death / upgrade.
+        val savedChanges: List<PendingChange>? =
+            savedStateHandle.get<List<PendingChange>>("pendingChanges")
+                ?.filter { isClassifiedMedia(it.item) }
         if (savedChanges != null) {
             _uiState.update { currentState ->
                 val summary = processSummaryLists(savedChanges, currentState.folderIdToNameMap)
@@ -1802,7 +1809,9 @@ class SwiperViewModel @Inject constructor(
             }
             Log.d(logTag, "applyChanges: Found ${initialChanges.size} initial pending changes.")
 
-            val validatedChanges = fileOperationsHelper.filterExistingFiles(initialChanges)
+            val validatedChanges = fileOperationsHelper
+                .filterExistingFiles(initialChanges)
+                .filter { isClassifiedMedia(it.item) }
             val missingCount = initialChanges.size - validatedChanges.size
 
             if (missingCount > 0) {
@@ -1997,6 +2006,16 @@ class SwiperViewModel @Inject constructor(
     }
 
 
+    private fun isClassifiedMedia(item: MediaItem): Boolean =
+        MediaClassification.classify(
+            path = item.id,
+            displayName = item.displayName,
+            mimeType = item.mimeType,
+            mediaStoreIsVideo = item.isVideo,
+            width = item.width,
+            height = item.height
+        ) != null
+
     private suspend fun synchronizeUnindexedChanges(changes: List<PendingChange>): List<PendingChange>? {
         val unindexedChanges = changes.filter { it.item.uri.scheme == "file" }
         if (unindexedChanges.isEmpty()) {
@@ -2015,11 +2034,15 @@ class SwiperViewModel @Inject constructor(
         Log.d(logTag, "synchronizeUnindexedChanges: Scan successful. Fetching refreshed items.")
         val refreshedItemsMap = mediaRepository.getMediaItemsFromPaths(pathsToScan).associateBy { it.id }
 
-        // Create a new list, updating with refreshed items where available
-        return changes.map { originalChange ->
+        // Create a new list, updating with refreshed items where
+        // available. Keep the original only if it still classifies
+        // as media: a refreshed lookup that now rejects the item
+        // (e.g. constants.ts) must drop the decision, not fall
+        // back to deleting the unclassified original.
+        return changes.mapNotNull { originalChange ->
             refreshedItemsMap[originalChange.item.id]?.let { refreshedItem ->
-                originalChange.copy(item = refreshedItem) // Update with new MediaItem
-            } ?: originalChange // Keep original if it failed to index
+                originalChange.copy(item = refreshedItem)
+            } ?: originalChange.takeIf { isClassifiedMedia(it.item) }
         }
     }
 

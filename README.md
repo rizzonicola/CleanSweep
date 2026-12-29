@@ -9,7 +9,7 @@ sicurezza, stabilità, prestazioni e onestà dei testi, dopo un audit statico
 approfondito del codice originale e del progetto derivato Cleanify.
 
 > **Ultima release: [v1.0.5](https://github.com/rizzonicola/CleanSweep/releases/tag/v1.0.5)
-> (29 dicembre 2026).** Build debug e 137 test unitari JVM verificati in
+> (29 dicembre 2026).** Build debug e 140 test unitari JVM verificati in
 > locale; mancano ancora test strumentati e prova completa su device.
 > Non usarla su una libreria foto reale senza un backup completo e
 > indipendente. Vedi [CHANGELOG.md](CHANGELOG.md) per il dettaglio.
