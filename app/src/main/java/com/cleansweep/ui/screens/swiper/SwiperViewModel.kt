@@ -66,6 +66,7 @@ import com.cleansweep.domain.session.MonthSessionStore
 import com.cleansweep.domain.session.MonthSessions
 import com.cleansweep.domain.session.SwiperDecisionKind
 import com.cleansweep.domain.session.SwiperDecisionMerge
+import com.cleansweep.domain.session.SwiperNavigation
 import com.cleansweep.ui.components.FolderSearchManager
 import com.cleansweep.ui.theme.AppTheme
 import com.cleansweep.util.CoilPreloader
@@ -723,22 +724,26 @@ class SwiperViewModel @Inject constructor(
                                     newPendingChanges.map { it.item.id }.toSet() +
                                     currentState.sessionSkippedMediaIds
 
-                            // Search the *new* list from the *old* index,
-                            // wrapping to earlier undecided items before
-                            // declaring completion (R4); index scan, no
-                            // drop() copy of the tail (R9). In a month
-                            // session the exposed window may not contain
-                            // the wrapped item: search the full source.
+                            // Sequential replacement: the item that slid
+                            // into the deleted slot is next even if it
+                            // was already decided. Only deleting the
+                            // last item wraps, and only to remaining
+                            // work, so completion is never faked while
+                            // earlier items are undecided. In a month
+                            // session search the full source, not just
+                            // the exposed window.
                             val searchList = if (monthSourceItems.isNotEmpty()) {
                                 monthSourceItems
                             } else {
                                 newMediaList
                             }
-                            val searchStartIndex = currentState.currentIndex
-                                .coerceAtMost(searchList.size)
-                            val nextIndexInList = MonthPaging.nextUndecidedIndex(
-                                searchList, allProcessedIds, searchStartIndex - 1
-                            )
+                            val nextIndexInList =
+                                SwiperNavigation.replacementIndexAfterRemoval(
+                                    itemCount = searchList.size,
+                                    removedIndex = currentState.currentIndex
+                                ) { index ->
+                                    searchList[index].id !in allProcessedIds
+                                }
 
                             if (nextIndexInList != -1) {
                                 newCurrentIndex = nextIndexInList
@@ -2041,15 +2046,17 @@ class SwiperViewModel @Inject constructor(
                 }
                 processedItem = true
 
-                // Step 2: Find the next item to display. Month sessions
-                // search the full month source, not just the exposed
-                // window, so paging can never fake completion; the
-                // window then grows to cover the next item + prefetch.
-                // The search wraps around to earlier undecided items
-                // before declaring completion (R4: jump/revert near the
-                // end must not fake a completed month/folder), scans by
-                // index with no drop() copy and no union of the decided
-                // sets (R9: monthDecidedIds is maintained incrementally).
+                // Step 2: Find the next item to display. Forward
+                // progression is strictly sequential from the user's
+                // current position: deciding item 80 after going back
+                // from 90 continues at 81, then 82, even when those
+                // items are already decided. It never jumps back to
+                // the furthest point or skips to the next undecided
+                // item. Only at the physical end does it wrap to the
+                // first remaining undecided item; decided/skipped-only
+                // tails therefore terminate in review/completion.
+                // Month sessions search the full source, not just the
+                // exposed window, so paging can never fake completion.
                 val searchList = if (monthSourceItems.isNotEmpty()) {
                     monthSourceItems
                 } else {
@@ -2070,11 +2077,13 @@ class SwiperViewModel @Inject constructor(
                             (_rememberProcessedMediaEnabled && id in processedMediaIds)
                     }
 
-                // During an explicit skipped-review pass, advance to
-                // the next not-yet-visited skipped item. The skipped
-                // set is not cleared up front, so leaving the pass by
-                // thumbnail navigation cannot silently un-skip the
-                // rest. After the pass, normal wrap-around resumes.
+                // During an explicit skipped-review pass, advance
+                // sequentially to the next not-yet-visited skipped
+                // item after the current position, wrapping only at
+                // the end. The skipped set is not cleared up front,
+                // so leaving the pass by thumbnail navigation cannot
+                // silently un-skip the rest. After the pass, normal
+                // sequential progression resumes from here.
                 var reviewingSkipped = currentState.isReviewingSkipped
                 var skippedReviewVisitedIds = if (reviewingSkipped) {
                     currentState.skippedReviewVisitedIds + itemToProcess.id
@@ -2083,12 +2092,16 @@ class SwiperViewModel @Inject constructor(
                 }
                 var nextIndexInList = -1
                 if (reviewingSkipped) {
-                    nextIndexInList = searchList.indices.firstOrNull { index ->
-                        val id = searchList[index].id
-                        id in newSkippedIds &&
-                            id !in skippedReviewVisitedIds &&
-                            !isDecided(id)
-                    } ?: -1
+                    nextIndexInList =
+                        SwiperNavigation.nextSequentialMatchingIndex(
+                            itemCount = searchList.size,
+                            currentIndex = currentState.currentIndex
+                        ) { index ->
+                            val id = searchList[index].id
+                            id in newSkippedIds &&
+                                id !in skippedReviewVisitedIds &&
+                                !isDecided(id)
+                        }
                     if (nextIndexInList >= 0) {
                         skippedReviewVisitedIds =
                             skippedReviewVisitedIds + searchList[nextIndexInList].id
@@ -2098,9 +2111,13 @@ class SwiperViewModel @Inject constructor(
                     }
                 }
                 if (nextIndexInList < 0) {
-                    nextIndexInList = MonthPaging.nextUndecidedIndex(
-                        searchList, currentState.currentIndex
-                    ) { id -> id in newSkippedIds || isDecided(id) }
+                    nextIndexInList = SwiperNavigation.nextSequentialIndex(
+                        itemCount = searchList.size,
+                        currentIndex = currentState.currentIndex
+                    ) { index ->
+                        val id = searchList[index].id
+                        id !in newSkippedIds && !isDecided(id)
+                    }
                 }
 
                 val nextItem: MediaItem?
