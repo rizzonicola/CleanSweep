@@ -808,6 +808,22 @@ class SwiperViewModel @Inject constructor(
                             newCurrentIndex = currentState.currentIndex - deletedBeforeCount
                         }
 
+                        // Deletion while waiting for folder batches:
+                        // currentItem is null, so the branches above
+                        // do not adjust indices. Shift the waiting
+                        // position by deletions at/before it, or the
+                        // resolve would skip the true successor.
+                        waitingFolderAdvanceFromIndex?.let { waitingFrom ->
+                            val deletedAtOrBeforeWaiting =
+                                currentState.allMediaItems
+                                    .take(waitingFrom + 1)
+                                    .count { it.id in deletedIds }
+                            if (deletedAtOrBeforeWaiting > 0) {
+                                waitingFolderAdvanceFromIndex =
+                                    waitingFrom - deletedAtOrBeforeWaiting
+                                newCurrentIndex -= deletedAtOrBeforeWaiting
+                            }
+                        }
                         if (newPendingChanges.size != currentState.pendingChanges.size) {
                             pendingToPersist = newPendingChanges
                         }
@@ -1303,6 +1319,7 @@ class SwiperViewModel @Inject constructor(
         monthExposedItems = emptyList()
         monthExposedEnd = -1
         sessionRemovedItemIds = emptySet()
+        sessionDeletedItemIds.clear()
         folderLoadComplete = true
         waitingFolderAdvanceFromIndex = null
         monthPendingWrittenSequence.set(monthPendingDirtySequence.get())
@@ -3276,6 +3293,7 @@ class SwiperViewModel @Inject constructor(
                 // away, move sequentially to the next existing item
                 // instead of leaving a stale card on screen.
                 val stateAfterApply = _uiState.value
+                var folderApplyWaiting = false
                 val folderResumeIndex = if (
                     !stateAfterApply.isMonthSession &&
                     stateAfterApply.currentItem?.id in sessionRemovedItemIds
@@ -3298,6 +3316,20 @@ class SwiperViewModel @Inject constructor(
                 } else {
                     -2 // keep current folder position
                 }
+                if (!stateAfterApply.isMonthSession &&
+                    !folderLoadComplete &&
+                    folderResumeIndex != -2 &&
+                    (folderResumeIndex < 0 ||
+                        folderResumeIndex <= stateAfterApply.currentIndex)
+                ) {
+                    // Applied-away current at the published prefix
+                    // end while batches still load: wait for the
+                    // sequential successor instead of wrapping or
+                    // completing prematurely.
+                    folderApplyWaiting = true
+                    waitingFolderAdvanceFromIndex =
+                        stateAfterApply.currentIndex
+                }
                 val emptyChanges = emptyList<PendingChange>()
                 refreshMonthDecidedIds(emptyChanges)
                 val summary = processSummaryLists(emptyChanges, _uiState.value.folderIdToNameMap)
@@ -3313,6 +3345,7 @@ class SwiperViewModel @Inject constructor(
                     sessionReviewExcludedIds = emptySet(),
                     currentItem = when {
                         it.isMonthSession -> monthResumeCurrent
+                        folderApplyWaiting -> null
                         folderResumeIndex >= 0 ->
                             it.allMediaItems.getOrNull(folderResumeIndex)
                         folderResumeIndex == -1 -> null
@@ -3324,8 +3357,10 @@ class SwiperViewModel @Inject constructor(
                         folderResumeIndex >= 0 -> folderResumeIndex
                         else -> it.currentIndex
                     },
+                    isLoading = folderApplyWaiting,
                     isSortingComplete = when {
                         it.isMonthSession -> monthResumeCurrent == null
+                        folderApplyWaiting -> false
                         folderResumeIndex == -1 -> true
                         folderResumeIndex >= 0 -> false
                         else -> it.isSortingComplete
@@ -4253,7 +4288,10 @@ class SwiperViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val remainingItems = monthSourceItems
-                    .filterNot { it.id in sessionRemovedItemIds }
+                    .filterNot {
+                        it.id in sessionRemovedItemIds ||
+                            it.id in sessionDeletedItemIds
+                    }
                 val processed = preferencesRepository.processedMediaPathsFlow.first()
                 val forgetIds = MonthRedo.forgetIds(remainingItems.map { it.id }, processed)
                 // Invalidate this month only (S2): another month's
