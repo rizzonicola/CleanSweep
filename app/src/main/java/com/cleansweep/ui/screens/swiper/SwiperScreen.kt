@@ -578,14 +578,18 @@ fun SwiperScreen(
                 .focusRequester(focusRequester)
                 .focusable()
                 .onKeyEvent { event ->
-                    if (event.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
-                        if (event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
-                            if (uiState.isVideoMuted) {
-                                val hasAudio = exoPlayer.currentTracks.isTypeSupported(C.TRACK_TYPE_AUDIO)
-                                viewModel.toggleMute(hasAudio)
-                            }
-                            return@onKeyEvent true
-                        }
+                    // Hardware volume keys belong to the system: never
+                    // consume them, so Android adjusts the media volume
+                    // and shows its side volume panel. The only app-side
+                    // reaction is unmuting the player on Volume Up, since
+                    // videos start muted (player volume 0) and raising the
+                    // system volume alone would stay silent.
+                    if (event.nativeKeyEvent.action == KeyEvent.ACTION_DOWN &&
+                        event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_VOLUME_UP &&
+                        uiState.isVideoMuted
+                    ) {
+                        val hasAudio = exoPlayer.currentTracks.isTypeSupported(C.TRACK_TYPE_AUDIO)
+                        viewModel.toggleMute(hasAudio)
                     }
                     false
                 }

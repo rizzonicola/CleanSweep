@@ -19,6 +19,7 @@ package com.cleansweep.ui
 
 import android.app.Activity
 import android.graphics.Color
+import android.media.AudioManager
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
@@ -57,6 +58,11 @@ class MainActivity : BaseActivity() {
 
         applyNoTransition()
         super.onCreate(savedInstanceState)
+
+        // Hardware volume keys always drive the media stream (and show
+        // the system volume panel), even while a video is muted or no
+        // audio is playing yet.
+        volumeControlStream = AudioManager.STREAM_MUSIC
 
         // Hold the splash screen until the ViewModel has finished loading preferences (theme, locale).
         // This ensures the first frame rendered after the splash is the correct theme.

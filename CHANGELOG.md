@@ -12,7 +12,9 @@ decise, senza saltare al punto più avanzato raggiunto prima. Solo a fine
 elenco si torna al primo elemento ancora da decidere; elementi già decisi o
 saltati restano tali finché non vengono esplicitamente ridecisi. Pulsante
 volume/mute e velocità video ora sempre leggibili sopra il video in ogni
-tema.
+tema. I tasti volume fisici non sono più intercettati dall'app: regolano
+il volume multimediale di sistema mostrando il pannello laterale Android,
+e Volume Su toglie anche il mute del player.
 
 ## [1.0.5] — 29 dicembre 2026
 
