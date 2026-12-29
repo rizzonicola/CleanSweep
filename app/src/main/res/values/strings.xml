@@ -149,6 +149,7 @@
     <string name="forget_success_toast">\'%1$s\' history has been reset.</string>
     <string name="no_sorted_history_toast">No sorted media history found.</string>
     <string name="changes_applied_success">Changes applied successfully!</string>
+    <string name="apply_maybe_partially_completed">Applying changes may have been interrupted; please review before applying again.</string>
     <string name="failed_apply_changes">Failed to apply one or more changes.</string>
     <string name="added_screenshot_toast">Added screenshot to pending changes</string>
     <string name="could_not_find_parent">Could not find parent folder.</string>

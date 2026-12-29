@@ -351,10 +351,16 @@ fun SwiperScreen(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
+                    // Exact resume: flush cursor + dirty pending when
+                    // the app leaves the foreground (close/reboot).
+                    viewModel.flushMonthSessionForLifecycle()
                     if (exoPlayer.isPlaying) {
                         viewModel.saveVideoPlaybackPosition(exoPlayer.currentPosition)
                         exoPlayer.pause()
                     }
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    viewModel.flushMonthSessionForLifecycle()
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     if (uiState.currentItem?.isVideo == true) {

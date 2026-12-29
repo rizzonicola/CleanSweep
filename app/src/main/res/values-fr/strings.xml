@@ -155,6 +155,7 @@
     <string name="forget_success_toast">L’historique de « %1$s » a été réinitialisé.</string>
     <string name="no_sorted_history_toast">Aucun historique de médias triés trouvé.</string>
     <string name="changes_applied_success">Modifications appliquées avec succès !</string>
+    <string name="apply_maybe_partially_completed">L’application des modifications a peut-être été interrompue ; vérifiez avant de réappliquer.</string>
     <string name="failed_apply_changes">Échec de l’application d’une ou plusieurs modifications.</string>
     <string name="added_screenshot_toast">Capture d’écran ajoutée aux modifications en attente</string>
     <string name="could_not_find_parent">Dossier parent introuvable.</string>

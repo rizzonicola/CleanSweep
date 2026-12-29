@@ -155,6 +155,7 @@
     <string name="forget_success_toast">La cronologia di \'%1$s\' è stata reimpostata.</string>
     <string name="no_sorted_history_toast">Nessuna cronologia di media ordinati trovata.</string>
     <string name="changes_applied_success">Modifiche applicate con successo!</string>
+    <string name="apply_maybe_partially_completed">L’applicazione delle modifiche potrebbe essere stata interrotta; controlla prima di applicare di nuovo.</string>
     <string name="failed_apply_changes">Impossibile applicare una o più modifiche.</string>
     <string name="added_screenshot_toast">Screenshot aggiunto alle modifiche in sospeso</string>
     <string name="could_not_find_parent">Impossibile trovare la cartella principale.</string>

@@ -829,7 +829,8 @@ class SettingsViewModel @Inject constructor(
             // (including an unreadable corrupt remainder) must be
             // resettable from here, not only processed marks.
             val hasHistory = preferencesRepository.processedMediaPathsFlow.first().isNotEmpty() ||
-                preferencesRepository.hasSavedMonthPendingFlow.first()
+                preferencesRepository.hasSavedMonthPendingFlow.first() ||
+                preferencesRepository.hasSavedMonthResumeFlow.first()
             if (!hasHistory) {
                 showToast(context.getString(R.string.no_history_to_reset))
                 return@launch

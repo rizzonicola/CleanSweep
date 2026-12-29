@@ -27,7 +27,11 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.cleansweep.domain.session.MediaTypeFilter
 import com.cleansweep.domain.session.MonthPendingCodec
+import com.cleansweep.domain.session.MonthResumeCodec
+import com.cleansweep.domain.session.MonthResumeState
+import com.cleansweep.domain.session.StringSetCodec
 import com.cleansweep.ui.theme.AppColorTheme
 import com.cleansweep.ui.theme.AppTheme
 import com.cleansweep.ui.theme.dynamicColorsOnSelect
@@ -162,6 +166,7 @@ class PreferencesRepository @Inject constructor(
         val SUMMARY_VIEW_MODE = stringPreferencesKey("summary_view_mode")
         val PROCESSED_MEDIA_PATHS = stringPreferencesKey("processed_media_paths")
         val MONTH_PENDING = stringPreferencesKey("month_pending_changes")
+        val MONTH_RESUME = stringPreferencesKey("month_session_resume")
         val REMEMBER_PROCESSED_MEDIA = booleanPreferencesKey("remember_processed_media")
         val SOURCE_FAVORITE_FOLDERS = stringPreferencesKey("source_favorite_folders")
         val TARGET_FAVORITE_FOLDERS = stringPreferencesKey("target_favorite_folders")
@@ -320,11 +325,7 @@ class PreferencesRepository @Inject constructor(
         .map { preferences -> preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] ?: "" }
         .distinctUntilChanged()
         .map { pathsString ->
-            if (pathsString.isEmpty()) {
-                emptySet()
-            } else {
-                pathsString.split(",").filter { it.isNotBlank() }.toSet()
-            }
+            StringSetCodec.decode(pathsString)
         }
 
     /**
@@ -347,6 +348,21 @@ class PreferencesRepository @Inject constructor(
      */
     val hasSavedMonthPendingFlow: Flow<Boolean> = data
         .map { preferences -> !preferences[PreferencesKeys.MONTH_PENDING].isNullOrEmpty() }
+        .distinctUntilChanged()
+
+    /**
+     * Durable month-session cursors by "monthKey|filter" (see
+     * MonthResumeCodec). Partial decode like pending: corrupt entries
+     * never restore a cursor, readable months survive.
+     */
+    val monthResumeFlow: Flow<Map<String, MonthResumeState>> = data
+        .map { preferences -> preferences[PreferencesKeys.MONTH_RESUME] ?: "" }
+        .distinctUntilChanged()
+        .map { encoded -> MonthResumeCodec.decodeMap(encoded) }
+
+    /** True when any resume data is stored, including a corrupt tail. */
+    val hasSavedMonthResumeFlow: Flow<Boolean> = data
+        .map { preferences -> !preferences[PreferencesKeys.MONTH_RESUME].isNullOrEmpty() }
         .distinctUntilChanged()
 
     val sourceFavoriteFoldersFlow: Flow<Set<String>> = data
@@ -682,15 +698,14 @@ class PreferencesRepository @Inject constructor(
         if (mediaPaths.isEmpty()) return
         context.dataStore.edit { preferences ->
             val currentPaths = preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] ?: ""
-            val pathsSet = if (currentPaths.isEmpty()) {
-                mediaPaths
-            } else {
-                currentPaths.split(",")
-                    .filter { it.isNotBlank() }
-                    .toMutableSet()
-                    .apply { addAll(mediaPaths) }
+            val pathsSet = StringSetCodec.decode(currentPaths) + mediaPaths
+            val encoded = StringSetCodec.encode(pathsSet)
+            // Never report an apply as successful if the processed
+            // identity did not round-trip (comma/unicode filenames).
+            check(StringSetCodec.decode(encoded).containsAll(mediaPaths)) {
+                "Processed paths did not round-trip"
             }
-            preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] = pathsSet.joinToString(",")
+            preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] = encoded
         }
     }
 
@@ -708,6 +723,7 @@ class PreferencesRepository @Inject constructor(
         context.dataStore.edit { preferences ->
             preferences.remove(PreferencesKeys.PROCESSED_MEDIA_PATHS)
             preferences.remove(PreferencesKeys.MONTH_PENDING)
+            preferences.remove(PreferencesKeys.MONTH_RESUME)
         }
     }
 
@@ -715,13 +731,12 @@ class PreferencesRepository @Inject constructor(
         context.dataStore.edit { preferences ->
             val currentPaths = preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] ?: ""
             if (currentPaths.isNotEmpty()) {
-                val newPaths = currentPaths.split(',')
-                    .filter { path ->
-                        if (path.isBlank()) return@filter false
+                val newPaths = StringSetCodec.encode(
+                    StringSetCodec.decode(currentPaths).filter { path ->
                         val parent = try { File(path).parent } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
                         parent != folderPath
-                    }
-                    .joinToString(",")
+                    }.toSet()
+                )
                 preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] = newPaths
             }
         }
@@ -733,9 +748,10 @@ class PreferencesRepository @Inject constructor(
         context.dataStore.edit { preferences ->
             val currentPaths = preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] ?: ""
             if (currentPaths.isNotEmpty()) {
-                preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] = currentPaths.split(",")
-                    .filter { it.isNotBlank() && it !in ids }
-                    .joinToString(",")
+                preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] =
+                    StringSetCodec.encode(
+                        StringSetCodec.decode(currentPaths) - ids
+                    )
             }
         }
     }
@@ -774,6 +790,187 @@ class PreferencesRepository @Inject constructor(
     suspend fun clearMonthPending(monthKey: String, scopeItemIds: Set<String>? = null) =
         saveMonthPending(monthKey, emptySet(), scopeItemIds)
 
+    private fun putMonthResume(
+        preferences: androidx.datastore.preferences.core.MutablePreferences,
+        encoded: String
+    ) {
+        if (encoded.isEmpty()) {
+            preferences.remove(PreferencesKeys.MONTH_RESUME)
+        } else {
+            preferences[PreferencesKeys.MONTH_RESUME] = encoded
+        }
+    }
+
+    /** Saves one month-session cursor; other months/scopes survive. */
+    suspend fun saveMonthResume(state: MonthResumeState) {
+        context.dataStore.edit { preferences ->
+            putMonthResume(
+                preferences,
+                MonthResumeCodec.mergeIntoEncodedMap(
+                    preferences[PreferencesKeys.MONTH_RESUME] ?: "",
+                    state
+                )
+            )
+        }
+    }
+
+    /**
+     * Atomic pending + cursor write: a decision and the exact place
+     * it left the session land together, so process death/reboot can
+     * never restore one without the other.
+     */
+    suspend fun saveMonthPendingAndResume(
+        monthKey: String,
+        records: Set<String>,
+        scopeItemIds: Set<String>?,
+        resumeState: MonthResumeState,
+        processedRemovalIds: Set<String> = emptySet()
+    ) {
+        context.dataStore.edit { preferences ->
+            val encodedPending = MonthPendingCodec.mergeIntoEncodedMap(
+                preferences[PreferencesKeys.MONTH_PENDING] ?: "",
+                monthKey, records, scopeItemIds
+            )
+            if (encodedPending.isEmpty()) {
+                preferences.remove(PreferencesKeys.MONTH_PENDING)
+            } else {
+                preferences[PreferencesKeys.MONTH_PENDING] = encodedPending
+            }
+            putMonthResume(
+                preferences,
+                MonthResumeCodec.mergeIntoEncodedMap(
+                    preferences[PreferencesKeys.MONTH_RESUME] ?: "",
+                    resumeState
+                )
+            )
+            // Explicit re-decision of an already-applied item removes
+            // its processed mark in the same edit, so the new pending
+            // decision is not discarded as stale on restore.
+            if (processedRemovalIds.isNotEmpty()) {
+                val currentPaths =
+                    preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] ?: ""
+                if (currentPaths.isNotEmpty()) {
+                    preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] =
+                        StringSetCodec.encode(
+                            StringSetCodec.decode(currentPaths) -
+                                processedRemovalIds
+                        )
+                }
+            }
+        }
+    }
+
+    /** Atomic redo: forget processed + scoped pending + all cursors. */
+    suspend fun redoMonthSession(
+        monthKey: String,
+        scopeItemIds: Set<String>?,
+        forgetProcessedIds: Set<String>
+    ) {
+        context.dataStore.edit { preferences ->
+            if (forgetProcessedIds.isNotEmpty()) {
+                val currentPaths =
+                    preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] ?: ""
+                if (currentPaths.isNotEmpty()) {
+                    preferences[PreferencesKeys.PROCESSED_MEDIA_PATHS] =
+                        StringSetCodec.encode(
+                            StringSetCodec.decode(currentPaths) -
+                                forgetProcessedIds
+                        )
+                }
+            }
+            val encodedPending = MonthPendingCodec.mergeIntoEncodedMap(
+                preferences[PreferencesKeys.MONTH_PENDING] ?: "",
+                monthKey, emptySet(), scopeItemIds
+            )
+            if (encodedPending.isEmpty()) {
+                preferences.remove(PreferencesKeys.MONTH_PENDING)
+            } else {
+                preferences[PreferencesKeys.MONTH_PENDING] = encodedPending
+            }
+            putMonthResume(
+                preferences,
+                MonthResumeCodec.clearFromEncodedMap(
+                    preferences[PreferencesKeys.MONTH_RESUME] ?: "",
+                    monthKey
+                )
+            )
+        }
+    }
+
+    /**
+     * Atomic scoped pending clear plus cursor update/removal, used
+     * after a successful apply and by redo. [resumeState] null with
+     * [clearResumeForMonth] removes every scope of the month;
+     * [clearResumeFilter] removes only that scope.
+     */
+    suspend fun clearMonthPendingAndResume(
+        monthKey: String,
+        scopeItemIds: Set<String>?,
+        resumeState: MonthResumeState? = null,
+        clearResumeForMonth: Boolean = false,
+        clearResumeFilter: MediaTypeFilter? = null
+    ) {
+        context.dataStore.edit { preferences ->
+            val encodedPending = MonthPendingCodec.mergeIntoEncodedMap(
+                preferences[PreferencesKeys.MONTH_PENDING] ?: "",
+                monthKey, emptySet(), scopeItemIds
+            )
+            if (encodedPending.isEmpty()) {
+                preferences.remove(PreferencesKeys.MONTH_PENDING)
+            } else {
+                preferences[PreferencesKeys.MONTH_PENDING] = encodedPending
+            }
+            var encodedResume = preferences[PreferencesKeys.MONTH_RESUME] ?: ""
+            if (clearResumeForMonth) {
+                encodedResume = MonthResumeCodec.clearFromEncodedMap(
+                    encodedResume, monthKey
+                )
+            } else if (clearResumeFilter != null) {
+                encodedResume = MonthResumeCodec.clearFromEncodedMap(
+                    encodedResume, monthKey, clearResumeFilter
+                )
+            }
+            if (resumeState != null) {
+                encodedResume = MonthResumeCodec.mergeIntoEncodedMap(
+                    encodedResume, resumeState
+                )
+            }
+            putMonthResume(preferences, encodedResume)
+        }
+    }
+
+    /** Removes cursor state for one month scope, or all its scopes. */
+    suspend fun clearMonthResume(
+        monthKey: String,
+        filter: MediaTypeFilter? = null
+    ) {
+        context.dataStore.edit { preferences ->
+            putMonthResume(
+                preferences,
+                MonthResumeCodec.clearFromEncodedMap(
+                    preferences[PreferencesKeys.MONTH_RESUME] ?: "",
+                    monthKey, filter
+                )
+            )
+        }
+    }
+
+    /** Intentional exit to home: keep cursor, stop auto-resume. */
+    suspend fun deactivateMonthResume(
+        monthKey: String,
+        filter: MediaTypeFilter
+    ) {
+        context.dataStore.edit { preferences ->
+            putMonthResume(
+                preferences,
+                MonthResumeCodec.deactivateInEncodedMap(
+                    preferences[PreferencesKeys.MONTH_RESUME] ?: "",
+                    monthKey, filter
+                )
+            )
+        }
+    }
+
     /**
      * One atomic pending migration after the month-grouping change to
      * capture date: records move to their item's current month key so
@@ -784,19 +981,30 @@ class PreferencesRepository @Inject constructor(
      */
     suspend fun reconcileMonthPending(itemMonthKeys: Map<String, String>) {
         if (itemMonthKeys.isEmpty()) return
-        val currentEncoded = data.first()[PreferencesKeys.MONTH_PENDING] ?: return
-        if (MonthPendingCodec.reconcileEncodedMap(currentEncoded, itemMonthKeys) ==
-            currentEncoded
+        val current = data.first()
+        val currentPending = current[PreferencesKeys.MONTH_PENDING] ?: ""
+        val currentResume = current[PreferencesKeys.MONTH_RESUME] ?: ""
+        if (MonthPendingCodec.reconcileEncodedMap(currentPending, itemMonthKeys) ==
+            currentPending &&
+            MonthResumeCodec.reconcileEncodedMap(currentResume, itemMonthKeys) ==
+            currentResume
         ) return
         context.dataStore.edit { preferences ->
-            val encoded = preferences[PreferencesKeys.MONTH_PENDING] ?: return@edit
-            val reconciled = MonthPendingCodec.reconcileEncodedMap(encoded, itemMonthKeys)
-            if (reconciled != encoded) {
-                if (reconciled.isEmpty()) {
+            val encodedPending = preferences[PreferencesKeys.MONTH_PENDING] ?: ""
+            val reconciledPending =
+                MonthPendingCodec.reconcileEncodedMap(encodedPending, itemMonthKeys)
+            if (reconciledPending != encodedPending) {
+                if (reconciledPending.isEmpty()) {
                     preferences.remove(PreferencesKeys.MONTH_PENDING)
                 } else {
-                    preferences[PreferencesKeys.MONTH_PENDING] = reconciled
+                    preferences[PreferencesKeys.MONTH_PENDING] = reconciledPending
                 }
+            }
+            val encodedResume = preferences[PreferencesKeys.MONTH_RESUME] ?: ""
+            val reconciledResume =
+                MonthResumeCodec.reconcileEncodedMap(encodedResume, itemMonthKeys)
+            if (reconciledResume != encodedResume) {
+                putMonthResume(preferences, reconciledResume)
             }
         }
     }

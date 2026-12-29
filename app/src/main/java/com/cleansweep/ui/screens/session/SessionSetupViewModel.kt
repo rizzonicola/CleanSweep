@@ -34,6 +34,8 @@ import com.cleansweep.domain.session.MediaTypeFilter
 import com.cleansweep.domain.session.MonthSession
 import com.cleansweep.domain.session.MonthPendingCodec
 import com.cleansweep.domain.session.MonthPendingPersist
+import com.cleansweep.domain.session.MonthResumeCodec
+import com.cleansweep.domain.session.MonthResumeStage
 import com.cleansweep.domain.session.MonthSessionStore
 import com.cleansweep.domain.session.MonthSessions
 import com.cleansweep.domain.session.MonthSort
@@ -109,7 +111,9 @@ data class SessionSetupUiState(
     /** A month pending write failed and that month has not written
      *  successfully since (RR3): home toasts it on return, so a
      *  failed exit flush is never silent here. */
-    val monthPersistFailed: Boolean = false
+    val monthPersistFailed: Boolean = false,
+    /** One-shot cold-start navigation into the active month session. */
+    val autoResumeBucketIds: List<String>? = null
 )
 
 @HiltViewModel
@@ -434,6 +438,7 @@ class SessionSetupViewModel @Inject constructor(
     fun onHomeVisible() {
         homeVisible = true
         refreshMonthSessions()
+        maybeAutoResumeMonthSession()
     }
 
     fun onHomeHidden() {
@@ -645,11 +650,18 @@ class SessionSetupViewModel @Inject constructor(
         // through the shared persist-failed flag and retried next load.
         try {
             val pendingByMonth = preferencesRepository.monthPendingFlow.first()
-            if (pendingByMonth.isEmpty()) return
+            val resumeByKey = preferencesRepository.monthResumeFlow.first()
+            if (pendingByMonth.isEmpty() && resumeByKey.isEmpty()) return
             val pendingIds = pendingByMonth.values.asSequence()
                 .flatten()
                 .mapNotNull { MonthPendingCodec.decode(it)?.itemId }
-                .toSet()
+                .toSet() + resumeByKey.values.flatMap { state ->
+                    listOfNotNull(
+                        state.currentItemId,
+                        state.nextItemId,
+                        state.previousItemId
+                    ) + state.skippedIds + state.excludedIds
+                }
             if (pendingIds.isEmpty()) return
             // Only pending items need a month key: cost scales with the
             // pending count, not the whole library, on every load.
@@ -779,7 +791,96 @@ class SessionSetupViewModel @Inject constructor(
                     it.copy(monthSessions = grouped, hasMonthMedia = base.isNotEmpty())
                 }
             }
+            if (generation == regroupGeneration) {
+                maybeAutoResumeMonthSession()
+            }
         }
+    }
+
+    private var autoResumeCheckStarted = false
+
+    /**
+     * Cold-start/reboot auto-resume: if the app closed inside a month
+     * session, reopen that exact month+filter once home data is
+     * loaded. Manual month opening still restores the cursor even
+     * when this does not run. Any failure stays home and consumes
+     * the attempt for this process (no loop); the cursor itself is
+     * kept for manual re-entry.
+     */
+    private fun maybeAutoResumeMonthSession() {
+        if (MonthSessionStore.autoResumeConsumed || autoResumeCheckStarted) return
+        if (!homeVisible || !hasCompletedFirstMonthLoad ||
+            _uiState.value.isLoadingMonths
+        ) return
+        autoResumeCheckStarted = true
+        viewModelScope.launch {
+            try {
+                val resumeStates = preferencesRepository.monthResumeFlow.first()
+                val active = MonthResumeCodec.activeState(resumeStates)
+                if (active == null) {
+                    MonthSessionStore.autoResumeConsumed = true
+                    return@launch
+                }
+                val base = lastBaseSessions.firstOrNull { session ->
+                    MonthPendingCodec.pendingKey(
+                        session.month, session.isUnknownDate
+                    ) == active.monthKey
+                }
+                if (base == null) {
+                    MonthSessionStore.autoResumeConsumed = true
+                    return@launch
+                }
+                val reviewed = preferencesRepository.processedMediaPathsFlow.first()
+                val pendingIds = preferencesRepository.monthPendingFlow.first()
+                    .values.flatten()
+                    .mapNotNull { MonthPendingCodec.decode(it)?.itemId }
+                    .toSet()
+                val session = MonthSessions.deriveView(
+                    listOf(base), active.filter, MonthSort.NEWEST_FIRST,
+                    reviewed, pendingIds
+                ).firstOrNull()
+                if (session == null || session.items.isEmpty()) {
+                    MonthSessionStore.autoResumeConsumed = true
+                    return@launch
+                }
+                val scopeIds = session.items.mapTo(HashSet()) { it.id }
+                val hasPendingInScope = pendingIds.any { it in scopeIds }
+                if (active.stage == MonthResumeStage.COMPLETE &&
+                    active.skippedIds.none { it in scopeIds } &&
+                    !hasPendingInScope
+                ) {
+                    // Finished session: home Completed is enough.
+                    MonthSessionStore.autoResumeConsumed = true
+                    MonthPendingPersist.withWriteLock {
+                        preferencesRepository.deactivateMonthResume(
+                            active.monthKey, active.filter
+                        )
+                    }
+                    return@launch
+                }
+                _uiState.update {
+                    it.copy(
+                        sessionMode = SessionMode.MONTH,
+                        mediaTypeFilter = active.filter
+                    )
+                }
+                regroupMonths()
+                val bucketIds = startMonthSession(session)
+                MonthSessionStore.autoResumeConsumed = true
+                if (bucketIds.isNotEmpty()) {
+                    _uiState.update { it.copy(autoResumeBucketIds = bucketIds) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                MonthSessionStore.autoResumeConsumed = true
+                Log.e(logTag, "Auto-resume failed (${e.javaClass.simpleName})")
+            }
+        }
+    }
+
+    fun consumeAutoResumeNavigation() {
+        _uiState.update { it.copy(autoResumeBucketIds = null) }
     }
 
     /**
@@ -809,13 +910,33 @@ class SessionSetupViewModel @Inject constructor(
             }
             return emptyList()
         }
+        MonthSessionStore.autoResumeConsumed = true
         MonthSessionStore.set(session)
         return bucketIds
     }
 
     /** Folder sessions must never inherit a stale month hand-off. */
     fun startFolderSession(bucketIds: List<String>): List<String> {
+        MonthSessionStore.autoResumeConsumed = true
         MonthSessionStore.clear()
+        // Folder session is the foreground session now: a month
+        // cursor must not auto-resume over it on relaunch.
+        viewModelScope.launch {
+            try {
+                val active = MonthResumeCodec.activeState(
+                    preferencesRepository.monthResumeFlow.first()
+                ) ?: return@launch
+                MonthPendingPersist.withWriteLock {
+                    preferencesRepository.deactivateMonthResume(
+                        active.monthKey, active.filter
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(logTag, "Deactivate month resume failed (${e.javaClass.simpleName})")
+            }
+        }
         return bucketIds
     }
 

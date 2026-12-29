@@ -157,6 +157,13 @@ fun SessionSetupScreen(
     }
 
     // Handle toast messages
+    LaunchedEffect(uiState.autoResumeBucketIds) {
+        val bucketIds = uiState.autoResumeBucketIds
+        if (!bucketIds.isNullOrEmpty()) {
+            viewModel.consumeAutoResumeNavigation()
+            onStartSession(bucketIds)
+        }
+    }
     LaunchedEffect(uiState.toastMessage) {
         uiState.toastMessage?.let {
             Toast.makeText(context, it, Toast.LENGTH_LONG).show()

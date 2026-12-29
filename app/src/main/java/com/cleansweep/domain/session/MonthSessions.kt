@@ -84,6 +84,15 @@ object MonthSessionStore {
         private set
 
     /**
+     * Process-lifetime auto-resume guard: after a cold start home may
+     * reopen the active month session once. Intentional exit, manual
+     * session start, or a failed reconstruction consumes it, so the
+     * user can never be trapped in an auto-resume loop. Process death
+     * resets it naturally.
+     */
+    @Volatile var autoResumeConsumed: Boolean = false
+
+    /**
      * Ids validated as missing on disk while MediaStore still returns
      * them ("ghost" rows for files deleted outside the app). While an
      * item is known missing it is removed from every month source:
