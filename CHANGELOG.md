@@ -14,16 +14,7 @@ saltati restano tali finché non vengono esplicitamente ridecisi. Pulsante
 volume/mute e velocità video ora sempre leggibili sopra il video in ogni
 tema.
 
-Questa release include anche le modifiche preparate per la 1.0.5 ma mai
-pubblicate come release separata: esclusione dei file non-media
-misclassificati da MediaStore (in particolare TypeScript `.ts` scambiati per
-video MP2TS), swipe avviabile fuori dal riquadro, nome file che svanisce dopo
-circa tre secondi, revisita senza azzerare la decisione precedente, ripresa
-esatta di sessione/review dopo chiusura o riavvio, pulsanti review sempre
-visibili anche con molti elementi e preservazione dei nomi file con virgole
-nello stato salvato.
-
-## [1.0.5] — 29 dicembre 2026 (non pubblicata)
+## [1.0.5] — 29 dicembre 2026
 
 Esclusi dalle liste media i file di codice/testo e altri non-media che
 MediaStore classifica erroneamente come immagini o video: in particolare i
@@ -31,8 +22,12 @@ file TypeScript `.ts`, scambiati per video MP2TS, entrano solo con dimensioni
 o durata video reali (versionCode 6). La stessa classificazione ora copre
 anche cartelle e duplicati con formati prima assenti dallo scan su
 filesystem (ad esempio AVIF, JXL, RAW, M4V, M2TS), in coerenza con la vista
-per mese. La release v1.0.5 non è stata creata: queste modifiche sono
-state incluse nella v1.0.6.
+per mese. Swipe avviabile fuori dal riquadro dell'immagine, nome file che
+svanisce dopo circa tre secondi senza bloccare lo swipe sopra la pillola,
+revisita di un elemento già deciso senza azzerare la decisione precedente,
+ripresa esatta di sessione e review dopo chiusura dell'app o riavvio del
+telefono, pulsanti della review sempre visibili anche con molti elementi e
+preservazione dei nomi file con virgole nello stato salvato.
 
 ## [1.0.4] — 29 dicembre 2026
 
