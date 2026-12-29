@@ -76,3 +76,74 @@ class SwipeMappingTest {
         }
     }
 }
+
+class SwipeDragMathTest {
+
+    @Test
+    fun `slow drag locks from cumulative movement not single events`() {
+        val slop = 18f
+        var cumulative = 0f
+        var axis: com.cleansweep.ui.screens.swiper.SwipeDragAxis? = null
+        // Six 4px events: each is below slop, together they are a drag.
+        repeat(6) {
+            cumulative += 4f
+            axis = com.cleansweep.ui.screens.swiper.SwipeDragMath.axisFor(
+                cumulativeX = cumulative,
+                cumulativeY = 1f,
+                touchSlop = slop,
+                verticalEnabled = true
+            ) ?: axis
+        }
+        assertEquals(
+            com.cleansweep.ui.screens.swiper.SwipeDragAxis.HORIZONTAL,
+            axis
+        )
+    }
+
+    @Test
+    fun `displacement is continuous one to one after lock`() {
+        val math = com.cleansweep.ui.screens.swiper.SwipeDragMath
+        // A diagonal drag can lock at 30px: displacement still starts at
+        // zero there instead of jumping by 30 - touchSlop.
+        var previous = math.displacement(30f, lockedSign = 1f, anchorDistance = 30f)
+        assertEquals(0f, previous, 0.001f)
+        for (cumulative in listOf(34f, 38f, 42f, 30f, 0f, -20f)) {
+            val current = math.displacement(
+                cumulative, lockedSign = 1f, anchorDistance = 30f
+            )
+            // No dead zone when reversing through the origin.
+            assertEquals(cumulative - 30f, current, 0.001f)
+            previous = current
+        }
+        assertEquals(-50f, previous, 0.001f)
+    }
+
+    @Test
+    fun `vertical drag does not lock when swipe down is disabled`() {
+        val math = com.cleansweep.ui.screens.swiper.SwipeDragMath
+        assertEquals(
+            null,
+            math.axisFor(2f, 40f, touchSlop = 18f, verticalEnabled = false)
+        )
+        assertEquals(
+            com.cleansweep.ui.screens.swiper.SwipeDragAxis.HORIZONTAL,
+            math.axisFor(30f, 40f, touchSlop = 18f, verticalEnabled = false)
+        )
+        assertEquals(
+            null,
+            math.axisFor(19f, 100f, touchSlop = 18f, verticalEnabled = false)
+        )
+    }
+
+    @Test
+    fun `feedback progress and rotation ease without steps`() {
+        val math = com.cleansweep.ui.screens.swiper.SwipeDragMath
+        assertEquals(0f, math.smoothProgress(0f), 0.001f)
+        assertEquals(0.5f, math.smoothProgress(0.5f), 0.001f)
+        assertEquals(1f, math.smoothProgress(1f), 0.001f)
+        assertEquals(0f, math.rotationDegrees(0f, thresholdPx = 240f), 0.001f)
+        assertEquals(5f, math.rotationDegrees(240f, thresholdPx = 240f), 0.001f)
+        assertEquals(-5f, math.rotationDegrees(-240f, thresholdPx = 240f), 0.001f)
+        assertEquals(7f, math.rotationDegrees(600f, thresholdPx = 240f), 0.001f)
+    }
+}

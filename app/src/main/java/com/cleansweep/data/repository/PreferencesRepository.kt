@@ -38,6 +38,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.io.File
 import java.io.IOException
@@ -769,6 +770,33 @@ class PreferencesRepository @Inject constructor(
     /** Clears saved pending of one month, scoped like [saveMonthPending]. */
     suspend fun clearMonthPending(monthKey: String, scopeItemIds: Set<String>? = null) =
         saveMonthPending(monthKey, emptySet(), scopeItemIds)
+
+    /**
+     * One atomic pending migration after the month-grouping change to
+     * capture date: records move to their item's current month key so
+     * swiper restore finds them. Recomputed inside the DataStore edit
+     * from the stored string, so a concurrent scoped persist cannot be
+     * overwritten by a stale snapshot. No-op (and no edit) when there
+     * is no saved pending or nothing would move.
+     */
+    suspend fun reconcileMonthPending(itemMonthKeys: Map<String, String>) {
+        if (itemMonthKeys.isEmpty()) return
+        val currentEncoded = data.first()[PreferencesKeys.MONTH_PENDING] ?: return
+        if (MonthPendingCodec.reconcileEncodedMap(currentEncoded, itemMonthKeys) ==
+            currentEncoded
+        ) return
+        context.dataStore.edit { preferences ->
+            val encoded = preferences[PreferencesKeys.MONTH_PENDING] ?: return@edit
+            val reconciled = MonthPendingCodec.reconcileEncodedMap(encoded, itemMonthKeys)
+            if (reconciled != encoded) {
+                if (reconciled.isEmpty()) {
+                    preferences.remove(PreferencesKeys.MONTH_PENDING)
+                } else {
+                    preferences[PreferencesKeys.MONTH_PENDING] = reconciled
+                }
+            }
+        }
+    }
 
     suspend fun resetOnboarding() {
         context.dataStore.edit { preferences ->

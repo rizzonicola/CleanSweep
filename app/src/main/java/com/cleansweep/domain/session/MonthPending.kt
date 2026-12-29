@@ -34,6 +34,16 @@ object MonthPendingCodec {
 
     fun monthKey(month: YearMonth): String = "%04d-%02d".format(month.year, month.monthValue)
 
+    /** Stable pending key for the no-reliable-date bucket. Never a
+     *  fake YearMonth, so it cannot collide with a real month. */
+    const val UNKNOWN_DATE_KEY = "unknown-date"
+
+    fun pendingKey(month: YearMonth?, isUnknownDate: Boolean): String? = when {
+        isUnknownDate -> UNKNOWN_DATE_KEY
+        month != null -> monthKey(month)
+        else -> null
+    }
+
     fun encode(record: MonthPendingRecord): String = buildString {
         append('1') // format version
         appendField(record.itemId)
@@ -210,6 +220,40 @@ object MonthPendingCodec {
             decode(encoded)?.itemId in scopeItemIds
         }
         return (preserved + scopedReplacement).toSet()
+    }
+
+    /**
+     * Moves saved pending records to the month their item belongs to
+     * under current grouping ([itemMonthKeys]: itemId -> monthKey).
+     * Month grouping changed from DATE_ADDED to capture date, so a
+     * decision saved under the old month would otherwise be orphaned:
+     * home counts follow the item, but swiper restore reads only the
+     * opened month's key. Records for items absent from the map (file
+     * currently missing), undecodable records and the opaque corrupt
+     * remainder are preserved verbatim; exact duplicates collapse.
+     * Returns the stored string unchanged when nothing moves.
+     */
+    fun reconcileEncodedMap(
+        existingEncoded: String,
+        itemMonthKeys: Map<String, String>
+    ): String {
+        if (existingEncoded.isEmpty() || itemMonthKeys.isEmpty()) return existingEncoded
+        val decoded = decodeMapPartial(existingEncoded)
+        val reconciled = mutableMapOf<String, MutableSet<String>>()
+        var moved = false
+        for ((monthKey, records) in decoded.months) {
+            for (encoded in records) {
+                val itemId = decode(encoded)?.itemId
+                val targetKey = itemId?.let { itemMonthKeys[it] } ?: monthKey
+                if (targetKey != monthKey) moved = true
+                reconciled.getOrPut(targetKey) { mutableSetOf() } += encoded
+            }
+        }
+        if (!moved) return existingEncoded
+        return encodeMap(
+            reconciled.mapValues { it.value.toSet() },
+            decoded.opaqueRemainder
+        )
     }
 
     private fun StringBuilder.appendField(value: String?) {

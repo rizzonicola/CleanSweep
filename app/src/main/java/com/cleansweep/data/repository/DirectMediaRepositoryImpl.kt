@@ -105,6 +105,7 @@ class DirectMediaRepositoryImpl @Inject constructor(
         MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.DATA,
         MediaStore.Files.FileColumns.DISPLAY_NAME, MediaStore.Files.FileColumns.MIME_TYPE,
         MediaStore.Files.FileColumns.DATE_ADDED, MediaStore.Files.FileColumns.DATE_MODIFIED,
+        MediaStore.Files.FileColumns.DATE_TAKEN,
         MediaStore.Files.FileColumns.SIZE, MediaStore.Files.FileColumns.BUCKET_ID,
         MediaStore.Files.FileColumns.BUCKET_DISPLAY_NAME, MediaStore.Files.FileColumns.MEDIA_TYPE,
         MediaStore.Files.FileColumns.WIDTH, MediaStore.Files.FileColumns.HEIGHT,
@@ -188,6 +189,7 @@ class DirectMediaRepositoryImpl @Inject constructor(
         val mimeType: String?,
         val dateAdded: Long,
         val dateModified: Long,
+        val dateTaken: Long,
         val size: Long,
         val bucketId: String?,
         val bucketName: String?,
@@ -210,6 +212,7 @@ class DirectMediaRepositoryImpl @Inject constructor(
         var mimeType: String? = null
         var dateAdded: Long = 0
         var dateModified: Long = 0
+        var dateTaken: Long = 0
         var size: Long = 0
         var bucketId: String? = null
         var bucketName: String? = null
@@ -219,7 +222,7 @@ class DirectMediaRepositoryImpl @Inject constructor(
         var orientation: Int = 0
 
         fun toCache() = MediaStoreCache(
-            id, displayName, mimeType, dateAdded, dateModified, size,
+            id, displayName, mimeType, dateAdded, dateModified, dateTaken, size,
             bucketId, bucketName, isVideo, width, height, orientation
         )
     }
@@ -523,6 +526,10 @@ class DirectMediaRepositoryImpl @Inject constructor(
                 val mimeColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MIME_TYPE)
                 val dateAddedColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATE_ADDED)
                 val dateModifiedColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATE_MODIFIED)
+                // DATE_TAKEN is milliseconds (unlike ADDED/MODIFIED).
+                // Tolerate providers without the column: capture date
+                // is an enhancement, never a reason to lose the row.
+                val dateTakenColumn = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATE_TAKEN)
                 val sizeColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.SIZE)
                 val bucketIdColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.BUCKET_ID)
                 val bucketNameColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.BUCKET_DISPLAY_NAME)
@@ -540,6 +547,9 @@ class DirectMediaRepositoryImpl @Inject constructor(
                         row.mimeType = intern(cursor.getString(mimeColumn))
                         row.dateAdded = cursor.getLong(dateAddedColumn)
                         row.dateModified = cursor.getLong(dateModifiedColumn)
+                        row.dateTaken = if (dateTakenColumn >= 0 && !cursor.isNull(dateTakenColumn)) {
+                            cursor.getLong(dateTakenColumn)
+                        } else 0L
                         row.size = cursor.getLong(sizeColumn)
                         row.bucketId = intern(cursor.getString(bucketIdColumn))
                         row.bucketName = intern(cursor.getString(bucketNameColumn))
@@ -567,6 +577,7 @@ class DirectMediaRepositoryImpl @Inject constructor(
             mimeType = cache.mimeType,
             dateAdded = cache.dateAdded,
             dateModified = cache.dateModified,
+            dateTaken = cache.dateTaken,
             size = cache.size,
             bucketId = cache.bucketId,
             bucketName = cache.bucketName,
@@ -584,6 +595,7 @@ class DirectMediaRepositoryImpl @Inject constructor(
             mimeType = row.mimeType,
             dateAdded = row.dateAdded,
             dateModified = row.dateModified,
+            dateTaken = row.dateTaken,
             size = row.size,
             bucketId = row.bucketId,
             bucketName = row.bucketName,
@@ -593,6 +605,12 @@ class DirectMediaRepositoryImpl @Inject constructor(
             orientation = row.orientation
         )
 
+    private fun secondsToMillisSaturating(seconds: Long): Long = when {
+        seconds <= 0L -> seconds
+        seconds > Long.MAX_VALUE / 1000L -> Long.MAX_VALUE
+        else -> seconds * 1000L
+    }
+
     private fun mediaItemFromMediaStore(
         path: String,
         id: Long,
@@ -600,6 +618,7 @@ class DirectMediaRepositoryImpl @Inject constructor(
         mimeType: String?,
         dateAdded: Long,
         dateModified: Long,
+        dateTaken: Long,
         size: Long,
         bucketId: String?,
         bucketName: String?,
@@ -623,8 +642,12 @@ class DirectMediaRepositoryImpl @Inject constructor(
             uri = ContentUris.withAppendedId(externalFilesUri, id),
             displayName = displayName ?: path.substring(slash + 1),
             mimeType = mimeType ?: "application/octet-stream",
-            dateAdded = dateAdded * 1000, // MediaStore dates are in seconds
-            dateModified = dateModified * 1000,
+            // DATE_ADDED/MODIFIED are seconds; DATE_TAKEN is already
+            // milliseconds. Saturate instead of overflowing on absurd
+            // provider values: MonthSessions rejects far-future dates.
+            dateAdded = secondsToMillisSaturating(dateAdded),
+            dateModified = secondsToMillisSaturating(dateModified),
+            dateTaken = dateTaken,
             size = size,
             bucketId = bucketId ?: parentPath ?: "",
             bucketName = bucketName ?: parentPath?.substringAfterLast('/') ?: "",

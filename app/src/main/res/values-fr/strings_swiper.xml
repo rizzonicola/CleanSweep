@@ -47,4 +47,14 @@
     <string name="month_redo_videos">Refaire les vidéos de ce mois</string>
     <string name="month_redo_confirm_message_images">Les images de %1$s qui existent encore seront à nouveau affichées pour revue. Les éléments supprimés restent supprimés et les vidéos et les autres mois ne sont pas concernés.</string>
     <string name="month_redo_confirm_message_videos">Les vidéos de %1$s qui existent encore seront à nouveau affichées pour revue. Les éléments supprimés restent supprimés et les images et les autres mois ne sont pas concernés.</string>
+    <string name="month_unknown_complete_title">Éléments sans date fiable terminés</string>
+    <string name="month_unknown_complete_title_images">Images sans date fiable terminées</string>
+    <string name="month_unknown_complete_title_videos">Vidéos sans date fiable terminées</string>
+    <string name="month_unknown_redo">Refaire les éléments sans date fiable</string>
+    <string name="month_unknown_redo_images">Refaire les images sans date fiable</string>
+    <string name="month_unknown_redo_videos">Refaire les vidéos sans date fiable</string>
+    <string name="month_unknown_redo_confirm_title">Refaire les éléments sans date fiable ?</string>
+    <string name="month_unknown_redo_confirm_message">Les éléments sans date fiable encore existants seront affichés à nouveau. Les éléments supprimés restent supprimés et les autres mois ne sont pas concernés.</string>
+    <string name="month_unknown_redo_confirm_message_images">Les images sans date fiable encore existantes seront affichées à nouveau. Les éléments supprimés restent supprimés et les vidéos et autres mois ne sont pas concernés.</string>
+    <string name="month_unknown_redo_confirm_message_videos">Les vidéos sans date fiable encore existantes seront affichées à nouveau. Les éléments supprimés restent supprimés et les images et autres mois ne sont pas concernés.</string>
 </resources>

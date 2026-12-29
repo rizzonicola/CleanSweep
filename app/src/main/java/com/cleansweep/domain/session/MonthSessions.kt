@@ -24,7 +24,8 @@ enum class MonthStatus { NOT_STARTED, IN_PROGRESS, COMPLETE }
  * so they keep the month IN_PROGRESS even when nothing is left to decide.
  */
 data class MonthSession(
-    val month: YearMonth,
+    /** Null only for the no-reliable-date bucket ([isUnknownDate]). */
+    val month: YearMonth?,
     val items: List<MediaItem>,
     val reviewedCount: Int,
     val pendingCount: Int = 0,
@@ -35,8 +36,19 @@ data class MonthSession(
      *  Precomputed by [MonthSessions.group]/[MonthSessions.deriveView]
      *  off the main thread; the default only serves direct construction
      *  (tests), so tapping a month never rescans its items. */
-    val bucketIds: List<String> = bucketIdsOf(items)
+    val bucketIds: List<String> = bucketIdsOf(items),
+    /** True only for items with no reliable capture/fallback date.
+     *  This bucket is not a month and always sorts last. */
+    val isUnknownDate: Boolean = false
 ) {
+    init {
+        require(isUnknownDate == (month == null)) {
+            "Unknown-date bucket must have no month; dated sessions must have one"
+        }
+    }
+
+    val pendingKey: String
+        get() = MonthPendingCodec.pendingKey(month, isUnknownDate)!!
     val totalCount: Int get() = items.size
     val decidedCount: Int get() = minOf(totalCount, reviewedCount + pendingCount).coerceAtLeast(0)
     val remainingCount: Int get() = (totalCount - decidedCount).coerceAtLeast(0)
@@ -58,6 +70,7 @@ object MonthSessionStore {
     data class Snapshot(
         val token: String,
         val month: YearMonth?,
+        val isUnknownDate: Boolean = false,
         val items: List<MediaItem>,
         /** Media-type scope of [items], so completion/redo can declare
          *  it instead of claiming the whole month is done. */
@@ -151,7 +164,10 @@ object MonthSessionStore {
      * death).
      */
     fun set(session: MonthSession): String =
-        set(session.items, session.month, session.filter, idempotent = true)
+        set(
+            session.items, session.month, session.filter,
+            idempotent = true, isUnknownDate = session.isUnknownDate
+        )
 
     /**
      * Direct hand-off (redo). Always a fresh token unless
@@ -164,17 +180,21 @@ object MonthSessionStore {
         items: List<MediaItem>,
         month: YearMonth? = null,
         filter: MediaTypeFilter? = null,
-        idempotent: Boolean = false
+        idempotent: Boolean = false,
+        isUnknownDate: Boolean = false
     ): String = synchronized(lock) {
         val missing = _missingItemIds.value
         val distinctItems = items.distinctBy { it.id }
             .filterNot { it.id in missing }
         val current = snapshot
         val effectiveFilter = filter
-            ?: if (current != null && current.month == month) current.filter
+            ?: if (current != null && current.month == month &&
+                current.isUnknownDate == isUnknownDate
+            ) current.filter
             else MediaTypeFilter.ALL
         if (idempotent && current != null &&
             current.month == month &&
+            current.isUnknownDate == isUnknownDate &&
             current.filter == effectiveFilter &&
             current.items.size == distinctItems.size &&
             current.items.indices.all { current.items[it].id == distinctItems[it].id }
@@ -182,7 +202,9 @@ object MonthSessionStore {
             return@synchronized current.token
         }
         val token = java.util.UUID.randomUUID().toString()
-        snapshot = Snapshot(token, month, distinctItems, effectiveFilter)
+        snapshot = Snapshot(
+            token, month, isUnknownDate, distinctItems, effectiveFilter
+        )
         token
     }
 
@@ -292,9 +314,76 @@ object MonthRedo {
 }
 
 object MonthSessions {
-    /** Chronological key of an item: dateAdded, falling back to dateModified. */
-    fun effectiveMillis(item: MediaItem): Long =
-        (item.dateAdded.takeIf { it > 0 } ?: item.dateModified).coerceAtLeast(0)
+    // DATE_TAKEN sentinels cluster at the epoch (0, negative, or
+    // 1970-01-01 in some timezone); anything in the first two days is
+    // "unknown", not a real capture date.
+    private const val MIN_VALID_MILLIS = 2L * 24 * 60 * 60 * 1000
+    // Clock skew / timezone edits can put a real capture slightly in
+    // the future; a year of grace separates that from corrupt EXIF
+    // years (9999, overflowed values) that would create absurd months.
+    private const val MAX_FUTURE_MILLIS = 366L * 24 * 60 * 60 * 1000
+
+    private fun validMillis(candidate: Long, nowMillis: Long): Long? =
+        candidate.takeIf {
+            it > MIN_VALID_MILLIS && it <= nowMillis + MAX_FUTURE_MILLIS
+        }
+
+    /**
+     * Creation/capture key of an item: DATE_TAKEN first (EXIF/video
+     * metadata, so originals and edited copies share a period), then
+     * DATE_MODIFIED, then DATE_ADDED for screenshots/downloads/files
+     * without capture metadata. Absurd values (epoch sentinels, far
+     * future, overflow) are skipped per-field instead of grouping the
+     * item into a nonsense month. 0 only when every field is invalid.
+     */
+    fun effectiveMillis(
+        item: MediaItem,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Long =
+        validMillis(item.dateTaken, nowMillis)
+            ?: validMillis(item.dateModified, nowMillis)
+            ?: validMillis(item.dateAdded, nowMillis)
+            ?: 0L
+
+    /**
+     * Month order: creation date, then modification/addition time so an
+     * original precedes its later edited copy when capture dates tie,
+     * then id for a stable total order.
+     */
+    fun itemComparator(
+        nowMillis: Long = System.currentTimeMillis()
+    ): Comparator<MediaItem> = compareBy(
+        { effectiveMillis(it, nowMillis) },
+        {
+            // Original before edited copy on a capture tie. For the
+            // unknown bucket every valid field is absent, so fall back
+            // to the best raw value before the id tie-break: still a
+            // stable deterministic order, never a fake date.
+            validMillis(it.dateModified, nowMillis)
+                ?: validMillis(it.dateAdded, nowMillis)
+                ?: it.dateModified.takeIf { raw -> raw > 0L }
+                ?: it.dateAdded.takeIf { raw -> raw > 0L }
+                ?: Long.MAX_VALUE
+        },
+        { validMillis(it.dateAdded, nowMillis) ?: Long.MAX_VALUE },
+        { it.id }
+    )
+
+    fun hasReliableDate(
+        item: MediaItem,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean = effectiveMillis(item, nowMillis) != 0L
+
+    /** Capture/fallback month, or null for the unknown-date bucket. */
+    fun monthOf(
+        item: MediaItem,
+        zone: ZoneId = ZoneId.systemDefault(),
+        nowMillis: Long = System.currentTimeMillis()
+    ): YearMonth? {
+        val effective = effectiveMillis(item, nowMillis)
+        if (effective == 0L) return null
+        return YearMonth.from(Instant.ofEpochMilli(effective).atZone(zone))
+    }
 
     fun group(
         items: List<MediaItem>,
@@ -302,7 +391,8 @@ object MonthSessions {
         sort: MonthSort = MonthSort.NEWEST_FIRST,
         reviewedIds: Set<String> = emptySet(),
         pendingIds: Set<String> = emptySet(),
-        zone: ZoneId = ZoneId.systemDefault()
+        zone: ZoneId = ZoneId.systemDefault(),
+        nowMillis: Long = System.currentTimeMillis()
     ): List<MonthSession> {
         val filtered = items.filter {
             when (filter) {
@@ -311,13 +401,15 @@ object MonthSessions {
                 MediaTypeFilter.VIDEOS -> it.isVideo
             }
         }
-        val byMonth = filtered.groupBy { item ->
-            YearMonth.from(Instant.ofEpochMilli(effectiveMillis(item)).atZone(zone))
+        val (datedItems, unknownItems) = filtered.partition {
+            hasReliableDate(it, nowMillis)
         }
-        val sessions = byMonth.map { (month, monthItems) ->
-            // Strict chronological order inside the month, id tie-break:
-            // the swiper queue and its first page rely on this order.
-            val ordered = monthItems.sortedWith(compareBy({ effectiveMillis(it) }, { it.id }))
+        val byMonth = datedItems.groupBy { item -> monthOf(item, zone, nowMillis)!! }
+        val comparator = itemComparator(nowMillis)
+        val datedSessions = byMonth.map { (month, monthItems) ->
+            // Strict creation order inside the month: the swiper queue
+            // and its first page rely on this order.
+            val ordered = monthItems.sortedWith(comparator)
             val reviewed = ordered.count { it.id in reviewedIds }
             // Pending only counts items not already reviewed, so a stale
             // pending record for an applied item never double-counts.
@@ -331,10 +423,27 @@ object MonthSessions {
                 bucketIds = MonthSession.bucketIdsOf(ordered)
             )
         }
-        return when (sort) {
-            MonthSort.NEWEST_FIRST -> sessions.sortedByDescending { it.month }
-            MonthSort.OLDEST_FIRST -> sessions.sortedBy { it.month }
+        val sortedDated = when (sort) {
+            MonthSort.NEWEST_FIRST -> datedSessions.sortedByDescending { it.month }
+            MonthSort.OLDEST_FIRST -> datedSessions.sortedBy { it.month }
         }
+        if (unknownItems.isEmpty()) return sortedDated
+        // Extreme case only: no reliable capture or fallback date.
+        // Always last, whichever way real months are sorted.
+        val orderedUnknown = unknownItems.sortedWith(comparator)
+        val reviewed = orderedUnknown.count { it.id in reviewedIds }
+        val pending = orderedUnknown.count {
+            it.id in pendingIds && it.id !in reviewedIds
+        }
+        return sortedDated + MonthSession(
+            month = null,
+            items = orderedUnknown,
+            reviewedCount = reviewed,
+            pendingCount = pending,
+            filter = filter,
+            bucketIds = MonthSession.bucketIdsOf(orderedUnknown),
+            isUnknownDate = true
+        )
     }
 
     /**
@@ -368,6 +477,7 @@ object MonthSessions {
                 reviewedCount = reviewed,
                 pendingCount = pending,
                 filter = filter,
+                isUnknownDate = session.isUnknownDate,
                 // Unfiltered items are the base items: reuse the
                 // bucket list computed during grouping.
                 bucketIds = if (filter == MediaTypeFilter.ALL) session.bucketIds
@@ -376,7 +486,13 @@ object MonthSessions {
         }
         return when (sort) {
             MonthSort.NEWEST_FIRST -> viewed
-            MonthSort.OLDEST_FIRST -> viewed.asReversed()
+            // Base is newest-first with unknown last; reversing the
+            // whole list would put unknown first, so reverse dated
+            // sessions only and keep the bucket at the very end.
+            MonthSort.OLDEST_FIRST -> {
+                val (dated, unknown) = viewed.partition { !it.isUnknownDate }
+                dated.asReversed() + unknown
+            }
         }
     }
 }

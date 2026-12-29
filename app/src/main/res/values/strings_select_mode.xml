@@ -35,4 +35,6 @@
     <string name="month_empty_clear_filter">Show all media</string>
     <string name="month_empty_clear_search_filter">Clear search and filter</string>
     <string name="month_session_unavailable">This month cannot be opened: its items have no folder.</string>
+    <string name="month_unknown_date_title">No reliable date</string>
+    <string name="select_mode_unknown_date_a11y">%1$s, %2$d of %3$d reviewed. Open no-reliable-date session.</string>
 </resources>

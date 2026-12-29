@@ -47,4 +47,14 @@
     <string name="month_redo_videos">Rifai i video di questo mese</string>
     <string name="month_redo_confirm_message_images">Le immagini di %1$s ancora esistenti verranno mostrate di nuovo per la revisione. Gli elementi cancellati restano cancellati e video e altri mesi non vengono toccati.</string>
     <string name="month_redo_confirm_message_videos">I video di %1$s ancora esistenti verranno mostrati di nuovo per la revisione. Gli elementi cancellati restano cancellati e immagini e altri mesi non vengono toccati.</string>
+    <string name="month_unknown_complete_title">Elementi senza data affidabile completati</string>
+    <string name="month_unknown_complete_title_images">Immagini senza data affidabile completate</string>
+    <string name="month_unknown_complete_title_videos">Video senza data affidabile completati</string>
+    <string name="month_unknown_redo">Rifai elementi senza data affidabile</string>
+    <string name="month_unknown_redo_images">Rifai immagini senza data affidabile</string>
+    <string name="month_unknown_redo_videos">Rifai video senza data affidabile</string>
+    <string name="month_unknown_redo_confirm_title">Rifare gli elementi senza data affidabile?</string>
+    <string name="month_unknown_redo_confirm_message">Gli elementi senza data affidabile ancora esistenti saranno mostrati di nuovo. Gli elementi eliminati restano eliminati e gli altri mesi non sono interessati.</string>
+    <string name="month_unknown_redo_confirm_message_images">Le immagini senza data affidabile ancora esistenti saranno mostrate di nuovo. Gli elementi eliminati restano eliminati e video e altri mesi non sono interessati.</string>
+    <string name="month_unknown_redo_confirm_message_videos">I video senza data affidabile ancora esistenti saranno mostrati di nuovo. Gli elementi eliminati restano eliminati e immagini e altri mesi non sono interessati.</string>
 </resources>

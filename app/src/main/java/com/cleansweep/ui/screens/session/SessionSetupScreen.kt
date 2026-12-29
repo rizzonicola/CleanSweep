@@ -139,19 +139,19 @@ fun SessionSetupScreen(
     // Accent-insensitive: "decembre" matches "décembre".
     val appLocale = rememberAppLocale()
     val monthFormatter = remember(appLocale) { monthYearFormatter(appLocale) }
+    val unknownDateLabel = stringResource(R.string.month_unknown_date_title)
     val visibleMonthSessions = remember(
-        uiState.monthSessions, uiState.monthSearchQuery, appLocale, monthFormatter
+        uiState.monthSessions, uiState.monthSearchQuery, appLocale,
+        monthFormatter, unknownDateLabel
     ) {
         val query = normalizeForMonthSearch(uiState.monthSearchQuery.trim())
         if (query.isEmpty()) {
             uiState.monthSessions
         } else {
             uiState.monthSessions.filter { session ->
-                session.month.toString().contains(query) ||
-                    normalizeForMonthSearch(session.month.month.name).contains(query) ||
-                    normalizeForMonthSearch(
-                        session.month.format(monthFormatter)
-                    ).contains(query)
+                monthSessionMatchesSearch(
+                    session, query, monthFormatter, unknownDateLabel
+                )
             }
         }
     }

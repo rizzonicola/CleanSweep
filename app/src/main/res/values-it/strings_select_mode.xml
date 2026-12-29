@@ -37,4 +37,6 @@
     <string name="month_empty_clear_filter">Mostra tutti i media</string>
     <string name="month_empty_clear_search_filter">Azzera ricerca e filtro</string>
     <string name="month_session_unavailable">Questo mese non può essere aperto: i suoi elementi non hanno una cartella.</string>
+    <string name="month_unknown_date_title">Senza data affidabile</string>
+    <string name="select_mode_unknown_date_a11y">%1$s, %2$d di %3$d rivisti. Apri la sessione senza data affidabile.</string>
 </resources>

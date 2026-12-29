@@ -46,4 +46,14 @@
     <string name="month_redo_videos">Redo videos of this month</string>
     <string name="month_redo_confirm_message_images">Images from %1$s that still exist will be shown again for review. Deleted items stay deleted, and videos and other months are not affected.</string>
     <string name="month_redo_confirm_message_videos">Videos from %1$s that still exist will be shown again for review. Deleted items stay deleted, and images and other months are not affected.</string>
+    <string name="month_unknown_complete_title">No-reliable-date items completed</string>
+    <string name="month_unknown_complete_title_images">Images with no reliable date completed</string>
+    <string name="month_unknown_complete_title_videos">Videos with no reliable date completed</string>
+    <string name="month_unknown_redo">Redo no-reliable-date items</string>
+    <string name="month_unknown_redo_images">Redo no-reliable-date images</string>
+    <string name="month_unknown_redo_videos">Redo no-reliable-date videos</string>
+    <string name="month_unknown_redo_confirm_title">Redo no-reliable-date items?</string>
+    <string name="month_unknown_redo_confirm_message">Items with no reliable date that still exist will be shown again for review. Deleted items stay deleted, and other months are not affected.</string>
+    <string name="month_unknown_redo_confirm_message_images">Images with no reliable date that still exist will be shown again for review. Deleted items stay deleted, and videos and other months are not affected.</string>
+    <string name="month_unknown_redo_confirm_message_videos">Videos with no reliable date that still exist will be shown again for review. Deleted items stay deleted, and images and other months are not affected.</string>
 </resources>

@@ -12,9 +12,12 @@ package com.cleansweep.p0
 import com.cleansweep.data.model.MediaItem
 import com.cleansweep.domain.session.MediaTypeFilter
 import com.cleansweep.domain.session.MonthSessionStore
+import com.cleansweep.domain.session.MonthPendingCodec
 import com.cleansweep.domain.session.MonthSessions
 import com.cleansweep.domain.session.MonthSort
 import com.cleansweep.domain.session.MonthStatus
+import com.cleansweep.ui.screens.session.monthSessionMatchesSearch
+import com.cleansweep.ui.screens.session.monthYearFormatter
 import com.cleansweep.ui.screens.session.normalizeForMonthSearch
 import com.cleansweep.ui.screens.swiper.PendingChange
 import com.cleansweep.ui.screens.swiper.SwiperAction
@@ -94,6 +97,229 @@ class MonthSessionsRedesignTest {
         assertEquals(
             YearMonth.of(2026, 12),
             MonthSessions.group(listOf(fallback), zone = ZoneId.of("Europe/Rome")).single().month
+        )
+    }
+
+    @Test
+    fun `data di scatto vince su modifica e aggiunta`() {
+        // Originale scattato a settembre, modificato a novembre e
+        // aggiunto/indiciato a dicembre: resta nel periodo di scatto,
+        // cosi originale e copia modificata sono confrontabili.
+        val edited = item(
+            "/dcim/edited.jpg", "2026-12-10T12:00:00Z",
+            dateTakenMillis = Instant.parse("2026-09-15T12:00:00Z").toEpochMilli(),
+            dateModifiedMillis = Instant.parse("2026-11-20T12:00:00Z").toEpochMilli()
+        )
+        val session = MonthSessions.group(
+            listOf(edited), zone = UTC,
+            nowMillis = Instant.parse("2026-12-29T12:00:00Z").toEpochMilli()
+        ).single()
+        assertEquals(YearMonth.of(2026, 9), session.month)
+    }
+
+    @Test
+    fun `fallback creazione modifica poi aggiunta`() {
+        val now = Instant.parse("2026-12-29T12:00:00Z").toEpochMilli()
+        // Screenshot/download senza DATE_TAKEN: vale la modifica.
+        val screenshot = item(
+            "/screenshots/a.png", "2026-12-10T12:00:00Z",
+            dateModifiedMillis = Instant.parse("2026-10-03T12:00:00Z").toEpochMilli()
+        )
+        assertEquals(
+            YearMonth.of(2026, 10),
+            MonthSessions.group(listOf(screenshot), zone = UTC, nowMillis = now)
+                .single().month
+        )
+        // DATE_TAKEN sentinella epoch e DATE_MODIFIED assurda: aggiunta.
+        val download = item(
+            "/download/b.jpg", "2026-11-05T12:00:00Z",
+            dateTakenMillis = 1_000L,
+            dateModifiedMillis = Long.MAX_VALUE
+        )
+        assertEquals(
+            YearMonth.of(2026, 11),
+            MonthSessions.group(listOf(download), zone = UTC, nowMillis = now)
+                .single().month
+        )
+    }
+
+    @Test
+    fun `date taken assurde ricadono senza mesi nonsense`() {
+        val now = Instant.parse("2026-12-29T12:00:00Z").toEpochMilli()
+        for (absurd in listOf(-5L, 0L, 1_000L, Long.MAX_VALUE,
+            Instant.parse("9999-01-01T00:00:00Z").toEpochMilli())) {
+            val media = item(
+                "/dcim/x.jpg", "2026-10-10T12:00:00Z",
+                dateTakenMillis = absurd
+            )
+            assertEquals(
+                "dateTaken=$absurd",
+                YearMonth.of(2026, 10),
+                MonthSessions.group(listOf(media), zone = UTC, nowMillis = now)
+                    .single().month
+            )
+        }
+    }
+
+    @Test
+    fun `originale prima della copia modificata a parita di scatto`() {
+        val taken = Instant.parse("2026-09-15T12:00:00Z").toEpochMilli()
+        // Id alfabetico inverso: deve vincere dateModified, non l'id.
+        val original = item(
+            "/dcim/z-original.jpg", "2026-09-15T12:00:00Z",
+            dateTakenMillis = taken,
+            dateModifiedMillis = Instant.parse("2026-09-15T12:01:00Z").toEpochMilli()
+        )
+        val edited = item(
+            "/dcim/a-edited.jpg", "2026-11-20T12:00:00Z",
+            dateTakenMillis = taken,
+            dateModifiedMillis = Instant.parse("2026-11-20T12:00:00Z").toEpochMilli()
+        )
+        val session = MonthSessions.group(
+            listOf(edited, original), zone = UTC,
+            nowMillis = Instant.parse("2026-12-29T12:00:00Z").toEpochMilli()
+        ).single()
+        assertEquals(YearMonth.of(2026, 9), session.month)
+        assertEquals(
+            listOf("/dcim/z-original.jpg", "/dcim/a-edited.jpg"),
+            session.items.map { it.id }
+        )
+    }
+
+    @Test
+    fun `senza data affidabile solo casi estremi e sempre ultimo`() {
+        val now = Instant.parse("2026-12-29T12:00:00Z").toEpochMilli()
+        val dated = item("/dcim/dec.jpg", "2026-12-10T12:00:00Z")
+        // Screenshot senza EXIF ma con modifica sensata: resta nel mese.
+        val screenshot = item(
+            "/screenshots/shot.png", "2026-11-10T12:00:00Z",
+            dateTakenMillis = 0L
+        )
+        val unknownB = item(
+            "/dcim/b-unknown.jpg", "2026-12-10T12:00:00Z",
+            dateTakenMillis = Long.MAX_VALUE,
+            dateModifiedMillis = -1L,
+            dateAddedMillis = 1_000L
+        )
+        val unknownA = item(
+            "/dcim/a-unknown.jpg", "2026-12-10T12:00:00Z",
+            dateTakenMillis = 0L,
+            dateModifiedMillis = 0L,
+            dateAddedMillis = 0L
+        )
+        val items = listOf(unknownB, dated, unknownA, screenshot)
+        for (sort in MonthSort.entries) {
+            val sessions = MonthSessions.group(
+                items, sort = sort, zone = UTC, nowMillis = now,
+                reviewedIds = setOf(unknownA.id),
+                pendingIds = setOf(unknownB.id)
+            )
+            assertEquals(3, sessions.size)
+            val unknown = sessions.last()
+            assertTrue(unknown.isUnknownDate)
+            assertNull(unknown.month)
+            assertEquals(MonthPendingCodec.UNKNOWN_DATE_KEY, unknown.pendingKey)
+            // Stable bucket order: best raw fallback first (b has a raw
+            // added value, a has none), then id.
+            assertEquals(
+                listOf("/dcim/b-unknown.jpg", "/dcim/a-unknown.jpg"),
+                unknown.items.map { it.id }
+            )
+            assertEquals(1, unknown.reviewedCount)
+            assertEquals(1, unknown.pendingCount)
+            assertEquals(2, unknown.decidedCount)
+        }
+        // Assente quando vuoto.
+        assertTrue(
+            MonthSessions.group(listOf(dated, screenshot), zone = UTC, nowMillis = now)
+                .none { it.isUnknownDate }
+        )
+    }
+
+    @Test
+    fun `unknown ultimo anche in deriveView e filtro tipo`() {
+        val now = Instant.parse("2026-12-29T12:00:00Z").toEpochMilli()
+        val items = listOf(
+            item("/dcim/dec.jpg", "2026-12-10T12:00:00Z"),
+            item("/dcim/nov.jpg", "2026-11-10T12:00:00Z"),
+            item(
+                "/dcim/unknown.jpg", "2026-12-10T12:00:00Z",
+                dateModifiedMillis = 0L, dateAddedMillis = 0L
+            ),
+            item(
+                "/dcim/unknown.mp4", "2026-12-10T12:00:00Z", isVideo = true,
+                dateModifiedMillis = 0L, dateAddedMillis = 0L
+            )
+        )
+        val base = MonthSessions.group(items, zone = UTC, nowMillis = now)
+        val oldestImages = MonthSessions.deriveView(
+            base, MediaTypeFilter.IMAGES, MonthSort.OLDEST_FIRST,
+            reviewedIds = emptySet(), pendingIds = setOf("/dcim/unknown.jpg")
+        )
+        assertEquals(
+            listOf(YearMonth.of(2026, 11), YearMonth.of(2026, 12), null),
+            oldestImages.map { it.month }
+        )
+        assertEquals(listOf("/dcim/unknown.jpg"), oldestImages.last().items.map { it.id })
+        assertEquals(1, oldestImages.last().pendingCount)
+        val videos = MonthSessions.deriveView(
+            base, MediaTypeFilter.VIDEOS, MonthSort.NEWEST_FIRST,
+            reviewedIds = emptySet(), pendingIds = emptySet()
+        )
+        assertEquals(1, videos.size)
+        assertTrue(videos.single().isUnknownDate)
+    }
+
+    @Test
+    fun `ricerca trova bucket senza data e non mesi reali`() {
+        val now = Instant.parse("2026-12-29T12:00:00Z").toEpochMilli()
+        val sessions = MonthSessions.group(
+            listOf(
+                item("/dcim/dec.jpg", "2026-12-10T12:00:00Z"),
+                item(
+                    "/dcim/unknown.jpg", "2026-12-10T12:00:00Z",
+                    dateModifiedMillis = 0L, dateAddedMillis = 0L
+                )
+            ),
+            zone = UTC, nowMillis = now
+        )
+        val formatter = monthYearFormatter(java.util.Locale.ITALIAN)
+        for (query in listOf("senza data", "unknown", "sans date", "affidabile")) {
+            val matches = sessions.filter {
+                monthSessionMatchesSearch(
+                    it, normalizeForMonthSearch(query), formatter,
+                    "Senza data affidabile"
+                )
+            }
+            assertEquals(query, 1, matches.size)
+            assertTrue(matches.single().isUnknownDate)
+        }
+        val december = sessions.filter {
+            monthSessionMatchesSearch(
+                it, normalizeForMonthSearch("dicembre"), formatter,
+                "Senza data affidabile"
+            )
+        }
+        assertEquals(listOf(YearMonth.of(2026, 12)), december.map { it.month })
+    }
+
+    @Test
+    fun `hand off unknown conserva flag e chiave pending distinta`() {
+        val unknown = item(
+            "/dcim/unknown.jpg", "2026-12-10T12:00:00Z",
+            dateModifiedMillis = 0L, dateAddedMillis = 0L
+        )
+        val session = MonthSessions.group(
+            listOf(unknown), zone = UTC,
+            nowMillis = Instant.parse("2026-12-29T12:00:00Z").toEpochMilli()
+        ).single()
+        MonthSessionStore.set(session)
+        val snapshot = MonthSessionStore.snapshot!!
+        assertNull(snapshot.month)
+        assertTrue(snapshot.isUnknownDate)
+        assertEquals(
+            MonthPendingCodec.UNKNOWN_DATE_KEY,
+            MonthPendingCodec.pendingKey(snapshot.month, snapshot.isUnknownDate)
         )
     }
 
@@ -342,7 +568,10 @@ class MonthSessionsRedesignTest {
         id: String,
         isoInstant: String,
         isVideo: Boolean = false,
-        dateAddedZero: Boolean = false
+        dateAddedZero: Boolean = false,
+        dateTakenMillis: Long = 0L,
+        dateModifiedMillis: Long? = null,
+        dateAddedMillis: Long? = null
     ): MediaItem {
         val millis = Instant.parse(isoInstant).toEpochMilli()
         val media = UNSAFE.allocateInstance(MediaItem::class.java) as MediaItem
@@ -350,8 +579,12 @@ class MonthSessionsRedesignTest {
         setField(media, "uri", null)
         setField(media, "displayName", id.substringAfterLast("/"))
         setField(media, "mimeType", if (isVideo) "video/mp4" else "image/jpeg")
-        setField(media, "dateAdded", if (dateAddedZero) 0L else millis)
-        setField(media, "dateModified", millis)
+        setField(
+            media, "dateAdded",
+            if (dateAddedZero) 0L else dateAddedMillis ?: millis
+        )
+        setField(media, "dateModified", dateModifiedMillis ?: millis)
+        setField(media, "dateTaken", dateTakenMillis)
         setField(media, "size", 1_000L)
         setField(media, "bucketId", id.substringBeforeLast("/", ""))
         setField(media, "bucketName", "test")

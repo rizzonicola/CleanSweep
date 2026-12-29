@@ -28,8 +28,6 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -62,7 +60,6 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
@@ -109,10 +106,10 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /**
- * Base settings row: title over a secondary description, at least 48dp
- * tall. Clickable rows get button semantics and a ripple; the long-press
- * only variant (copy version) keeps the plain gesture so it does not
- * advertise a click it does not have.
+ * Compact settings row from the approved proposal: title and a short
+ * summary on the left, chevron on the right for actionable rows. Rows
+ * live inside a grouped section surface with dividers, instead of every
+ * setting being expanded with its own full-width field and large gaps.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -124,7 +121,7 @@ private fun SettingsItem(
 ) {
     val baseModifier = Modifier
         .fillMaxWidth()
-        .heightIn(min = 48.dp)
+        .heightIn(min = 56.dp)
     val modifier = when {
         onClick != null -> baseModifier.combinedClickable(
             role = Role.Button,
@@ -137,17 +134,30 @@ private fun SettingsItem(
         else -> baseModifier
     }
 
-    Column(
-        modifier = modifier.padding(vertical = 6.dp),
-        verticalArrangement = Arrangement.Center
+    Row(
+        modifier = modifier.padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(text = title, style = MaterialTheme.typography.titleMedium)
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = summary,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, style = MaterialTheme.typography.titleMedium)
+            if (summary.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        if (onClick != null) {
+            Spacer(modifier = Modifier.width(12.dp))
+            Icon(
+                imageVector = AppIcons.AutoMirrored.Filled.ArrowForwardIos,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.size(18.dp)
+            )
+        }
     }
 }
 
@@ -170,10 +180,10 @@ private fun SettingsItem(
 private fun CreditsLinkRow(title: String, summary: String, url: String) {
     val context = LocalContext.current
     val openDescription = stringResource(R.string.credits_open_link_desc, title)
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = 56.dp)
             .semantics { contentDescription = openDescription }
             .clickable(role = Role.Button) {
                 try {
@@ -182,27 +192,38 @@ private fun CreditsLinkRow(title: String, summary: String, url: String) {
                     // No browser available: credits stay readable in place.
                 }
             }
-            .padding(vertical = 8.dp),
-        verticalArrangement = Arrangement.Center
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(text = title, style = MaterialTheme.typography.titleMedium)
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = summary,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            text = url.removePrefix("https://"),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.primary
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, style = MaterialTheme.typography.titleMedium)
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = url.removePrefix("https://"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Icon(
+            imageVector = AppIcons.AutoMirrored.Filled.ArrowForwardIos,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.size(18.dp)
         )
     }
 }
 
 @Composable
 private fun CreditsSection() {
-    Column {
+    Column(modifier = Modifier.padding(vertical = 10.dp)) {
         Text(
             text = stringResource(R.string.credits_title),
             style = MaterialTheme.typography.titleMedium
@@ -212,16 +233,19 @@ private fun CreditsSection() {
             summary = stringResource(R.string.credits_maintainer_desc),
             url = "https://github.com/rizzonicola"
         )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         CreditsLinkRow(
             title = stringResource(R.string.credits_original_title),
             summary = stringResource(R.string.credits_original_desc),
             url = "https://github.com/loopotto/CleanSweep"
         )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         CreditsLinkRow(
             title = stringResource(R.string.credits_cleanify_title),
             summary = stringResource(R.string.credits_cleanify_desc),
             url = "https://github.com/mini-page/Cleanify"
         )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         CreditsLinkRow(
             title = stringResource(R.string.credits_license_title),
             summary = stringResource(R.string.credits_license_desc),
@@ -234,6 +258,10 @@ private data class SettingContent(
     val titleRes: Int,
     val summaryAnnotated: AnnotatedString? = null,
     val keywords: List<String> = emptyList(),
+    // Conditional rows (accent colour, duplicate folder list) are removed
+    // from the section entirely when hidden: no empty grouped-surface row,
+    // divider or gap is left behind.
+    val visible: Boolean = true,
     val content: @Composable () -> Unit
 )
 
@@ -293,7 +321,6 @@ fun SettingsScreen(
 
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
-    val configuration = LocalConfiguration.current
     val appLocale = rememberAppLocale()
 
     LaunchedEffect(uiState.toastMessage) {
@@ -412,8 +439,10 @@ fun SettingsScreen(
         },
         contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { paddingValues ->
-        val settingSections = remember {
-            listOf(
+        // Not remembered: the content lambdas capture current setting
+        // values, and a remembered list kept the first composition's
+        // values, so rows could show stale state after a change.
+        val settingSections = listOf(
                 SettingSection(
                     titleRes = R.string.appearance_section_title,
                     items = listOf(
@@ -454,13 +483,16 @@ fun SettingsScreen(
                                 enabled = supportsDynamicColors
                             )
                         },
-                        SettingContent(titleRes = R.string.accent_color_title, keywords = listOf("customize colors")) {
-                            AnimatedVisibility(visible = colorTheme == AppColorTheme.CLASSIC && (!useDynamicColors || !supportsDynamicColors)) {
-                                AccentColorSetting(
-                                    currentAccentKey = accentColorKey,
-                                    onClick = viewModel::showAccentColorDialog
-                                )
-                            }
+                        SettingContent(
+                            titleRes = R.string.accent_color_title,
+                            keywords = listOf("customize colors"),
+                            visible = colorTheme == AppColorTheme.CLASSIC &&
+                                (!useDynamicColors || !supportsDynamicColors)
+                        ) {
+                            AccentColorSetting(
+                                currentAccentKey = accentColorKey,
+                                onClick = viewModel::showAccentColorDialog
+                            )
                         },
                         SettingContent(titleRes = R.string.folder_name_position_title, keywords = listOf("above", "below", "hidden")) {
                             SettingSelector(
@@ -703,29 +735,28 @@ fun SettingsScreen(
                                 getDisplayName = { getScanScopeDisplayName(it) }
                             )
                         },
-                        SettingContent(titleRes = R.string.manage_include_list, keywords = listOf("folders", "include", "exclude")) {
-                            AnimatedVisibility(
-                                visible = duplicateScanScope != DuplicateScanScope.ALL_FILES,
-                                enter = fadeIn(),
-                                exit = fadeOut()
-                            ) {
-                                val title = if (duplicateScanScope == DuplicateScanScope.INCLUDE_LIST) {
-                                    stringResource(R.string.manage_include_list)
-                                } else {
-                                    stringResource(R.string.manage_exclude_list)
-                                }
-                                val listSize = if (duplicateScanScope == DuplicateScanScope.INCLUDE_LIST) duplicateScanIncludeList.size else duplicateScanExcludeList.size
-
-                                Column {
-                                    Spacer(Modifier.height(8.dp))
-                                    OutlinedButton(
-                                        onClick = { viewModel.showDuplicateScanScopeDialog() },
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                    ) {
-                                        Text(stringResource(R.string.manage_list_format, title, listSize))
-                                    }
-                                }
+                        SettingContent(
+                            titleRes = R.string.manage_include_list,
+                            keywords = listOf("folders", "include", "exclude"),
+                            visible = duplicateScanScope != DuplicateScanScope.ALL_FILES
+                        ) {
+                            val title = if (duplicateScanScope == DuplicateScanScope.INCLUDE_LIST) {
+                                stringResource(R.string.manage_include_list)
+                            } else {
+                                stringResource(R.string.manage_exclude_list)
                             }
+                            val listSize = if (duplicateScanScope == DuplicateScanScope.INCLUDE_LIST) {
+                                duplicateScanIncludeList.size
+                            } else {
+                                duplicateScanExcludeList.size
+                            }
+                            SettingsItem(
+                                title = stringResource(
+                                    R.string.manage_list_format, title, listSize
+                                ),
+                                summary = "",
+                                onClick = { viewModel.showDuplicateScanScopeDialog() }
+                            )
                         }
                     )
                 ),
@@ -760,9 +791,9 @@ fun SettingsScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
+                                    .heightIn(min = 56.dp)
                                     .clickable(role = Role.Button) { viewModel.resetDialogWarnings() }
-                                    .padding(vertical = 6.dp),
+                                    .padding(vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
@@ -790,22 +821,11 @@ fun SettingsScreen(
                     titleRes = R.string.help_support_section_title,
                     items = listOf(
                         SettingContent(titleRes = R.string.onboarding_tutorial_title, keywords = listOf("replay", "help")) {
-                            Column {
-                                Text(stringResource(R.string.onboarding_tutorial_title), style = MaterialTheme.typography.titleMedium)
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    stringResource(R.string.onboarding_tutorial_desc),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                OutlinedButton(
-                                    onClick = { viewModel.resetOnboarding() },
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                ) {
-                                    Text(stringResource(R.string.replay_tutorial_button))
-                                }
-                            }
+                            SettingsItem(
+                                title = stringResource(R.string.onboarding_tutorial_title),
+                                summary = stringResource(R.string.onboarding_tutorial_desc),
+                                onClick = { viewModel.resetOnboarding() }
+                            )
                         }
                     )
                 ),
@@ -875,15 +895,18 @@ fun SettingsScreen(
                         }
                     )
                 )
-            )
-        }
+        )
 
         val resources = LocalResources.current
-        val filteredSections = remember(debouncedSearchQuery, settingSections, configuration) {
+        val visibleSections = settingSections.mapNotNull { section ->
+            val visibleItems = section.items.filter { it.visible }
+            if (visibleItems.isEmpty()) null else section.copy(items = visibleItems)
+        }
+        val filteredSections = run {
             if (debouncedSearchQuery.isBlank()) {
-                settingSections
+                visibleSections
             } else {
-                settingSections.mapNotNull { section ->
+                visibleSections.mapNotNull { section ->
                     val sectionTitle = resources.getString(section.titleRes)
                     val sectionTitleMatches = sectionTitle.contains(debouncedSearchQuery, ignoreCase = true)
                     val matchingItems = section.items.filter { item ->
@@ -900,16 +923,12 @@ fun SettingsScreen(
             }
         }
 
-        // LazyColumn per setting (R9): the previous Column +
-        // verticalScroll composed and measured all ~47 settings (and
-        // the theme picker) on open, and recomposed the whole tree on
-        // every state change. Search filtering above is unchanged;
-        // keys are the (unique) title resources, so filtering keeps
-        // item identity. Spacing matches the old layout exactly:
-        // 28dp before each section after the first, divider, then
-        // 20dp between items (as bottom padding on every item but a
-        // section's last, which also preserves the gap around a
-        // zero-height AnimatedVisibility item).
+        // LazyColumn per setting: composing all ~47 settings (and the
+        // theme picker) on open was wasteful, and search keys keep item
+        // identity. Visually each section is one grouped surface from the
+        // approved proposal: header, then compact rows separated by
+        // dividers. The surface is drawn per item (rounded only on the
+        // first/last row) so laziness is preserved.
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -923,33 +942,43 @@ fun SettingsScreen(
                 item(key = "section_${section.titleRes}") {
                     Column {
                         if (index > 0) {
-                            Spacer(modifier = Modifier.height(28.dp))
+                            Spacer(modifier = Modifier.height(24.dp))
                         }
-                        // Section header: small, tracked, primary. It labels the
-                        // group without competing with the screen title or the
-                        // row titles below it.
                         Text(
                             text = stringResource(section.titleRes).uppercase(appLocale),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary,
-                            letterSpacing = 0.8.sp
-                        )
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                            modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)
+                            letterSpacing = 0.8.sp,
+                            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
                         )
                     }
                 }
                 items(
                     section.items,
-                    key = { item -> "setting_${item.titleRes}" }
+                    key = { item -> "setting_${section.titleRes}_${item.titleRes}" }
                 ) { item ->
+                    val isFirst = item === section.items.firstOrNull()
+                    val isLast = item === section.items.lastOrNull()
+                    val groupShape = RoundedCornerShape(
+                        topStart = if (isFirst) 20.dp else 0.dp,
+                        topEnd = if (isFirst) 20.dp else 0.dp,
+                        bottomStart = if (isLast) 20.dp else 0.dp,
+                        bottomEnd = if (isLast) 20.dp else 0.dp
+                    )
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = if (item === section.items.lastOrNull()) 0.dp else 20.dp)
+                            .clip(groupShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            .padding(horizontal = 16.dp)
                     ) {
                         item.content()
+                        if (!isLast) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant
+                                    .copy(alpha = 0.5f)
+                            )
+                        }
                     }
                 }
             }
@@ -1418,7 +1447,7 @@ private fun MediaIndexingStatusItem(
                 Icon(AppIcons.Filled.Refresh, contentDescription = stringResource(R.string.refresh_scan_icon_desc))
             }
         },
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
     )
 }
 
@@ -1448,7 +1477,7 @@ private fun ColorThemePicker(
     val accent = remember(accentColorKey) {
         predefinedAccentColors.find { it.key == accentColorKey } ?: predefinedAccentColors.first()
     }
-    Column {
+    Column(modifier = Modifier.padding(vertical = 12.dp)) {
         Text(text = stringResource(R.string.theme_title), style = MaterialTheme.typography.titleMedium)
         Spacer(modifier = Modifier.height(2.dp))
         Text(
@@ -1611,9 +1640,9 @@ private fun AccentColorSetting(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = 56.dp)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(vertical = 6.dp),
+            .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -1740,11 +1769,12 @@ private fun AccentColorDialog(
 
 /**
  * The one selector pattern for every choice setting (language, theme,
- * sensitivity, ...): title, secondary description, then a rounded field
- * showing the current value. The menu marks the current value with a
- * check and emphasis, not colour alone.
+ * sensitivity, ...): compact proposal row with title/description on the
+ * left and the current value plus chevron on the right. Tapping opens a
+ * menu marking the current value with a check and emphasis, not colour
+ * alone. Descriptions stay visible under the title (they carry meaning,
+ * e.g. safety-related choices) but no longer get a full-width field.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun <T> SettingSelector(
     titleRes: Int,
@@ -1755,69 +1785,78 @@ private fun <T> SettingSelector(
     getDisplayName: @Composable (T) -> String
 ) {
     var expanded by remember { mutableStateOf(false) }
-    Column {
-        Text(text = stringResource(titleRes), style = MaterialTheme.typography.titleMedium)
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = description,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        ExposedDropdownMenuBox(
-            expanded = expanded,
-            onExpandedChange = { expanded = !expanded }
+    val selectedName = getDisplayName(selectedOption)
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .semantics(mergeDescendants = true) {
+                    stateDescription = selectedName
+                }
+                .clickable(role = Role.Button) { expanded = true }
+                .padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            OutlinedTextField(
-                modifier = Modifier
-                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, true)
-                    .fillMaxWidth()
-                    .heightIn(min = 56.dp),
-                readOnly = true,
-                value = getDisplayName(selectedOption),
-                onValueChange = {},
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                textStyle = MaterialTheme.typography.bodyLarge,
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface
-                )
-            )
-            ExposedDropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { expanded = false }
-            ) {
-                options.forEach { option ->
-                    val isSelected = option == selectedOption
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = getDisplayName(option),
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurface
-                            )
-                        },
-                        onClick = {
-                            onOptionSelected(option)
-                            expanded = false
-                        },
-                        leadingIcon = {
-                            if (isSelected) {
-                                Icon(AppIcons.Filled.Check, contentDescription = null)
-                            } else {
-                                Spacer(Modifier.size(24.dp))
-                            }
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = stringResource(titleRes), style = MaterialTheme.typography.titleMedium)
+                if (description.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = selectedName,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
+                modifier = Modifier.widthIn(max = 150.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Icon(
+                imageVector = AppIcons.Filled.ExpandMore,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.widthIn(min = 220.dp)
+        ) {
+            options.forEach { option ->
+                val isSelected = option == selectedOption
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = getDisplayName(option),
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurface
+                        )
+                    },
+                    onClick = {
+                        onOptionSelected(option)
+                        expanded = false
+                    },
+                    leadingIcon = {
+                        if (isSelected) {
+                            Icon(AppIcons.Filled.Check, contentDescription = null)
+                        } else {
+                            Spacer(Modifier.size(24.dp))
+                        }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                )
             }
         }
     }
@@ -1834,9 +1873,9 @@ private fun SettingSwitch(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = 56.dp)
             .toggleable(value = checked, enabled = enabled, role = Role.Switch) { onCheckedChange(it) }
-            .padding(vertical = 4.dp),
+            .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -1859,7 +1898,7 @@ private fun DefaultAlbumLocationSetting(
     defaultPath: String,
     pathOptions: List<Pair<String, String>>
 ) {
-    Column {
+    Column(modifier = Modifier.padding(vertical = 12.dp)) {
         Text(text = stringResource(R.string.default_album_location_title), style = MaterialTheme.typography.titleMedium)
         Spacer(modifier = Modifier.height(2.dp))
         Text(
@@ -1887,7 +1926,7 @@ private fun DefaultAlbumLocationSetting(
                 )
             }
         }
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(8.dp))
         OutlinedButton(
             onClick = { viewModel.showDefaultPathSearchDialog() },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -1926,7 +1965,7 @@ private fun RememberMediaSetting(viewModel: SettingsViewModel, rememberProcessed
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
-                    .padding(top = 8.dp)
+                    .padding(top = 4.dp, bottom = 12.dp)
             ) {
                 Text(stringResource(R.string.reset_organized_media_history))
             }
@@ -1936,24 +1975,11 @@ private fun RememberMediaSetting(viewModel: SettingsViewModel, rememberProcessed
 
 @Composable
 private fun ForgetSortedMediaSetting(viewModel: SettingsViewModel) {
-    Column {
-        Text(stringResource(R.string.forget_sorted_media_folder_title), style = MaterialTheme.typography.titleMedium)
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            stringResource(R.string.forget_sorted_media_folder_desc),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        OutlinedButton(
-            onClick = { viewModel.showForgetMediaSearchDialog() },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        ) {
-            Icon(AppIcons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(stringResource(R.string.select_folder_to_forget))
-        }
-    }
+    SettingsItem(
+        title = stringResource(R.string.forget_sorted_media_folder_title),
+        summary = stringResource(R.string.forget_sorted_media_folder_desc),
+        onClick = { viewModel.showForgetMediaSearchDialog() }
+    )
 }
 
 @Composable

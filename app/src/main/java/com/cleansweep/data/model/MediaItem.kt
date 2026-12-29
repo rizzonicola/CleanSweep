@@ -35,7 +35,15 @@ data class MediaItem(
     val bucketName: String,
     val isVideo: Boolean,
     val width: Int,
-    val height: Int
+    val height: Int,
+    /**
+     * Capture/creation time in epoch milliseconds from MediaStore
+     * DATE_TAKEN (EXIF DateTimeOriginal / video metadata), 0 when the
+     * provider has none. [dateAdded]/[dateModified] keep their existing
+     * meanings; month grouping prefers this field so an original and an
+     * edited copy stay in the capture period.
+     */
+    val dateTaken: Long = 0L
 ) : Parcelable {
     val isImage: Boolean
         get() = !isVideo

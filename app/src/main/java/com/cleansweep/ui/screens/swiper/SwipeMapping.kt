@@ -34,3 +34,82 @@ object SwipeMapping {
                 if (invertSwipe) SwiperDecision.DELETE else SwiperDecision.KEEP
         }
 }
+
+/** Axis locked for one card drag once cumulative movement passes slop. */
+enum class SwipeDragAxis { HORIZONTAL, VERTICAL }
+
+/**
+ * Pure drag mathematics for the swiper card.
+ *
+ * The important property is continuity for slow drags: axis selection and
+ * displacement are based on cumulative movement from touch-down, never on
+ * whether one individual pointer event happened to exceed touch slop.
+ * Applying slop per event discards the small movements of a slow finger
+ * and then adds only the first larger event, which feels step-like.
+ */
+object SwipeDragMath {
+
+    /**
+     * Axis to lock, or null while cumulative movement is still within
+     * [touchSlop]. When vertical swipes are disabled, a clear horizontal
+     * component can still lock on a diagonal drag; a nearly straight
+     * vertical drag does not, so it cannot turn into an accidental
+     * horizontal decision from a few pixels of sideways drift.
+     */
+    fun axisFor(
+        cumulativeX: Float,
+        cumulativeY: Float,
+        touchSlop: Float,
+        verticalEnabled: Boolean
+    ): SwipeDragAxis? {
+        val absX = kotlin.math.abs(cumulativeX)
+        val absY = kotlin.math.abs(cumulativeY)
+        if (maxOf(absX, absY) <= touchSlop) return null
+        return when {
+            absX >= absY -> SwipeDragAxis.HORIZONTAL
+            verticalEnabled -> SwipeDragAxis.VERTICAL
+            absX > touchSlop && absX >= absY * 0.5f ->
+                SwipeDragAxis.HORIZONTAL
+            else -> null
+        }
+    }
+
+    /**
+     * Card displacement for cumulative finger movement [cumulative] after
+     * locking in [lockedSign] direction at [anchorDistance] from
+     * touch-down. Anchoring at the lock point (rather than subtracting
+     * only touch slop) means a diagonal drag that locks late still starts
+     * from zero instead of jumping by the distance already travelled.
+     * Afterwards every finger pixel moves the card one pixel, including
+     * when reversing through the origin (no dead zone).
+     */
+    fun displacement(
+        cumulative: Float,
+        lockedSign: Float,
+        anchorDistance: Float
+    ): Float = cumulative - lockedSign * anchorDistance
+
+    /** Smoothstep feedback progress: gentle start/end, monotonic. */
+    fun smoothProgress(progress: Float): Float {
+        val p = progress.coerceIn(0f, 1f)
+        return p * p * (3f - 2f * p)
+    }
+
+    /**
+     * Card rotation from horizontal offset, normalised by the decision
+     * threshold instead of raw pixels so density/sensitivity do not make
+     * the first pixels twist abruptly. Reaches 5 degrees at threshold and
+     * eases toward 7 degrees well past it.
+     */
+    fun rotationDegrees(offsetX: Float, thresholdPx: Float): Float {
+        if (thresholdPx <= 0f) return 0f
+        val sign = if (offsetX < 0f) -1f else 1f
+        val ratio = kotlin.math.abs(offsetX) / thresholdPx
+        val degrees = if (ratio <= 1f) {
+            5f * smoothProgress(ratio)
+        } else {
+            5f + 2f * smoothProgress((ratio - 1f) / 1.5f)
+        }
+        return sign * degrees
+    }
+}

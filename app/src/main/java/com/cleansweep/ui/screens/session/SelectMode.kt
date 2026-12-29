@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -135,6 +134,32 @@ internal fun rememberMonthYearLabel(month: YearMonth?): String {
 }
 
 /**
+ * Month search matching, including the unknown-date bucket by its
+ * localised title and common EN/IT/FR synonyms. [normalizedQuery] must
+ * already be passed through [normalizeForMonthSearch].
+ */
+internal fun monthSessionMatchesSearch(
+    session: MonthSession,
+    normalizedQuery: String,
+    monthFormatter: DateTimeFormatter,
+    unknownDateLabel: String
+): Boolean {
+    if (normalizedQuery.isEmpty()) return true
+    if (session.isUnknownDate) {
+        return normalizeForMonthSearch(unknownDateLabel).contains(normalizedQuery) ||
+            listOf(
+                "unknown date", "no reliable date",
+                "senza data", "data affidabile",
+                "sans date", "date fiable"
+            ).any { normalizeForMonthSearch(it).contains(normalizedQuery) }
+    }
+    val month = session.month ?: return false
+    return month.toString().contains(normalizedQuery) ||
+        normalizeForMonthSearch(month.month.name).contains(normalizedQuery) ||
+        normalizeForMonthSearch(month.format(monthFormatter)).contains(normalizedQuery)
+}
+
+/**
  * Primary home choice: Month vs Folder. This is the one control that decides
  * what the whole screen lists, so it gets the segmented treatment, full
  * width and the strongest container on the screen. Filter/sort live in
@@ -216,10 +241,12 @@ fun SelectModeChips(
 }
 
 /**
- * Secondary month controls (media filter, month order). Visually quieter
- * than the segmented mode switch: transparent chips with a hairline border,
- * each label carrying its current value so the state reads without opening
- * anything. Touch targets stay at 48dp.
+ * Secondary month controls (media filter, month order). Two equal-width
+ * chips form one balanced pair under the segmented mode switch; icon and
+ * label are centred inside each chip (the previous lazy row left the
+ * content pushed to the left on wide screens). Labels ellipsize instead
+ * of pushing the pair off-screen with long IT/FR text or large fonts.
+ * Touch targets stay at 48dp.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -238,116 +265,133 @@ fun MonthSecondaryControls(
             MediaTypeFilter.VIDEOS -> R.string.select_mode_filter_videos
         }
     )
-    LazyRow(
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        item {
-            Box {
-                FilterChip(
-                    selected = filter != MediaTypeFilter.ALL,
-                    onClick = { filterMenu = true },
-                    label = {
-                        Text(
-                            text = stringResource(R.string.select_mode_filters) + " · " + filterLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1
-                        )
-                    },
-                    leadingIcon = {
+        Box(modifier = Modifier.weight(1f)) {
+            FilterChip(
+                selected = filter != MediaTypeFilter.ALL,
+                onClick = { filterMenu = true },
+                label = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Icon(
                             AppIcons.Filled.FilterAlt,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = Color.Transparent,
-                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    ),
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = filter != MediaTypeFilter.ALL,
-                        borderColor = MaterialTheme.colorScheme.outlineVariant,
-                        selectedBorderColor = MaterialTheme.colorScheme.primary
-                    ),
-                    modifier = Modifier.heightIn(min = 48.dp)
-                )
-                DropdownMenu(expanded = filterMenu, onDismissRequest = { filterMenu = false }) {
-                    MediaTypeFilter.entries.forEach { f ->
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    stringResource(
-                                        when (f) {
-                                            MediaTypeFilter.ALL -> R.string.select_mode_filter_all
-                                            MediaTypeFilter.IMAGES -> R.string.select_mode_filter_images
-                                            MediaTypeFilter.VIDEOS -> R.string.select_mode_filter_videos
-                                        }
-                                    ),
-                                    fontWeight = if (f == filter) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (f == filter) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurface
-                                )
-                            },
-                            onClick = { onFilterChange(f); filterMenu = false },
-                            leadingIcon = {
-                                if (f == filter) {
-                                    Icon(AppIcons.Filled.Check, contentDescription = null)
-                                } else {
-                                    Spacer(Modifier.size(24.dp))
-                                }
-                            },
-                            modifier = Modifier.heightIn(min = 48.dp)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.select_mode_filters) +
+                                " · " + filterLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
                         )
                     }
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = Color.Transparent,
+                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = filter != MediaTypeFilter.ALL,
+                    borderColor = MaterialTheme.colorScheme.outlineVariant,
+                    selectedBorderColor = MaterialTheme.colorScheme.primary
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+            )
+            DropdownMenu(expanded = filterMenu, onDismissRequest = { filterMenu = false }) {
+                MediaTypeFilter.entries.forEach { f ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                stringResource(
+                                    when (f) {
+                                        MediaTypeFilter.ALL -> R.string.select_mode_filter_all
+                                        MediaTypeFilter.IMAGES -> R.string.select_mode_filter_images
+                                        MediaTypeFilter.VIDEOS -> R.string.select_mode_filter_videos
+                                    }
+                                ),
+                                fontWeight = if (f == filter) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (f == filter) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurface
+                            )
+                        },
+                        onClick = { onFilterChange(f); filterMenu = false },
+                        leadingIcon = {
+                            if (f == filter) {
+                                Icon(AppIcons.Filled.Check, contentDescription = null)
+                            } else {
+                                Spacer(Modifier.size(24.dp))
+                            }
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    )
                 }
             }
         }
-        item {
-            FilterChip(
-                selected = false,
-                onClick = {
-                    onSortChange(
-                        if (sort == MonthSort.NEWEST_FIRST) MonthSort.OLDEST_FIRST
-                        else MonthSort.NEWEST_FIRST
+        FilterChip(
+            selected = false,
+            onClick = {
+                onSortChange(
+                    if (sort == MonthSort.NEWEST_FIRST) MonthSort.OLDEST_FIRST
+                    else MonthSort.NEWEST_FIRST
+                )
+            },
+            label = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        AppIcons.AutoMirrored.Filled.Sort,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
                     )
-                },
-                label = {
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = stringResource(
                             if (sort == MonthSort.NEWEST_FIRST) R.string.select_mode_latest_first
                             else R.string.select_mode_oldest_first
                         ),
                         style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
                     )
-                },
-                leadingIcon = {
-                    Icon(
-                        AppIcons.AutoMirrored.Filled.Sort,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = Color.Transparent,
-                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    iconColor = MaterialTheme.colorScheme.onSurfaceVariant
-                ),
-                border = FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = false,
-                    borderColor = MaterialTheme.colorScheme.outlineVariant
-                ),
-                modifier = Modifier.heightIn(min = 48.dp)
-            )
-        }
+                }
+            },
+            colors = FilterChipDefaults.filterChipColors(
+                containerColor = Color.Transparent,
+                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                iconColor = MaterialTheme.colorScheme.onSurfaceVariant
+            ),
+            border = FilterChipDefaults.filterChipBorder(
+                enabled = true,
+                selected = false,
+                borderColor = MaterialTheme.colorScheme.outlineVariant
+            ),
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+        )
     }
 }
 
@@ -438,7 +482,7 @@ fun MonthBucketList(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(months, key = { it.month }) { month ->
+            items(months, key = { it.pendingKey }) { month ->
                 MonthBucketRow(month = month, onClick = { onMonthSelected(month) })
             }
         }
@@ -542,7 +586,11 @@ private fun MonthListSkeleton(modifier: Modifier = Modifier) {
 
 @Composable
 private fun MonthBucketRow(month: MonthSession, onClick: () -> Unit) {
-    val label = rememberMonthYearLabel(month.month)
+    val label = if (month.isUnknownDate) {
+        stringResource(R.string.month_unknown_date_title)
+    } else {
+        rememberMonthYearLabel(month.month)
+    }
     val status = month.status
     // State is always spelled out in text; colour only reinforces it.
     val statusText = when (status) {
@@ -580,7 +628,9 @@ private fun MonthBucketRow(month: MonthSession, onClick: () -> Unit) {
         null
     }
     val description = stringResource(
-        R.string.select_mode_month_a11y, label, month.decidedCount, month.totalCount
+        if (month.isUnknownDate) R.string.select_mode_unknown_date_a11y
+        else R.string.select_mode_month_a11y,
+        label, month.decidedCount, month.totalCount
     ) + " " + statusText + (scopeText?.let { ". $it" } ?: "") +
         (pendingText?.let { ". $it" } ?: "")
 

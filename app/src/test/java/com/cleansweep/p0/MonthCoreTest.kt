@@ -485,6 +485,44 @@ class MonthCoreTest {
     }
 
     @Test
+    fun `pending salvati col vecchio grouping migrano al mese di scatto`() {
+        val moved = MonthPendingCodec.encode(
+            MonthPendingRecord("/dcim/a.jpg", MonthPendingAction.DELETE, decidedAtMillis = 1L)
+        )
+        val absent = MonthPendingCodec.encode(
+            MonthPendingRecord("/dcim/gone.jpg", MonthPendingAction.KEEP, decidedAtMillis = 2L)
+        )
+        val corruptTail = "7:2027-012;99:/dcim/troncato"
+        val stored = MonthPendingCodec.encodeMap(
+            mapOf("2026-12" to setOf(moved, absent))
+        ) + corruptTail
+
+        val reconciled = MonthPendingCodec.reconcileEncodedMap(
+            stored,
+            mapOf("/dcim/a.jpg" to "2026-09")
+        )
+        val parsed = MonthPendingCodec.decodeMapPartial(reconciled)
+        // a.jpg segue il suo mese di scatto; gone.jpg (assente dalla
+        // libreria) e la coda corrotta restano preservati.
+        assertEquals(
+            mapOf(
+                "2026-09" to setOf(moved),
+                "2026-12" to setOf(absent)
+            ),
+            parsed.months
+        )
+        assertEquals(corruptTail, parsed.opaqueRemainder)
+
+        // Nessuno spostamento: stringa identica, nessuna riscrittura.
+        assertEquals(
+            stored,
+            MonthPendingCodec.reconcileEncodedMap(
+                stored, mapOf("/dcim/a.jpg" to "2026-12")
+            )
+        )
+    }
+
+    @Test
     fun `chiavi mese duplicate nella mappa si uniscono senza perdere record`() {
         val first = MonthPendingCodec.encode(
             MonthPendingRecord("/dcim/a.jpg", MonthPendingAction.KEEP, decidedAtMillis = 1L)

@@ -564,6 +564,7 @@ class SessionSetupViewModel @Inject constructor(
                             // moved/deleted items are not marked.
                             validateHandOffMissing(items)
                             allMediaCache = items
+                            reconcilePendingMonths(items)
                             // A folder event during the scan means files
                             // changed after it started: stay stale so the
                             // next refresh rescans instead of trusting
@@ -628,6 +629,29 @@ class SessionSetupViewModel @Inject constructor(
         if (validation.presentIds.isNotEmpty()) {
             MonthSessionStore.unmarkMissing(validation.presentIds)
         }
+    }
+
+    /**
+     * Pending decisions saved under the old DATE_ADDED grouping move
+     * to each item's capture-date month before home regroups/opens a
+     * month, so they restore instead of being orphaned under the old
+     * key. Skipped entirely when no pending is saved.
+     */
+    private suspend fun reconcilePendingMonths(
+        items: List<com.cleansweep.data.model.MediaItem>
+    ) {
+        if (preferencesRepository.monthPendingFlow.first().isEmpty()) return
+        val itemMonthKeys = withContext(Dispatchers.Default) {
+            val zone = java.time.ZoneId.systemDefault()
+            val now = System.currentTimeMillis()
+            items.associate { item ->
+                val month = MonthSessions.monthOf(item, zone, now)
+                item.id to MonthPendingCodec.pendingKey(
+                    month, isUnknownDate = month == null
+                )!!
+            }
+        }
+        preferencesRepository.reconcileMonthPending(itemMonthKeys)
     }
 
     private var regroupJob: kotlinx.coroutines.Job? = null

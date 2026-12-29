@@ -34,7 +34,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -65,22 +64,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -193,6 +191,14 @@ fun SwiperScreen(
     // (expectedItemId / stale-change / duplicate checks) stay the single
     // source of truth for what gets recorded.
     val reduceMotion = rememberReduceMotion()
+    val density = LocalDensity.current
+    val swipeThresholdPx = with(density) {
+        when (swipeSensitivity) {
+            SwipeSensitivity.LOW -> 60.dp.toPx()
+            SwipeSensitivity.MEDIUM -> 80.dp.toPx()
+            SwipeSensitivity.HIGH -> 140.dp.toPx()
+        }
+    }
     // State holder (not a delegated var) so finish callbacks captured by
     // a ghost's LaunchedEffect always filter the *current* list: with a
     // composition snapshot, a later ghost finishing could resurrect an
@@ -239,7 +245,8 @@ fun SwiperScreen(
             // Captured now, from the layout holder of the card being
             // decided: reading it later in composition would give the
             // next card's size when aspect ratios differ.
-            cardSizePx = cardSizeHolder.size
+            cardSizePx = cardSizeHolder.size,
+            swipeThresholdPx = swipeThresholdPx
         )).takeLast(3)
     }
 
@@ -430,33 +437,63 @@ fun SwiperScreen(
         )
     }
     if (uiState.showRedoMonthConfirm) {
-        val monthLabel = rememberMonthYearLabel(uiState.sessionMonth)
+        val isUnknownDate = uiState.sessionUnknownDate
+        val monthLabel = if (isUnknownDate) {
+            stringResource(R.string.month_unknown_date_title)
+        } else {
+            rememberMonthYearLabel(uiState.sessionMonth)
+        }
         // Redo scope follows the session's media-type filter: redoing
         // a filtered session must not read as redoing the whole month.
         val redoFilter = MonthSessionStore.snapshot?.filter ?: MediaTypeFilter.ALL
         AlertDialog(
             onDismissRequest = viewModel::dismissRedoMonthConfirm,
-            title = { Text(stringResource(R.string.month_redo_confirm_title)) },
+            title = {
+                Text(stringResource(
+                    if (isUnknownDate) R.string.month_unknown_redo_confirm_title
+                    else R.string.month_redo_confirm_title
+                ))
+            },
             text = {
                 Text(
-                    stringResource(
-                        when (redoFilter) {
-                            MediaTypeFilter.ALL -> R.string.month_redo_confirm_message
-                            MediaTypeFilter.IMAGES -> R.string.month_redo_confirm_message_images
-                            MediaTypeFilter.VIDEOS -> R.string.month_redo_confirm_message_videos
-                        },
-                        monthLabel
-                    )
+                    if (isUnknownDate) {
+                        stringResource(
+                            when (redoFilter) {
+                                MediaTypeFilter.ALL ->
+                                    R.string.month_unknown_redo_confirm_message
+                                MediaTypeFilter.IMAGES ->
+                                    R.string.month_unknown_redo_confirm_message_images
+                                MediaTypeFilter.VIDEOS ->
+                                    R.string.month_unknown_redo_confirm_message_videos
+                            }
+                        )
+                    } else {
+                        stringResource(
+                            when (redoFilter) {
+                                MediaTypeFilter.ALL -> R.string.month_redo_confirm_message
+                                MediaTypeFilter.IMAGES -> R.string.month_redo_confirm_message_images
+                                MediaTypeFilter.VIDEOS -> R.string.month_redo_confirm_message_videos
+                            },
+                            monthLabel
+                        )
+                    }
                 )
             },
             confirmButton = {
                 Button(onClick = viewModel::confirmRedoMonth) {
                     Text(
                         stringResource(
-                            when (redoFilter) {
-                                MediaTypeFilter.ALL -> R.string.month_redo_confirm_action
-                                MediaTypeFilter.IMAGES -> R.string.month_redo_images
-                                MediaTypeFilter.VIDEOS -> R.string.month_redo_videos
+                            when {
+                                isUnknownDate && redoFilter == MediaTypeFilter.IMAGES ->
+                                    R.string.month_unknown_redo_images
+                                isUnknownDate && redoFilter == MediaTypeFilter.VIDEOS ->
+                                    R.string.month_unknown_redo_videos
+                                isUnknownDate -> R.string.month_unknown_redo
+                                redoFilter == MediaTypeFilter.ALL ->
+                                    R.string.month_redo_confirm_action
+                                redoFilter == MediaTypeFilter.IMAGES ->
+                                    R.string.month_redo_images
+                                else -> R.string.month_redo_videos
                             }
                         )
                     )
@@ -649,11 +686,12 @@ fun SwiperScreen(
                     }
                 }
                 uiState.isSortingComplete && uiState.pendingChanges.isEmpty() -> {
-                    if (uiState.isMonthSession && uiState.sessionMonth != null) {
+                    if (uiState.isMonthSession) {
                         // Month session finished: dedicated screen, no
                         // folder/reset wording in this context.
                         MonthCompleteScreen(
-                            month = uiState.sessionMonth!!,
+                            month = uiState.sessionMonth,
+                            isUnknownDate = uiState.sessionUnknownDate,
                             totalCount = uiState.monthTotalCount,
                             decidedCount = uiState.monthDecidedCount,
                             skippedCount = uiState.sessionSkippedMediaIds.size,
@@ -1520,7 +1558,9 @@ private data class ExitingCard(
     /** Release velocity in px/s (Zero for button decisions). */
     val velocity: Offset,
     /** Size of the decided card, captured when the exit was queued. */
-    val cardSizePx: IntSize
+    val cardSizePx: IntSize,
+    /** Decision threshold, so ghost rotation continues the drag curve. */
+    val swipeThresholdPx: Float
 )
 
 /** Theme colours for a decision, shared by drag badge and exit ghost. */
@@ -1625,8 +1665,8 @@ private fun ExitingCardGhost(
             offset.animateTo(
                 targetValue = target,
                 animationSpec = spring(
-                    dampingRatio = 0.85f,
-                    stiffness = Spring.StiffnessMediumLow
+                    dampingRatio = 0.88f,
+                    stiffness = 650f
                 ),
                 initialVelocity = initialVelocity
             )
@@ -1647,7 +1687,10 @@ private fun ExitingCardGhost(
                 .graphicsLayer {
                     translationX = offset.value.x
                     translationY = offset.value.y
-                    rotationZ = (offset.value.x / 30f).coerceIn(-8f, 8f)
+                    rotationZ = SwipeDragMath.rotationDegrees(
+                        offset.value.x,
+                        exiting.swipeThresholdPx
+                    )
                 }
                 .clip(MaterialTheme.shapes.medium)
                 .background(MaterialTheme.colorScheme.surfaceVariant)
@@ -2355,16 +2398,9 @@ private fun MediaItemCard(
     // Make swipe down slightly easier to trigger than horizontal swipes
     val swipeDownThreshold = swipeThreshold * 0.8f
 
-    val animatedScale by animateFloatAsState(
-        targetValue = scale,
-        label = "scale",
-        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 150)
-    )
-    val animatedPanOffset by animateOffsetAsState(
-        targetValue = panOffset,
-        label = "panOffset",
-        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 150)
-    )
+    // Pinch scale/pan are read directly in graphicsLayer below. Routing
+    // them through 150ms tweens made the image chase the fingers and
+    // recomposed the card on every transform event.
 
     // Colori derivati dalla stessa SwipeMapping che decide l'azione:
     // affordance e comportamento non possono divergere. Theme colours
@@ -2401,11 +2437,11 @@ private fun MediaItemCard(
     }
 
     fun horizontalProgress(offset: Offset): Float =
-        (abs(offset.x) / swipeThreshold).coerceIn(0f, 1f)
+        SwipeDragMath.smoothProgress(abs(offset.x) / swipeThreshold)
 
     fun downProgress(offset: Offset): Float =
         if (swipeDownAction != SwipeDownAction.NONE) {
-            (offset.y / swipeDownThreshold).coerceIn(0f, 1f)
+            SwipeDragMath.smoothProgress(offset.y / swipeDownThreshold)
         } else {
             0f
         }
@@ -2459,8 +2495,8 @@ private fun MediaItemCard(
             springOffset.animateTo(
                 targetValue = Offset.Zero,
                 animationSpec = spring(
-                    dampingRatio = 0.75f,
-                    stiffness = Spring.StiffnessMedium
+                    dampingRatio = 0.82f,
+                    stiffness = 520f
                 ),
                 initialVelocity = Offset(
                     x = velocity.x.coerceIn(-4000f, 4000f),
@@ -2487,7 +2523,6 @@ private fun MediaItemCard(
         val widthByHeight = maxCardHeight * cardAspectRatio
         val heightByWidth = maxCardWidth / cardAspectRatio
         val (cardWidth, cardHeight) = if (widthByHeight <= maxCardWidth) widthByHeight to maxCardHeight else maxCardWidth to heightByWidth
-        val cardShape = MaterialTheme.shapes.medium
         // Remembered request bounded to the card size: rebuilding it on
         // every recomposition (and decoding at source resolution) was
         // pure waste on the drag path.
@@ -2533,6 +2568,10 @@ private fun MediaItemCard(
                         // decision, seeded from the displayed offset at
                         // touch-down (freezing any spring-back there).
                         var dragAccum = displayOffset()
+                        val dragStartOffset = dragAccum
+                        var dragAxis: SwipeDragAxis? = null
+                        var dragSign = 1f
+                        var dragAnchorDistance = viewConfiguration.touchSlop
                         dragOffsetState.value = dragAccum
                         isSpringingBack = false
                         velocityTracker.addPosition(down.uptimeMillis, down.position)
@@ -2578,35 +2617,76 @@ private fun MediaItemCard(
                                 event.changes.forEach { it.consume() }
                             } else if (!wasTransforming) {
                                 val change = event.changes.first()
-                                val dragAmount = change.positionChange()
                                 velocityTracker.addPosition(
                                     change.uptimeMillis,
                                     change.position
                                 )
 
-                                if (dragAmount.getDistance() > viewConfiguration.touchSlop) {
-                                    longPressJob.cancel()
-                                    wasDragging = true
-                                    if (abs(dragAmount.x) > abs(dragAmount.y) && scale <= 1f) {
-                                        dragAccum = Offset(
-                                            x = dragAccum.x + dragAmount.x,
-                                            y = dragAccum.y
+                                if (scale <= 1f && !longPressFired) {
+                                    // Cumulative movement from touch-down,
+                                    // not this event's delta. The old
+                                    // per-event touch-slop test discarded
+                                    // every small movement of a slow drag
+                                    // and then added only the first larger
+                                    // event: exactly the step-like motion
+                                    // Nicola felt. Lock the dominant axis
+                                    // once, then map finger position 1:1.
+                                    val cumulative = change.position - down.position
+                                    if (dragAxis == null) {
+                                        dragAxis = SwipeDragMath.axisFor(
+                                            cumulativeX = cumulative.x,
+                                            cumulativeY = cumulative.y,
+                                            touchSlop = viewConfiguration.touchSlop,
+                                            verticalEnabled =
+                                                swipeDownAction != SwipeDownAction.NONE
                                         )
-                                    } else if (abs(dragAmount.y) > abs(dragAmount.x) && scale <= 1f) {
-                                        if (swipeDownAction != SwipeDownAction.NONE) {
-                                            // Prevent dragging card upwards
-                                            dragAccum = Offset(
-                                                x = dragAccum.x,
-                                                y = (dragAccum.y + dragAmount.y)
-                                                    .coerceAtLeast(0f)
+                                        dragAxis?.let { axis ->
+                                            dragSign = if (
+                                                (axis == SwipeDragAxis.HORIZONTAL &&
+                                                    cumulative.x < 0f) ||
+                                                (axis == SwipeDragAxis.VERTICAL &&
+                                                    cumulative.y < 0f)
+                                            ) -1f else 1f
+                                            dragAnchorDistance = kotlin.math.abs(
+                                                if (axis == SwipeDragAxis.HORIZONTAL) {
+                                                    cumulative.x
+                                                } else {
+                                                    cumulative.y
+                                                }
                                             )
+                                            longPressJob.cancel()
+                                            wasDragging = true
                                         }
                                     }
-                                    // Synchronous state write: the card
-                                    // follows the finger this frame, with
-                                    // no coroutine allocated per event.
-                                    dragOffsetState.value = dragAccum
-                                    change.consume()
+                                    when (dragAxis) {
+                                        SwipeDragAxis.HORIZONTAL -> {
+                                            dragAccum = Offset(
+                                                x = dragStartOffset.x +
+                                                    SwipeDragMath.displacement(
+                                                        cumulative.x,
+                                                        dragSign,
+                                                        dragAnchorDistance
+                                                    ),
+                                                y = dragStartOffset.y
+                                            )
+                                            dragOffsetState.value = dragAccum
+                                            change.consume()
+                                        }
+                                        SwipeDragAxis.VERTICAL -> {
+                                            dragAccum = Offset(
+                                                x = dragStartOffset.x,
+                                                y = (dragStartOffset.y +
+                                                    SwipeDragMath.displacement(
+                                                        cumulative.y,
+                                                        dragSign,
+                                                        dragAnchorDistance
+                                                    )).coerceAtLeast(0f)
+                                            )
+                                            dragOffsetState.value = dragAccum
+                                            change.consume()
+                                        }
+                                        null -> Unit
+                                    }
                                 }
                             }
                         } while (anyPressed)
@@ -2693,15 +2773,15 @@ private fun MediaItemCard(
                         // the layer without recomposing the card.
                         val offset = displayOffset()
                         val entranceScale = 0.96f + 0.04f * entrance.value
-                        translationX = if (animatedScale > 1f) animatedPanOffset.x else offset.x
-                        translationY = if (animatedScale > 1f) animatedPanOffset.y else offset.y
-                        scaleX = animatedScale * entranceScale
-                        scaleY = animatedScale * entranceScale
+                        translationX = if (scale > 1f) panOffset.x else offset.x
+                        translationY = if (scale > 1f) panOffset.y else offset.y
+                        scaleX = scale * entranceScale
+                        scaleY = scale * entranceScale
                         alpha = 0.7f + 0.3f * entrance.value
-                        rotationZ = if (animatedScale > 1f) {
+                        rotationZ = if (scale > 1f) {
                             0f
                         } else {
-                            (offset.x / 30f).coerceIn(-6f, 6f)
+                            SwipeDragMath.rotationDegrees(offset.x, swipeThreshold)
                         }
                         clip = false
                     }
@@ -2716,20 +2796,20 @@ private fun MediaItemCard(
                             val progress = progressFor(decision, displayOffset())
                             if (progress > 0f) {
                                 val widthPx = (1f + 2f * progress).dp.toPx()
-                                val outline = cardShape.createOutline(
-                                    Size(size.width - widthPx, size.height - widthPx),
-                                    layoutDirection,
-                                    this
+                                val inset = widthPx / 2f
+                                drawRoundRect(
+                                    color = colorFor(decision),
+                                    topLeft = Offset(inset, inset),
+                                    size = Size(
+                                        size.width - widthPx,
+                                        size.height - widthPx
+                                    ),
+                                    cornerRadius = CornerRadius(
+                                        (18.dp.toPx() - inset).coerceAtLeast(0f)
+                                    ),
+                                    alpha = progress,
+                                    style = Stroke(width = widthPx)
                                 )
-                                withTransform({
-                                    translate(widthPx / 2f, widthPx / 2f)
-                                }) {
-                                    drawOutline(
-                                        outline = outline,
-                                        color = colorFor(decision).copy(alpha = progress),
-                                        style = Stroke(width = widthPx)
-                                    )
-                                }
                             }
                         }
                     },
@@ -2761,26 +2841,49 @@ private fun MediaItemCard(
                                 alignment = Alignment.Center
                             )
                         }
-                        // One canvas, offset read in the draw phase:
-                        // the gradients track the drag without
-                        // recomposing (or re-creating canvases) per move.
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val offset = displayOffset()
-                            val horizontal = horizontalProgress(offset)
-                            val down = downProgress(offset)
-                            if (offset.x < 0f && horizontal > 0f) {
-                                val intensity = (horizontal * 0.55f).coerceAtMost(0.55f)
-                                drawRect(brush = Brush.radialGradient(0.0f to leftColor.copy(alpha = intensity), 0.15f to leftColor.copy(alpha = intensity * 0.2f), 1.0f to Color.Transparent, center = Offset(0f, size.height), radius = size.maxDimension * (1.0f + horizontal)))
-                            }
-                            if (offset.x > 0f && horizontal > 0f) {
-                                val intensity = (horizontal * 0.55f).coerceAtMost(0.55f)
-                                drawRect(brush = Brush.radialGradient(0.0f to rightColor.copy(alpha = intensity), 0.15f to rightColor.copy(alpha = intensity * 0.2f), 1.0f to Color.Transparent, center = Offset(size.width, size.height), radius = size.maxDimension * (1.0f + horizontal)))
-                            }
-                            if (offset.y > 0f && down > 0f) {
-                                val intensity = (down * 0.55f).coerceAtMost(0.55f)
-                                drawRect(brush = Brush.radialGradient(0.0f to downFeedbackColor.copy(alpha = intensity), 0.15f to downFeedbackColor.copy(alpha = intensity * 0.2f), 1.0f to Color.Transparent, center = Offset(size.width / 2f, size.height), radius = size.maxDimension * (1.0f + down)))
-                            }
-                        }
+                        // Cached gradient brushes, offset read in the draw
+                        // phase: feedback tracks the drag without allocating
+                        // three radial brushes or recomposing per move. Only
+                        // alpha changes while dragging.
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .drawWithCache {
+                                    val radius = size.maxDimension * 1.15f
+                                    fun feedbackBrush(color: Color, center: Offset) =
+                                        Brush.radialGradient(
+                                            0.0f to color.copy(alpha = 0.55f),
+                                            0.15f to color.copy(alpha = 0.11f),
+                                            1.0f to Color.Transparent,
+                                            center = center,
+                                            radius = radius
+                                        )
+                                    val leftBrush = feedbackBrush(
+                                        leftColor, Offset(0f, size.height)
+                                    )
+                                    val rightBrush = feedbackBrush(
+                                        rightColor, Offset(size.width, size.height)
+                                    )
+                                    val downBrush = feedbackBrush(
+                                        downFeedbackColor,
+                                        Offset(size.width / 2f, size.height)
+                                    )
+                                    onDrawBehind {
+                                        val offset = displayOffset()
+                                        val horizontal = horizontalProgress(offset)
+                                        val down = downProgress(offset)
+                                        if (offset.x < 0f && horizontal > 0f) {
+                                            drawRect(brush = leftBrush, alpha = horizontal)
+                                        }
+                                        if (offset.x > 0f && horizontal > 0f) {
+                                            drawRect(brush = rightBrush, alpha = horizontal)
+                                        }
+                                        if (offset.y > 0f && down > 0f) {
+                                            drawRect(brush = downBrush, alpha = down)
+                                        }
+                                    }
+                                }
+                        )
                         Box(modifier = Modifier.fillMaxSize()) {
                             if (item.isVideo) {
                                 val muteDesc = if (isVideoMuted) stringResource(R.string.unmute_video) else stringResource(R.string.mute_video)
@@ -3093,7 +3196,8 @@ private fun AlreadyOrganizedDialog(
  */
 @Composable
 private fun MonthCompleteScreen(
-    month: YearMonth,
+    month: YearMonth?,
+    isUnknownDate: Boolean,
     totalCount: Int,
     decidedCount: Int,
     skippedCount: Int,
@@ -3103,7 +3207,11 @@ private fun MonthCompleteScreen(
     onRedoMonth: () -> Unit,
     onReviewSkipped: () -> Unit
 ) {
-    val monthLabel = rememberMonthYearLabel(month)
+    val monthLabel = if (isUnknownDate) {
+        stringResource(R.string.month_unknown_date_title)
+    } else {
+        rememberMonthYearLabel(month)
+    }
     // Sorting is complete with no pending left, so any item neither
     // decided nor skipped was dropped as missing at apply/refresh
     // validation (ghost MediaStore row). Validate once via the
@@ -3117,11 +3225,13 @@ private fun MonthCompleteScreen(
     // back/redo stay disabled until validation lands, so neither
     // can leave before the ghosts are registered or resurrect them.
     val missingGap = (totalCount - decidedCount - skippedCount).coerceAtLeast(0)
-    var missingValidated by remember(month, totalCount) { mutableIntStateOf(0) }
-    var missingCheckDone by remember(month, totalCount) {
+    var missingValidated by remember(month, isUnknownDate, totalCount) {
+        mutableIntStateOf(0)
+    }
+    var missingCheckDone by remember(month, isUnknownDate, totalCount) {
         mutableStateOf(missingGap == 0)
     }
-    LaunchedEffect(month, totalCount, missingGap) {
+    LaunchedEffect(month, isUnknownDate, totalCount, missingGap) {
         // Runs even with no gap: items that exist again (remounted
         // card) are un-marked here too, not only at the next rescan.
         missingValidated = onValidateMissing()
@@ -3146,14 +3256,26 @@ private fun MonthCompleteScreen(
         Text(
             // Filtered scope is declared in the title itself: finishing
             // the images must not claim the whole month is done.
-            text = stringResource(
-                when (filter) {
-                    MediaTypeFilter.ALL -> R.string.month_complete_title
-                    MediaTypeFilter.IMAGES -> R.string.month_complete_title_images
-                    MediaTypeFilter.VIDEOS -> R.string.month_complete_title_videos
-                },
-                monthLabel
-            ),
+            text = if (isUnknownDate) {
+                stringResource(
+                    when (filter) {
+                        MediaTypeFilter.ALL -> R.string.month_unknown_complete_title
+                        MediaTypeFilter.IMAGES ->
+                            R.string.month_unknown_complete_title_images
+                        MediaTypeFilter.VIDEOS ->
+                            R.string.month_unknown_complete_title_videos
+                    }
+                )
+            } else {
+                stringResource(
+                    when (filter) {
+                        MediaTypeFilter.ALL -> R.string.month_complete_title
+                        MediaTypeFilter.IMAGES -> R.string.month_complete_title_images
+                        MediaTypeFilter.VIDEOS -> R.string.month_complete_title_videos
+                    },
+                    monthLabel
+                )
+            },
             style = MaterialTheme.typography.headlineSmall,
             textAlign = TextAlign.Center
         )
@@ -3246,10 +3368,15 @@ private fun MonthCompleteScreen(
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 stringResource(
-                    when (filter) {
-                        MediaTypeFilter.ALL -> R.string.month_redo
-                        MediaTypeFilter.IMAGES -> R.string.month_redo_images
-                        MediaTypeFilter.VIDEOS -> R.string.month_redo_videos
+                    when {
+                        isUnknownDate && filter == MediaTypeFilter.IMAGES ->
+                            R.string.month_unknown_redo_images
+                        isUnknownDate && filter == MediaTypeFilter.VIDEOS ->
+                            R.string.month_unknown_redo_videos
+                        isUnknownDate -> R.string.month_unknown_redo
+                        filter == MediaTypeFilter.ALL -> R.string.month_redo
+                        filter == MediaTypeFilter.IMAGES -> R.string.month_redo_images
+                        else -> R.string.month_redo_videos
                     }
                 )
             )

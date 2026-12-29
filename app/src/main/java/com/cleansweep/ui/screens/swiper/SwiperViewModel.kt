@@ -177,11 +177,12 @@ data class SwiperUiState(
     // Month session (null/0 in folder sessions). monthDecidedCount counts
     // distinct month items already applied or with a pending decision.
     val sessionMonth: java.time.YearMonth? = null,
+    val sessionUnknownDate: Boolean = false,
     val monthTotalCount: Int = 0,
     val monthDecidedCount: Int = 0,
     val showRedoMonthConfirm: Boolean = false
 ) {
-    val isMonthSession: Boolean get() = sessionMonth != null
+    val isMonthSession: Boolean get() = sessionMonth != null || sessionUnknownDate
 }
 
 // Helper for pre-processing summary lists to avoid code duplication
@@ -396,7 +397,9 @@ class SwiperViewModel @Inject constructor(
                 _uiState.update { state ->
                     state.copy(
                         monthPersistFailed = MonthPendingPersist.isPersistFailed(
-                            state.sessionMonth?.let { MonthPendingCodec.monthKey(it) }
+                            MonthPendingCodec.pendingKey(
+                                state.sessionMonth, state.sessionUnknownDate
+                            )
                         )
                     )
                 }
@@ -729,8 +732,9 @@ class SwiperViewModel @Inject constructor(
 
     // ---- Month session helpers ----
 
-    private fun monthKeyOrNull(): String? =
-        _uiState.value.sessionMonth?.let { MonthPendingCodec.monthKey(it) }
+    private fun monthKeyOrNull(): String? = MonthPendingCodec.pendingKey(
+        _uiState.value.sessionMonth, _uiState.value.sessionUnknownDate
+    )
 
     /**
      * Drops every piece of pre-reset in-memory state after a global
@@ -1053,7 +1057,8 @@ class SwiperViewModel @Inject constructor(
                 videoPlaybackPosition = 0L, isCurrentItemPendingConversion = false,
                 sessionSkippedMediaIds = emptySet(), toDelete = emptyList(),
                 toKeep = emptyList(), toConvert = emptyList(), groupedMoves = emptyList(),
-                sessionMonth = null, monthTotalCount = 0, monthDecidedCount = 0,
+                sessionMonth = null, sessionUnknownDate = false,
+                monthTotalCount = 0, monthDecidedCount = 0,
                 showRedoMonthConfirm = false,
                 monthPersistFailed = MonthPendingPersist.persistFailed.value
             )
@@ -1145,18 +1150,18 @@ class SwiperViewModel @Inject constructor(
                     // so stale records cannot resurrect (F1). Only
                     // this month's job (S2): another month's slow
                     // flush must not block or be cancelled by init.
-                    storeSnapshot.month?.let { month ->
-                        MonthPendingPersist.join(MonthPendingCodec.monthKey(month))
-                    }
+                    MonthPendingCodec.pendingKey(
+                        storeSnapshot.month, storeSnapshot.isUnknownDate
+                    )?.let { key -> MonthPendingPersist.join(key) }
                     val init = withContext(Dispatchers.Default) {
-                        val persistedRecords = storeSnapshot.month?.let { month ->
-                            preferencesRepository.monthPendingFlow.first()[
-                                MonthPendingCodec.monthKey(month)
-                            ]
+                        val persistedRecords = MonthPendingCodec.pendingKey(
+                            storeSnapshot.month, storeSnapshot.isUnknownDate
+                        )?.let { key ->
+                            preferencesRepository.monthPendingFlow.first()[key]
                         } ?: emptySet()
                         val monthItems = storeSnapshot.items
                             .filterNot { it.id in removedIds }
-                            .sortedWith(compareBy({ MonthSessions.effectiveMillis(it) }, { it.id }))
+                            .sortedWith(MonthSessions.itemComparator())
                         val monthIds = monthItems.mapTo(HashSet()) { it.id }
                         // A pending record for an already-processed item is
                         // stale (applied before a crash cleared it): never
@@ -1252,14 +1257,15 @@ class SwiperViewModel @Inject constructor(
                             toConvert = effectiveSummary.toConvert,
                             groupedMoves = effectiveSummary.groupedMoves,
                             sessionMonth = storeSnapshot.month,
+                            sessionUnknownDate = storeSnapshot.isUnknownDate,
                             monthTotalCount = init.items.size,
                             monthDecidedCount = monthDecidedIds.size,
                             // Per-month failure (RR3): visible on
                             // re-entry until this month writes OK.
                             monthPersistFailed = MonthPendingPersist.isPersistFailed(
-                                storeSnapshot.month?.let {
-                                    MonthPendingCodec.monthKey(it)
-                                }
+                                MonthPendingCodec.pendingKey(
+                                    storeSnapshot.month, storeSnapshot.isUnknownDate
+                                )
                             ),
                             showRedoMonthConfirm = false,
                             videoPlaybackPosition = 0L,
@@ -1295,7 +1301,8 @@ class SwiperViewModel @Inject constructor(
                         if (!initialItemFound) {
                             _uiState.update {
                                 it.copy(isLoading = false, isSortingComplete = true, currentItem = null, allMediaItems = allItems.toList(),
-                                    sessionMonth = null, monthTotalCount = 0, monthDecidedCount = 0)
+                                    sessionMonth = null, sessionUnknownDate = false,
+                                    monthTotalCount = 0, monthDecidedCount = 0)
                             }
                         }
                     }
@@ -1324,7 +1331,8 @@ class SwiperViewModel @Inject constructor(
                                         videoPlaybackPosition = 0L,
                                         videoPlaybackSpeed = _defaultVideoSpeed,
                                         isCurrentItemPendingConversion = false,
-                                        sessionMonth = null, monthTotalCount = 0, monthDecidedCount = 0
+                                        sessionMonth = null, sessionUnknownDate = false,
+                                        monthTotalCount = 0, monthDecidedCount = 0
                                     )
                                 }
                                 prewarmNextImages()
@@ -2966,13 +2974,15 @@ class SwiperViewModel @Inject constructor(
      * nothing is resurrected; other months and folders are untouched.
      */
     fun confirmRedoMonth() {
-        val month = _uiState.value.sessionMonth ?: return
+        val month = _uiState.value.sessionMonth
+        val isUnknownDate = _uiState.value.sessionUnknownDate
+        if (month == null && !isUnknownDate) return
         if (_uiState.value.isApplyingChanges || applyInProgress.get()) return
         // Anti double-tap (R12): a second confirm must not reset the
         // session the first redo just restarted.
         if (!redoInProgress.compareAndSet(false, true)) return
         _uiState.update { it.copy(showRedoMonthConfirm = false) }
-        val monthKey = MonthPendingCodec.monthKey(month)
+        val monthKey = MonthPendingCodec.pendingKey(month, isUnknownDate)!!
         viewModelScope.launch {
             try {
                 val remainingItems = monthSourceItems
@@ -2992,7 +3002,9 @@ class SwiperViewModel @Inject constructor(
                 processedMediaIds = processedMediaIds - forgetIds
                 // New hand-off token: initializeMedia resets the session
                 // and re-reads processed/pending (now forgotten/cleared).
-                MonthSessionStore.set(remainingItems, month)
+                MonthSessionStore.set(
+                    remainingItems, month, isUnknownDate = isUnknownDate
+                )
                 // Hold redoInProgress until the re-init completes
                 // (R14): releasing it right after the launch let a
                 // second redo re-run forget+clear on the restarting
