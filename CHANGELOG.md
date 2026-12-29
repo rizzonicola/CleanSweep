@@ -3,6 +3,13 @@
 Tutte le modifiche rilevanti di questo fork sono registrate qui.
 Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
+## [1.0.5] — 29 dicembre 2026
+
+Esclusi dalle liste media i file di codice/testo e altri non-media che
+MediaStore classifica erroneamente come immagini o video: in particolare i
+file TypeScript `.ts`, scambiati per video MP2TS, entrano solo con dimensioni
+video reali (versionCode 6).
+
 ## [1.0.4] — 29 dicembre 2026
 
 Home month-first con temi selezionabili (Classico predefinito), flusso di
